@@ -484,9 +484,13 @@ a.goal:hover {
 	margin-block: 0 var(--semantic-dimension-space-gap-small);
 	margin-inline: calc(
 		var(--semantic-dimension-space-padding-small) +
-		var(--semantic-dimension-size-icon-small) +
+		var(--semantic-dimension-size-icon) +
 		var(--semantic-dimension-space-gap-small)
 	);
+}
+
+.pull a {
+	color: var(--semantic-color-text-primary);
 }
 
 .pull {

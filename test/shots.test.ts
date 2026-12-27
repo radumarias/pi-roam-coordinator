@@ -333,11 +333,17 @@ describe("the app", () => {
 			`document.querySelector("[data-coordinator-pull=approved] a").href === "https://github.com/ann/tea/pull/13"`,
 		);
 		await b.settled("[data-coordinator-overview]");
+		// In line with the thread's name.
+		const start = (of: string) =>
+			`document.querySelector("[data-coordinator-group=ready] " + ${JSON.stringify(of)}).getBoundingClientRect().left`;
+		await b.wait(`Math.abs(${start("[data-coordinator-pull] a")} - ${start("a[href] span + span")}) < 1`);
 		await shot(b, "56-pulls");
 		await b.click("[data-coordinator-goal-link]");
 		await b.wait(shown("[data-coordinator-gh]"));
 		assert.match(await b.text("[data-coordinator-gh]"), /gh auth login/);
 		await b.click("[data-coordinator-drafts]");
+		await b.wait(`document.querySelector("[data-coordinator-drafts]").getAttribute("aria-checked") === "true"`);
+		await b.evaluate(`document.querySelector("[data-coordinator-gh]").scrollIntoView({ block: "end" })`);
 		await b.settled("[data-coordinator-settings-screen]");
 		await shot(b, "57-pull-settings");
 	});

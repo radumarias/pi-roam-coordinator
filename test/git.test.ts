@@ -13,6 +13,7 @@ import {
 	baseOf,
 	branchAt,
 	fetched,
+	goesOn,
 	isFolderOf,
 	isTaken,
 	pushedAs,
@@ -198,6 +199,7 @@ describe("where a branch is pushed", () => {
 		await git(repo.root, "config", "branch.green.pushRemote", "short:bob/tea.git");
 		assert.deepEqual(await at("green"), ["https://github.com/bob/tea.git", "short:bob/tea.git"]);
 		await git(repo.root, "config", "branch.green.pushRemote", ".");
+		assert.equal((await pushedAs(run, repo.root, ["green"]))[0]!.remote, "");
 		assert.deepEqual(await at("green"), [repo.origin, repo.origin]);
 		await git(repo.root, "remote", "remove", "mine");
 		await git(repo.root, "remote", "remove", "origin");
@@ -215,7 +217,7 @@ describe("where a branch is pushed", () => {
 	});
 
 	it("is someone else's where it was taken over from a remote, not where it was begun here", async () => {
-		const theirs = (name: string, head = name) => isTaken(run, repo.root, { name, remote: "" }, head);
+		const theirs = (name: string, head = name) => isTaken(run, repo.root, { name, remote: "", since: "main" }, head);
 		for (const name of ["ann/other", "ann/more"]) await git(repo.origin, "branch", name, "main");
 		await git(repo.root, "fetch", "-q");
 		await git(repo.root, "checkout", "-q", "-b", "green");
@@ -239,7 +241,8 @@ describe("where a branch is pushed", () => {
 	});
 
 	it("is its own under another name only where it was first pushed from here", async () => {
-		const theirs = (head: string) => isTaken(run, repo.root, { name: "green", remote: "origin" }, head);
+		const theirs = (head: string) =>
+			isTaken(run, repo.root, { name: "green", remote: "origin", since: "main" }, head);
 		await git(repo.origin, "branch", "develop", "main");
 		await git(repo.root, "fetch", "-q");
 		await git(repo.root, "checkout", "-q", "-b", "green");
@@ -256,6 +259,49 @@ describe("where a branch is pushed", () => {
 	});
 });
 
+it("is someone else's where it was begun, or pushed, before the thread's own branch was", async () => {
+	await git(repo.root, "branch", "--no-track", "feature", "main");
+	await git(repo.root, "push", "-q", "origin", "main:shared");
+	// Git's log counts in seconds.
+	await new Promise((done) => setTimeout(done, 1_100));
+	await git(repo.root, "checkout", "-q", "--no-track", "-b", "thread/green", "main");
+	await git(repo.root, "branch", "--no-track", "better");
+	await git(repo.root, "push", "-q", "origin", "main:mine");
+	const taken = (name: string, head = name) =>
+		isTaken(run, repo.root, { name, remote: "origin", since: "thread/green" }, head);
+	assert.deepEqual(
+		await Promise.all([taken("feature"), taken("better", "shared"), taken("better"), taken("better", "mine")]),
+		[true, true, false, false],
+	);
+	// Its own branch gone, there is nothing to go by but how each began.
+	await git(repo.root, "checkout", "-q", "better");
+	await git(repo.root, "branch", "-q", "-D", "thread/green");
+	assert.equal(await taken("feature"), false);
+});
+
+it("goes on from a merged pull request with commits that neither that nor what it began at has", async () => {
+	await git(repo.root, "checkout", "-q", "--no-track", "-b", "green", "origin/main");
+	await commit(repo.root, "green.md", "Green\n");
+	const merged = await git(repo.root, "rev-parse", "HEAD");
+	const goes = (name = "green", commit = merged) => goesOn(run, repo.root, name, { commit, base: "origin/main" });
+	assert.equal(await goes(), false);
+	// The same work, brought up to what is new at the base.
+	await git(repo.root, "branch", "-q", "behind", "green~1");
+	assert.equal(await goes("behind"), false);
+	await commit(repo.root, "more.md", "More\n");
+	assert.equal(await goes(), true);
+	// Someone added to it at GitHub, or it is gone here.
+	assert.deepEqual(
+		[await goes("green", "0123456789012345678901234567890123456789"), await goes("gone")],
+		[false, false],
+	);
+	await git(repo.root, "push", "-q", "origin", "green:main");
+	assert.equal(await goes(), false);
+	const slow: Run = async (argv, cwd) =>
+		argv.includes("rev-list") ? { code: -1, out: "", err: "took too long" } : run(argv, cwd);
+	await assert.rejects(goesOn(slow, repo.root, "green", { commit: merged, base: "origin/main" }), /took too long/);
+});
+
 it("says no word of where branches are pushed when git was cut off: that is no answer", async () => {
 	const slow =
 		(what: string): Run =>
@@ -264,7 +310,10 @@ it("says no word of where branches are pushed when git was cut off: that is no a
 	await assert.rejects(addressesOf(slow("get-url"), repo.root, "origin"), /took too long/);
 	await assert.rejects(addressesOf(slow("--get"), repo.root, "origin"), /took too long/);
 	await assert.rejects(pushedAs(slow("for-each-ref"), repo.root, ["main"]), /took too long/);
-	await assert.rejects(isTaken(slow("reflog"), repo.root, { name: "main", remote: "" }, "main"), /took too long/);
+	await assert.rejects(
+		isTaken(slow("reflog"), repo.root, { name: "main", remote: "", since: "main" }, "main"),
+		/took too long/,
+	);
 	await assert.rejects(branchAt(slow("symbolic-ref"), repo.root, repo.root), /took too long/);
 });
 

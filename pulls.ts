@@ -19,8 +19,8 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineHost, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import type { Bell } from "./bell.ts";
-import { atRemote, branchAt, isTaken, pushedAs } from "./git.ts";
-import { askFor, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
+import { atRemote, branchAt, goesOn, isTaken, pushedAs } from "./git.ts";
+import { askFor, type Found, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { PullStore, type StoredPull } from "./pull-store.ts";
 import { QueueStore } from "./queue-store.ts";
@@ -115,14 +115,17 @@ type Asking = Known &
 /** A repository at GitHub as machine `at` reaches it, by `key`: threads' that have the same one are asked about at once. */
 type Source = { readonly key: string; readonly at: MachineHost; readonly repository: Repository };
 
-/**
- * A branch at GitHub a thread may have a pull request of, at `remote` of its repository here; `own`: the thread's work,
- * not someone else's it looks at.
- */
-type Head = { readonly name: string; readonly remote: string; readonly own: boolean; readonly from: Source };
+/** A branch at GitHub a thread may have a pull request of, at `remote` of its repository here. */
+type Head = { readonly name: string; readonly remote: string; readonly from: Source };
 
-/** A thread to ask about, with its branches at GitHub. */
-type Asked = { readonly row: StoredPull; readonly thread: Thread; readonly heads: readonly Head[] };
+/** A thread to ask about, with its own branches at GitHub, not someone else's it looks at. */
+type Asked = {
+	readonly row: StoredPull;
+	readonly thread: Thread;
+	readonly heads: readonly Head[];
+	/** Whether it has commits beyond a pull request's last one. */
+	readonly goesOn: (commit: string) => Promise<boolean>;
+};
 
 /** Asks about the pull requests of one Coordinator's threads, in as few questions as there are repositories. */
 async function askAbout(seeing: Seeing, rows: readonly StoredPull[], root: Root): Promise<void> {
@@ -212,14 +215,15 @@ async function askedOf(
 				if (!sources.has(key)) sources.set(key, sourceOf(at, folder, remote, root));
 				const from = await sources.get(key);
 				if (from === undefined) return [];
-				const own =
+				const isOwn =
 					head === folder.branch ||
 					head === row.head ||
-					!(await isTaken(git, folder.root, { name: branch, remote }, head));
-				return [{ name: head, remote, own, from }];
+					!(await isTaken(git, folder.root, { name: branch, remote, since: folder.branch }, head));
+				return isOwn ? [{ name: head, remote, from }] : [];
 			}),
 		);
-		return { row, thread, heads: found.flat() };
+		const beyond = (commit: string) => goesOn(git, folder.root, now || folder.on, { commit, base: folder.base });
+		return { row, thread, heads: found.flat(), goesOn: beyond };
 	} catch {
 		root.abortSignal?.throwIfAborted();
 		await later(known, row, RETRY_MS, "", root);
@@ -242,7 +246,7 @@ async function sourceOf(
 
 /** Asks about `branches` of one repository. */
 async function heardOf({ at, repository }: Source, branches: readonly string[], root: Root): Promise<Heard> {
-	const pulls = new Map<string, Pull | null>();
+	const pulls = new Map<string, Found | null>();
 	let trouble = "";
 	const options = { cwd: at.home, timeout: GH_SECONDS, env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } };
 	try {
@@ -260,53 +264,54 @@ async function heardOf({ at, repository }: Source, branches: readonly string[], 
 	return { pulls, trouble };
 }
 
-/** A thread whose pull request `number` was merged, to be asked about again at `next` until that is seen to. */
-type Landing = { readonly row: StoredPull; readonly number: number; readonly next: EpochMs };
+/** A thread whose pull request `pull` was merged, to be asked about again at `next` until that is seen to. */
+type Landing = Asked & { readonly pull: Found; readonly next: EpochMs };
 
 /** Keeps what was heard of one thread; gives it where its pull request was merged and that is news. */
 async function keptOf(
 	known: Asking,
-	{ row, thread, heads }: Asked,
+	asked: Asked,
 	heard: ReadonlyMap<string, Heard>,
 	root: Root,
 ): Promise<readonly Landing[]> {
+	const { row, thread, heads } = asked;
 	const found = heads
 		.flatMap((head) => {
 			const pull = heard.get(head.from.key)!.pulls.get(head.name);
 			return pull ? [{ ...head, pull }] : [];
 		})
-		// The newest first.
-		.toSorted((a, b) => b.pull.number - a.pull.number);
-	const isOpen = ({ pull }: (typeof found)[number]) => pull.state !== "merged" && pull.state !== "closed";
-	const own = found.filter((one) => one.own);
-	// Someone else's shows as long as it is open, and never counts as the thread's: it only looks at that.
-	const one = own.find(isOpen) ?? own[0] ?? found.find(isOpen);
+		// The newest first: by its number only within a repository.
+		.toSorted((a, b) => b.pull.createdAt.localeCompare(a.pull.createdAt));
+	const open = found.find(({ pull }) => pull.state !== "merged" && pull.state !== "closed");
 	const untold = heads.find(({ name, from }) => !heard.get(from.key)!.pulls.has(name));
-	// Only an open one of its own is it whatever the others are.
-	if (untold !== undefined && !(one?.own && isOpen(one))) {
+	// Only an open one is it whatever the others are.
+	if (untold !== undefined && open === undefined) {
 		await later(known, row, RETRY_MS, heard.get(untold.from.key)!.trouble, root);
 		return [];
 	}
-	const pull = one?.pull ?? null;
-	const { id, next: asked } = row;
-	const isSettled = row.settledAt !== NO_TIME && row.number === pull?.number;
-	const next = nextOf(heads.length > 0, pull, isSettled, thread);
-	const { name: head, remote } = one?.own ? one : { name: "", remote: "" };
-	const isNews = await known.pulls.answered({ id, asked, pull, head, remote, next }, root);
-	return isNews && pull !== null ? [{ row, number: pull.number, next }] : [];
+	const one = open ?? found[0];
+	const next = nextOf(heads.length > 0, one?.pull, row, thread);
+	const { id, next: planned } = row;
+	const { name: head, remote } = one ?? { name: "", remote: "" };
+	const pull = one === undefined ? null : factsOf(one.pull);
+	const isNews = await known.pulls.answered({ id, asked: planned, pull, head, remote, next }, root);
+	return isNews && one !== undefined ? [{ ...asked, pull: one.pull, next }] : [];
 }
 
+/** What is kept of a pull request. */
+const factsOf = ({ createdAt: _createdAt, commit: _commit, ...facts }: Found): Pull => facts;
+
 /** When to ask about a thread's pull request next. */
-function nextOf(atGitHub: boolean, pull: Pull | null, isSettled: boolean, { touchedAt, resolved }: Thread): EpochMs {
+function nextOf(atGitHub: boolean, pull: Pull | undefined, row: StoredPull, { touchedAt, resolved }: Thread): EpochMs {
 	// Elsewhere there is nothing to ask.
 	if (!atGitHub) return NO_TIME;
 	// It is seen to once its thread is done, which asks, too.
-	if (pull?.state === "merged" && !isSettled) return epochPlus(epochNow(), RETRY_MS);
+	if (pull?.state === "merged" && !(row.isSettled && row.url === pull.url)) return epochPlus(epochNow(), RETRY_MS);
 	return nextAsk(pull?.state, touchedAt, epochNow(), resolved);
 }
 
 /** Resolves a thread whose pull request was merged, once it rests: at work, it may have more to come. */
-async function landed(seeing: Seeing, known: Asking, { row, number, next }: Landing, root: Root): Promise<void> {
+async function landed(seeing: Seeing, known: Asking, { row, pull, next, goesOn }: Landing, root: Root): Promise<void> {
 	const { id, session } = row;
 	const { coordinator, pulls, queue } = known;
 	/** `true` once there is nothing more to wait for. */
@@ -325,8 +330,10 @@ async function landed(seeing: Seeing, known: Asking, { row, number, next }: Land
 		if (working.has(session) || touchedAt > (thread?.touchedAt ?? NO_TIME)) return false;
 		// It waits for a person: their answer has it run, which asks again.
 		if (thread?.asking === true) return true;
+		// Told more after the merge, it has work that is in no pull request yet.
+		if (pull.commit !== "" && (await goesOn(pull.commit))) return true;
 		if (thread?.resolved !== true) await marked(known, own, { thread: session, resolved: true }, root);
-		await pulls.settle({ id, number, asked: next, at: epochNow() }, root);
+		await pulls.settle({ id, url: pull.url, asked: next, at: epochNow() }, root);
 		seeing.bell.ring();
 		seeing.next.ring();
 		return true;

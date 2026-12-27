@@ -47,7 +47,7 @@ const pull = (state: Pull["state"], number = 12): Pull => ({
 	failed: 0,
 });
 const ask = (id: string, when: number, session = T1, coordinator = COORDINATOR) =>
-	store.ask({ id, coordinator, session, at: at(when) }, context);
+	store.ask({ id, coordinator, session, at: at(when), opened: false }, context);
 const due = async () => (await store.pulls.due.page({}, 100, context)).items.map(({ id, next }) => [id, next]);
 const shown = async (coordinator = COORDINATOR) =>
 	(await store.pulls.of.page({ coordinator }, 100, context)).items.map(({ id, number, state }) => [id, number, state]);
@@ -99,7 +99,7 @@ it("says that one was merged until that was seen to", async () => {
 		);
 	assert.equal(await merged(10, 70), true);
 	assert.equal(await merged(70, 130), true);
-	await store.settle({ id: "f1", number: 12, asked: at(130), at: at(1) }, context);
+	await store.settle({ id: "f1", url: pull("merged").url, asked: at(130), at: at(1) }, context);
 	assert.deepEqual(await due(), []);
 	// Told more, its thread ran again: the same one is no news, another is.
 	await ask("f1", 200);
@@ -109,8 +109,31 @@ it("says that one was merged until that was seen to", async () => {
 	assert.equal(await merged(300, 360, 13), true);
 	// It ran again while that was seen to.
 	await ask("f1", 310);
-	await store.settle({ id: "f1", number: 13, asked: at(360), at: at(1) }, context);
+	await store.settle({ id: "f1", url: pull("merged", 13).url, asked: at(360), at: at(1) }, context);
 	assert.deepEqual(await due(), [["f1", 310]]);
+});
+
+it("takes a merge heard of right after its thread was opened again for no news", async () => {
+	const open = (when: number) =>
+		store.ask({ id: "f1", coordinator: COORDINATOR, session: T1, at: at(when), opened: true }, context);
+	const answered = (asked: number, state: Pull["state"], number = 12) =>
+		store.answered(
+			{ id: "f1", asked: at(asked), pull: pull(state, number), head: "green", remote: "origin", next: at(90) },
+			context,
+		);
+	const row = async () => (await store.pulls.ofSessions.page({ sessions: [T1] }, 1, context)).items[0]!;
+	await open(10);
+	assert.equal(await answered(10, "merged"), false);
+	const { isSettled, settledAt } = await row();
+	assert.deepEqual([isSettled, settledAt], [true, NO_TIME]);
+	assert.equal(await answered(90, "merged", 13), true);
+	// Once it was heard to be open, or its thread worked, a merge is news again.
+	await open(100);
+	await answered(100, "open", 14);
+	assert.equal(await answered(90, "merged", 14), true);
+	await open(110);
+	await ask("f1", 120);
+	assert.equal(await answered(120, "merged", 15), true);
 });
 
 it("asks again what was to be asked anew meanwhile, and later what got no answer, keeping what it knew", async () => {
@@ -198,7 +221,7 @@ it("says when its thread was done with the merged one, and nothing of one before
 	await ask("f1", 10);
 	await answered("merged", 12);
 	assert.equal(await settledAt(), NO_TIME);
-	await store.settle({ id: "f1", number: 12, asked: at(10), at: at(50) }, context);
+	await store.settle({ id: "f1", url: pull("merged").url, asked: at(10), at: at(50) }, context);
 	assert.equal(await settledAt(), 50);
 	await ask("f1", 10);
 	await answered("open", 13);

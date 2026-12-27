@@ -111,32 +111,54 @@ export async function pushedAs(run: Run, root: string, names: readonly string[])
 		const [remote = "", ...refs] = known.get(`refs/heads/${name}`) ?? [];
 		// A pull request's own, `refs/pull/…`, is no branch.
 		const there = refs.flatMap((ref) => (ref.startsWith("refs/heads/") ? [ref.slice("refs/heads/".length)] : []));
-		return { name, remote, heads: [...new Set([name, ...there])] };
+		// `.` is the repository itself: it follows another one here.
+		return { name, remote: remote === "." ? "" : remote, heads: [...new Set([name, ...there])] };
 	});
 }
 
-/** How `ref` came to be, as git's log of it says; `""` for one that isn't here, or of which git keeps no log. */
-async function beganBy(run: Run, root: string, ref: string): Promise<string> {
-	const { out } = await answered(run, root, ["reflog", "show", "--format=%gs", ref]);
-	return out.trim().split("\n").at(-1)!;
+/** How `ref` came to be, and when in seconds, as git's log of it says; none for one that isn't here or has no log. */
+async function beganBy(run: Run, root: string, ref: string): Promise<{ readonly how: string; readonly at: number }> {
+	const { out } = await answered(run, root, ["reflog", "show", "--date=unix", "--format=%gd%x09%gs", ref]);
+	const [, at, how] = /@\{(\d+)\}\t(.*)$/.exec(out.trim().split("\n").at(-1)!) ?? [];
+	return { how: how ?? "", at: Number(at ?? 0) };
 }
 
 /**
- * Whether what a branch is pushed as, `head`, is someone else's: the branch was taken over from there, not begun here,
- * or merely follows one that wasn't first pushed from here. So it says also where git doesn't tell.
+ * Whether what a branch is pushed as, `head`, is someone else's: the branch was taken over from there, or merely follows
+ * one that wasn't first pushed from here. All here share one repository: what began before branch `since`, the one its
+ * thread was given, isn't that thread's either. So it says also where git doesn't tell.
  */
 export async function isTaken(
 	run: Run,
 	root: string,
-	{ name, remote }: Pick<Pushed, "name" | "remote">,
+	{ name, remote, since }: Pick<Pushed, "name" | "remote"> & { readonly since: string },
 	head: string,
 ): Promise<boolean> {
+	const given = await beganBy(run, root, `refs/heads/${since}`);
 	if (head !== name) {
-		const at = remote || (await remoteOf(run, root, ""));
-		return (await beganBy(run, root, `refs/remotes/${at}/${head}`)) !== "update by push";
+		const { how, at } = await beganBy(run, root, `refs/remotes/${remote || (await remoteOf(run, root, ""))}/${head}`);
+		return how !== "update by push" || at < given.at;
 	}
-	const from = /^branch: Created from (.+)$/.exec(await beganBy(run, root, `refs/heads/${name}`))?.[1];
-	return from === undefined || from === "FETCH_HEAD" || (await atRemote(run, root, from)) === head;
+	const { how, at } = await beganBy(run, root, `refs/heads/${name}`);
+	const from = /^branch: Created from (.+)$/.exec(how)?.[1];
+	if (from === undefined || from === "FETCH_HEAD" || at < given.at) return true;
+	return (await atRemote(run, root, from)) === head;
+}
+
+/**
+ * Whether branch `name` goes on from a pull request whose last commit is `commit`: with ones that neither that nor
+ * `base` has. Not where that isn't here, as someone added to it at GitHub.
+ */
+export async function goesOn(
+	run: Run,
+	root: string,
+	name: string,
+	{ commit, base }: { readonly commit: string; readonly base: string },
+): Promise<boolean> {
+	if ((await answered(run, root, ["cat-file", "-e", `${commit}^{commit}`])).code !== 0) return false;
+	const range = [`refs/heads/${name}`, `^${commit}`, `^${base}`, "--"];
+	const { code, out } = await answered(run, root, ["rev-list", "--max-count=1", ...range]);
+	return code === 0 && out.trim() !== "";
 }
 
 /**
@@ -144,8 +166,7 @@ export async function isTaken(
  * and give a branch an address in place of a remote. Where none is set, those of the one work goes to.
  */
 export async function addressesOf(run: Run, root: string, wanted: string): Promise<readonly string[]> {
-	// `.` is the repository itself: a branch follows another one here.
-	const remote = wanted === "" || wanted === "." ? await remoteOf(run, root, "") : wanted;
+	const remote = wanted === "" ? await remoteOf(run, root, "") : wanted;
 	if (remote === undefined) return [];
 	const asked = [
 		["remote", "get-url", "--push", remote],

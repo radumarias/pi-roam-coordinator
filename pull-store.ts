@@ -31,7 +31,8 @@ import { coordinatorPlugin } from "./plugin.ts";
 /**
  * A thread's pull request as stored, by its folder's id: `number` 0 while none is known, `head` the branch it is of,
  * `remote` where that is, as the repository names it or its address (`""`: where work goes), `next` when to ask about it (`NO_TIME`: not until its thread did more), `trouble` what is in the way of that (`""`:
- * nothing), `settledAt` when its thread was done with, this one being merged (`NO_TIME`: it wasn't).
+ * nothing), `isSettled` whether this one is merged and that was seen to, `settledAt` when its thread was done with then
+ * (`NO_TIME`: it wasn't).
  */
 const StoredPull = obj({
 	id: str(),
@@ -41,6 +42,7 @@ const StoredPull = obj({
 	head: str(),
 	remote: str(),
 	trouble: str(),
+	isSettled: bool(),
 	settledAt: EpochMs,
 	...PullFacts,
 });
@@ -69,8 +71,14 @@ export const PullStore = coordinatorPlugin.local("pulls", {
 			due: obj({}),
 		}),
 		settings: queries(StoredPullSettings, { one: Of }),
-		/** Has a thread's pull request asked about at `at`, whatever was planned. */
-		ask: method(obj({ id: str(), coordinator: CoordinatorId, session: SessionId, at: EpochMs }), nul()),
+		/**
+		 * Has a thread's pull request asked about at `at`, whatever was planned. `opened`: people just opened the thread
+		 * again; that the pull request was merged before is no news then.
+		 */
+		ask: method(
+			obj({ id: str(), coordinator: CoordinatorId, session: SessionId, at: EpochMs, opened: bool() }),
+			nul(),
+		),
 		/**
 		 * Keeps what GitHub said, of branch `head`, asked as planned for `asked`: a time planned meanwhile stays. `true` for
 		 * one that was merged, until that is seen to (`settle`).
@@ -86,8 +94,8 @@ export const PullStore = coordinatorPlugin.local("pulls", {
 			}),
 			bool(),
 		),
-		/** Its thread is done with `at`, now that pull request `number` is merged: that is no news from now on. */
-		settle: method(obj({ id: str(), number: int(), asked: EpochMs, at: EpochMs }), nul()),
+		/** Its thread is done with `at`, now that the pull request at `url` is merged: that is no news from now on. */
+		settle: method(obj({ id: str(), url: str(), asked: EpochMs, at: EpochMs }), nul()),
 		/** Nothing was heard, for `trouble` where that is to be seen to: what is known stays, to be asked about at `next`. */
 		later: method(obj({ id: str(), asked: EpochMs, next: EpochMs, trouble: str() }), nul()),
 		drop: method(One, nul()),
@@ -112,8 +120,9 @@ const Pulls = coordinatorPlugin.table("pulls", {
 		title: str(),
 		state: str(),
 		failed: int(),
-		/** The number of the merged one its thread is done with. */
-		settled: int(),
+		opened: bool(),
+		/** The address of the merged one that was seen to. */
+		settled: str(),
 		settledAt: EpochMs,
 	},
 	key: ["id"],
@@ -146,11 +155,15 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 				pulls,
 				// Cast: written by `answered` alone, whose schema checked it.
 				{
-					map: ({ settled, settledAt, ...row }) => ({
-						...row,
-						state: row.state as PullState,
-						settledAt: settled === row.number ? settledAt : NO_TIME,
-					}),
+					map: ({ settled, settledAt, opened: _opened, ...row }) => {
+						const isSettled = row.number !== 0 && settled === row.url;
+						return {
+							...row,
+							state: row.state as PullState,
+							isSettled,
+							settledAt: isSettled ? settledAt : NO_TIME,
+						};
+					},
 				},
 				{
 					// Index `by_coordinator`. A session's id begins with when it was made.
@@ -183,32 +196,37 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 						query(Settings).where((row) => eq(row.coordinator, coordinator)),
 				},
 			),
-			ask: ({ id, coordinator, session, at }, ctx) =>
+			ask: ({ id, coordinator, session, at, opened }, ctx) =>
 				self.tx(async (tx) => {
 					const row = (await tx.get(pulls, { id })) ?? {
 						id,
 						...NONE,
 						trouble: "",
-						settled: 0,
+						settled: "",
 						settledAt: NO_TIME,
 					};
-					tx.put(pulls, { ...row, coordinator, session, next: at });
+					tx.put(pulls, { ...row, coordinator, session, next: at, opened });
 					return null;
 				}, ctx),
 			answered: ({ id, asked, pull, head, remote, next }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(pulls, { id });
 					if (row === undefined) return false;
-					const isNews = pull?.state === "merged" && row.settled !== pull.number;
+					const isNews = pull?.state === "merged" && row.settled !== pull.url;
 					const facts = pull === null ? NONE : { ...pull, head, remote };
-					tx.update(pulls, { id }, { ...facts, trouble: "", next: planned(row, asked, next) });
-					return isNews;
+					const seen = isNews && row.opened ? { settled: pull.url, settledAt: NO_TIME } : {};
+					tx.update(
+						pulls,
+						{ id },
+						{ ...facts, ...seen, trouble: "", opened: false, next: planned(row, asked, next) },
+					);
+					return isNews && !row.opened;
 				}, ctx),
-			settle: ({ id, number, asked, at }, ctx) =>
+			settle: ({ id, url, asked, at }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(pulls, { id });
 					if (row !== undefined)
-						tx.update(pulls, { id }, { settled: number, settledAt: at, next: planned(row, asked, NO_TIME) });
+						tx.update(pulls, { id }, { settled: url, settledAt: at, next: planned(row, asked, NO_TIME) });
 					return null;
 				}, ctx),
 			later: ({ id, asked, next, trouble }, ctx) =>

@@ -205,8 +205,13 @@ export default defineFacet((host, self) => {
 					);
 				},
 				gh: self.derive(
-					[self.liveQuery(pullStore.pulls.troubled, { coordinator }, { first: FOLDERS_MAX }), seenSessions()],
-					([{ rows }, sessions]) => {
+					[
+						theRow(),
+						self.liveQuery(pullStore.pulls.troubled, { coordinator }, { first: FOLDERS_MAX }),
+						seenSessions(),
+					],
+					([own, { rows }, sessions]) => {
+						if (own === null) return "";
 						const visible = new Set(sessions.split(" "));
 						return rows.find(({ session }) => visible.has(session))?.trouble ?? "";
 					},
@@ -283,7 +288,7 @@ export default defineFacet((host, self) => {
 					// One resolved before it began leaves its place.
 					next.ring();
 					// Done with, it wasn't asked about any more.
-					if (!args.resolved && (await host().root((root) => askSoon(args.thread, root), ctx))) pulls.ring();
+					if (!args.resolved && (await host().root((root) => askSoon(args.thread, root, true), ctx))) pulls.ring();
 					return null;
 				},
 				start: (args, ctx) => start(acting, args, ctx),

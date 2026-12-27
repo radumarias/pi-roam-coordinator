@@ -32,6 +32,9 @@ export type Repository = {
 /** A branch's pull request, `state` the one thing about it that matters most (see `PullState`). */
 export type Pull = Omit<ThreadPull, "session">;
 
+/** One as GitHub answers it, with when it was opened and its last commit (`""`: not told). */
+export type Found = Pull & { readonly createdAt: string; readonly commit: string };
+
 /** The repository that a remote's `url` names; `undefined` for a folder, or anything GitHub doesn't write. */
 export function repositoryAt(url: string): Repository | undefined {
 	const whole = /^(\w+):\/\/(?:[^@/\s]*@)?([^@:/\s]+)(?::\d+)?\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url);
@@ -65,10 +68,10 @@ function question(count: number): string {
   repository(owner: $owner, name: $name) { nameWithOwner ...Pulls parent { ...Pulls } }
 }
 fragment Pulls on Repository {
-  ${all.map((one) => `${one}: pullRequests(headRefName: $${one}, first: 10, ${orderBy}) { nodes { ...Pull } }`).join("\n  ")}
+  ${all.map((one) => `${one}: pullRequests(headRefName: $${one}, first: 100, ${orderBy}) { nodes { ...Pull } }`).join("\n  ")}
 }
 fragment Pull on PullRequest {
-  number url title createdAt state isDraft mergeable reviewDecision isInMergeQueue
+  number url title createdAt headRefOid state isDraft mergeable reviewDecision isInMergeQueue
   autoMergeRequest { enabledAt }
   headRepository { nameWithOwner }
   statusCheckRollup {
@@ -95,6 +98,7 @@ const Node = openObject({
 	url: str({ pattern: "^https://" }),
 	title: str(),
 	createdAt: str(),
+	headRefOid: maybe(str()),
 	state: oneOf("OPEN", "MERGED", "CLOSED"),
 	isDraft: maybe(bool()),
 	mergeable: maybe(str()),
@@ -112,7 +116,7 @@ const Node = openObject({
 type Node = Static<typeof Node>;
 
 /** What was heard of a repository: a branch's pull request, `null` for none, and what is in the way of others' (`""`). */
-export type Heard = { readonly pulls: ReadonlyMap<string, Pull | null>; readonly trouble: string };
+export type Heard = { readonly pulls: ReadonlyMap<string, Found | null>; readonly trouble: string };
 
 /**
  * The pull requests of the `branches` asked about at `repository`, by what `gh` said: of each the open one, else the
@@ -121,7 +125,7 @@ export type Heard = { readonly pulls: ReadonlyMap<string, Pull | null>; readonly
  */
 export function pullsIn(ran: Ran, { owner, name }: Repository, branches: readonly string[]): Heard {
 	const trouble = troubleIn(ran);
-	const pulls = new Map<string, Pull | null>();
+	const pulls = new Map<string, Found | null>();
 	for (const [at, pull] of answersIn(trouble === "missing" ? "" : ran.out, branches.length).entries())
 		if (pull !== undefined) pulls.set(branches[at]!, pull);
 	if (pulls.size === branches.length) return { pulls, trouble: "" };
@@ -130,7 +134,7 @@ export function pullsIn(ran: Ran, { owner, name }: Repository, branches: readonl
 }
 
 /** Each branch's pull request in GitHub's answer; `undefined` for one it doesn't tell of. */
-function answersIn(said: string, count: number): readonly (Pull | null | undefined)[] {
+function answersIn(said: string, count: number): readonly (Found | null | undefined)[] {
 	let answer: Partial<Answer> | null = null;
 	try {
 		// Cast: each part is checked below.
@@ -170,13 +174,14 @@ function nodesOf(repository: Asked, at: number): readonly Node[] | undefined {
 }
 
 /** The one of a branch's pull requests that counts. */
-function pullOf(nodes: readonly Node[]): Pull | null {
+function pullOf(nodes: readonly Node[]): Found | null {
 	const newest = nodes.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
 	const node = newest.find(({ state }) => state === "OPEN") ?? newest[0];
 	if (node === undefined) return null;
-	const { number, url, title } = node;
+	const { number, url, title, createdAt, headRefOid } = node;
 	const state = stateOf(node);
-	return { number, url, title, state, failed: state === "failed" ? failedIn(node) : 0 };
+	const failed = state === "failed" ? failedIn(node) : 0;
+	return { number, url, title, state, failed, createdAt, commit: headRefOid ?? "" };
 }
 
 /** Whether two names of repositories are the same: GitHub doesn't tell large letters from small. */

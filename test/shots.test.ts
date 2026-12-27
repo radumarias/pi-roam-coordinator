@@ -316,7 +316,7 @@ describe("the app", () => {
 				const store = await ctx.get(PullStore, {});
 				const { coordinator } = tea;
 				const [id, asked, number] = [`f${at}`, epochNow(), 12 + at];
-				await store.ask({ id, coordinator, session, at: asked }, ctx);
+				await store.ask({ id, coordinator, session, at: asked, opened: false }, ctx);
 				const pull = { number, url: `https://github.com/ann/tea/pull/${number}`, title: name, ...states[name] };
 				await store.answered({ id, asked, pull, head: "", remote: "", next: NO_TIME }, ctx);
 				await store.later({ id, asked, next: NO_TIME, trouble: "signedOut" }, ctx);

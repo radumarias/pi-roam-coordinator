@@ -53,6 +53,7 @@ export function pullNode(state: PullState, number = 12, over: object = {}): obje
 	const isOver = state === "merged" || state === "closed";
 	return {
 		number,
+		headRefOid: "",
 		url: `https://github.com/ann/tea/pull/${number}`,
 		title: "Green tea",
 		createdAt: `2026-12-01T10:00:${number}Z`,

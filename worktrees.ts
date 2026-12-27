@@ -538,12 +538,15 @@ async function pullNews(
 	}
 }
 
-/** Has the pull request of thread `session` asked about now; `false` for one without a branch of its own. */
-export async function askSoon(session: SessionId, ctx: Root): Promise<boolean> {
+/**
+ * Has the pull request of thread `session` asked about now, `opened` when people just opened that again (see
+ * `PullStore.ask`); `false` for one without a branch of its own.
+ */
+export async function askSoon(session: SessionId, ctx: Root, opened = false): Promise<boolean> {
 	const folder = await folderOf(await ctx.get(WorkStore, {}), session, ctx);
 	if (folder === undefined) return false;
 	const { id, coordinator } = folder;
-	await (await ctx.get(PullStore, {})).ask({ id, coordinator, session, at: epochNow() }, ctx);
+	await (await ctx.get(PullStore, {})).ask({ id, coordinator, session, at: epochNow(), opened }, ctx);
 	return true;
 }
 
@@ -585,7 +588,7 @@ async function isBack(work: Store, row: StoredFolder, resolved: boolean, ctx: Ro
 	const { id, session, state } = row;
 	const to = state === "kept" && !resolved ? "ready" : state;
 	// It was seldom asked about while it was away.
-	await askSoon(session as SessionId, ctx);
+	await askSoon(session as SessionId, ctx, true);
 	await work.move({ id, from: state, to, archived: false }, ctx);
 }
 

@@ -125,7 +125,7 @@ const dueNow = (branch: string) =>
 		const row = (await folders.standing.page({}, 9, ctx)).items.find((one) => one.on === branch)!;
 		const { id, coordinator } = row;
 		const session = row.session as SessionId;
-		await (await ctx.get(PullStore, {})).ask({ id, coordinator, session, at: epochNow() }, ctx);
+		await (await ctx.get(PullStore, {})).ask({ id, coordinator, session, at: epochNow(), opened: false }, ctx);
 	}, context);
 
 const there = (path: string) =>
@@ -290,7 +290,9 @@ describe("a thread's pull request", () => {
 		ghAnswers({ [folder.branch]: [pullNode("closed", 3)], better: [pullNode("open", 14)] });
 		await say(world, thread, "Go on");
 		await stateOf(tea, "open");
-		ghAnswers({ [folder.branch]: [pullNode("closed", 3)], better: [pullNode("merged", 14)] });
+		// By when it was opened: each repository counts its own.
+		const before = { createdAt: "2026-11-01T10:00:00Z" };
+		ghAnswers({ [folder.branch]: [pullNode("closed", 5000, before)], better: [pullNode("merged", 14)] });
 		await dueNow(folder.branch);
 		assert.equal((await stateOf(tea, "merged"))[0]!.number, 14);
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
@@ -338,23 +340,34 @@ describe("a thread's pull request", () => {
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
 	});
 
-	it("is not someone else's that its thread looks at: that shows while open, and resolves nothing", async () => {
+	it("is never someone else's that its thread looks at", async () => {
 		const one = await oneThread(
 			[`${WRITE} && git push -q origin HEAD:ann/other && git fetch -q && git checkout -q ann/other`],
 			["Read.", "Read."],
 		);
 		const { tea, thread, folder } = one;
-		ghAnswers({ "ann/other": [pullNode("open", 3)] });
+		ghAnswers({ "ann/other": [pullNode("merged", 13)], [folder.branch]: [pullNode("open", 12)] });
 		await say(world, thread, "Go on");
-		assert.equal((await stateOf(tea, "open"))[0]!.number, 3);
-		ghAnswers({ "ann/other": [pullNode("merged", 3)] });
-		await dueNow(folder.branch);
-		await pullsOf(tea, (rows) => rows.length === 0, "none of its own");
+		assert.equal((await stateOf(tea, "open"))[0]!.number, 12);
+		assert.ok(!ghAsked().some((line) => line.includes("ann/other")));
+	});
+
+	it("merged, leaves its thread open for commits made there since", async () => {
+		const more =
+			"echo more > more.md && git add -A && git -c user.name=T -c user.email=t@example.com commit -qm more";
+		const one = await oneThread([WRITE], ["Opened.", bash(`${more} && git push -q origin HEAD`), "Fixed."]);
+		const { tea, thread, folder } = one;
+		const headRefOid = await git(folder.folder, "rev-parse", "HEAD");
+		await seen(one, pullNode("open", 12, { headRefOid }), "open");
+		// Merged meanwhile, which nobody noticed as it was told more.
+		ghAnswers({ [folder.branch]: [pullNode("merged", 12, { headRefOid })] });
+		await say(world, thread, "The footer, too");
+		await stateOf(tea, "merged");
+		await new Promise((done) => setTimeout(done, 1_000));
 		assert.equal((await notesOf(world, world.owner, tea, () => true, "the note"))[0]!.resolved, false);
-		// Its own comes first, also where that is merged.
-		ghAnswers({ "ann/other": [pullNode("open", 4)], [folder.branch]: [pullNode("merged", 12)] });
-		await say(world, thread, "Go on");
-		assert.equal((await stateOf(tea, "merged"))[0]!.number, 12);
+		const last = await git(folder.folder, "rev-parse", "HEAD");
+		ghAnswers({ [folder.branch]: [pullNode("merged", 15, { headRefOid: last }), pullNode("merged", 12)] });
+		await dueNow(folder.branch);
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
 	});
 
@@ -370,6 +383,23 @@ describe("a thread's pull request", () => {
 		ghAnswers({ [folder.branch]: [pullNode("open")] });
 		await mark(false);
 		await stateOf(tea, "open");
+	});
+
+	it("merged while its thread was resolved, doesn't close that again once people open it", async () => {
+		const one = await oneThread([WRITE], ["Opened."]);
+		const { tea, thread, folder } = one;
+		await seen(one, pullNode("closed"), "closed");
+		const mark = (resolved: boolean) =>
+			coordinating(world, world.owner, tea, (ref, ctx) =>
+				withTicks(ref, "mark")!.setResolved({ thread, resolved }, ctx),
+			);
+		await mark(true);
+		ghAnswers({ [folder.branch]: [pullNode("merged")] });
+		await mark(false);
+		await stateOf(tea, "merged");
+		await new Promise((done) => setTimeout(done, 1_000));
+		const [note] = await notesOf(world, world.owner, tea, () => true, "the note");
+		assert.deepEqual([note!.resolved, await there(folder.folder)], [false, true]);
 	});
 
 	it("merged, leaves its thread open for what waits in the queue for it", async () => {

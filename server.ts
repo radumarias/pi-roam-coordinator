@@ -45,25 +45,13 @@ import {
 import { messages } from "./messages.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { serveQueue } from "./queue.ts";
+import { arrange, serveQueue } from "./queue.ts";
 import { QueueStore, serveQueueStore } from "./queue-store.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
+import { QUEUE_MAX, shownQueue } from "./room.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
-import {
-	answers,
-	arrange,
-	look,
-	note,
-	QUEUE_MAX,
-	read,
-	resolve,
-	send,
-	shownQueue,
-	start,
-	stop,
-	tell,
-} from "./threads.ts";
+import { answers, look, note, read, resolve, send, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
 import { serveWorkStore, WorkStore } from "./work-store.ts";
 import { ready, serveWork, setWork, shownFolders, shownWork } from "./worktrees.ts";
@@ -233,11 +221,10 @@ export default defineFacet((host, self) => {
 								row.presence.kind === "present" ? [[row.workspace, row.name]] : [],
 							),
 						);
-						const shown = own === null ? [] : rows.filter((row) => row.thread === "" || names.has(row.thread));
-						return { rows: shownQueue(shown, names), moreAfter };
+						return { rows: own === null ? [] : shownQueue(rows, names), moreAfter };
 					});
 				},
-				arrange: (args, ctx) => arrange(acting, args, ctx),
+				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
 				setWork: (changes, ctx) =>
 					host().root(
 						async (root) => setWork({ coordinator, work, caller }, await ownOf(known, root), changes, root),

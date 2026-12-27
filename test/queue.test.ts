@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type SessionId, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import {
 	callAnswer,
@@ -13,17 +13,21 @@ import {
 	person,
 	TEST_MODEL_PROVIDER,
 	testServer,
-	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import type { QueuedWork } from "../contract.ts";
+import { CoordinatorKind, type QueuedWork } from "../contract.ts";
+import { QueueStore } from "../queue-store.ts";
 import { testRepo } from "./repo.ts";
 import {
+	as,
 	coordinating,
+	coordinatingAs,
 	coordinatorAnswering,
+	limitTo,
 	modelAnswering,
 	moving,
 	newSession,
 	pluginCopy,
+	queueOf,
 	saidIn,
 	say,
 	script,
@@ -49,23 +53,13 @@ afterEach(async () => {
 	assert.deepEqual(errors, []);
 });
 
-const limitTo = (tea: Tea, limit: number) =>
-	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setLimit({ limit }, ctx));
-
-/** What waits, as `who` reads it, once `test` holds. */
-const queueOf = (tea: Tea, test: (queue: readonly QueuedWork[]) => boolean, what: string, who = world.owner) =>
-	coordinating(
-		world,
-		who,
-		tea,
-		async (ref, ctx) =>
-			(await until(withTicks(ref, "read")!.queue, ({ rows }) => test(rows), within(what, ctx))).rows,
-	);
 const titles = (queue: readonly QueuedWork[]) => queue.map(({ title }) => title);
 
 /** Puts what waits as `title` first or out, as `who`. */
 async function arrange(tea: Tea, title: string, to: "first" | "out", who: PagePerson = world.owner): Promise<void> {
-	const { id } = (await queueOf(tea, (all) => titles(all).includes(title), title)).find((one) => one.title === title)!;
+	const { id } = (await queueOf(world, world.owner, tea, (all) => titles(all).includes(title), title)).find(
+		(one) => one.title === title,
+	)!;
 	await coordinating(world, who, tea, (ref, ctx) => withTicks(ref, "mark")!.arrange({ id, to }, ctx));
 }
 
@@ -91,13 +85,16 @@ describe("work beyond the limit", () => {
 		const model = await modelAnswering(world, [waitFor("go"), waitFor("go"), ...Array(6).fill("Done.")]);
 		const names = ["One", "Two", "Three", "Four", "Five", "Six"];
 		const tea = await coordinatorAnswering(world, [starts(names, model), "All given.", ...Array(6).fill("Heard.")]);
-		await limitTo(tea, 2);
+		await limitTo(world, tea, 2);
 		await say(world, tea.session, "Do all six");
 		const given = await saidIn(world, tea.session, (text) => text.includes("All given."), "the starts");
 		assert.equal(given.split('"queued"').length, 5, given);
-		assert.deepEqual(titles(await queueOf(tea, (all) => all.length === 4, "four")), names.slice(2));
+		assert.deepEqual(
+			titles(await queueOf(world, world.owner, tea, (all) => all.length === 4, "four")),
+			names.slice(2),
+		);
 		world = { ...world, t: await world.t.restart(context) };
-		assert.deepEqual(titles(await queueOf(tea, () => true, "it")), names.slice(2));
+		assert.deepEqual(titles(await queueOf(world, world.owner, tea, () => true, "it")), names.slice(2));
 		await open("go");
 		const all = await threads(tea, 6);
 		assert.deepEqual([...all.keys()].sort(), ["Coordinator", ...names].sort());
@@ -105,7 +102,7 @@ describe("work beyond the limit", () => {
 			const said = await saidIn(world, all.get(name)!, (text) => text.includes("Done."), name);
 			assert.equal(said.split(`Do ${name}`).length, 2, said);
 		}
-		await queueOf(tea, (left) => left.length === 0, "nothing left");
+		await queueOf(world, world.owner, tea, (left) => left.length === 0, "nothing left");
 	});
 
 	it("goes first or out as a person or the coordinator says, never for who may only read", async () => {
@@ -125,15 +122,18 @@ describe("work beyond the limit", () => {
 			"Changed.",
 			...Array(3).fill("Heard."),
 		]);
-		await limitTo(tea, 1);
+		await limitTo(world, tea, 1);
 		await say(world, tea.session, "Do all four");
 		await saidIn(world, tea.session, (text) => text.includes("All given."), "the starts");
 		const ann = await person(world.t, { name: "Ann", in: [tea.place], role: "participant" }, context);
 		const leo = await person(world.t, { name: "Leo", in: [tea.place], role: "viewer" }, context);
-		assert.equal((await queueOf(tea, () => true, "it for Leo", leo)).length, 3);
+		assert.equal((await queueOf(world, leo, tea, () => true, "it for Leo")).length, 3);
 		assert.equal(await coordinating(world, leo, tea, async (ref) => withTicks(ref, "mark")), undefined);
 		await arrange(tea, "Two", "out", ann);
-		assert.deepEqual(titles(await queueOf(tea, (all) => all.length === 2, "two")), ["Three", "Four"]);
+		assert.deepEqual(titles(await queueOf(world, world.owner, tea, (all) => all.length === 2, "two")), [
+			"Three",
+			"Four",
+		]);
 		await say(world, tea.session, "Four first");
 		assert.match(
 			await saidIn(world, tea.session, (text) => text.includes("Changed."), "the change"),
@@ -159,7 +159,7 @@ describe("work beyond the limit", () => {
 			"Heard.",
 			"Heard.",
 		]);
-		await limitTo(tea, 1);
+		await limitTo(world, tea, 1);
 		const idle = await newSession(world, tea.place, "Idle", { model });
 		await say(world, idle, "Hi");
 		await saidIn(world, idle, (text) => text.includes("Hello."), "its answer");
@@ -168,7 +168,7 @@ describe("work beyond the limit", () => {
 		await say(world, tea.session, "Now the other");
 		await saidIn(world, tea.session, (text) => text.includes("Told."), "it told");
 		assert.deepEqual(
-			(await queueOf(tea, () => true, "it")).map(({ title, thread }) => [title, thread]),
+			(await queueOf(world, world.owner, tea, () => true, "it")).map(({ title, thread }) => [title, thread]),
 			[["Idle", idle]],
 		);
 		await open("go");
@@ -193,23 +193,92 @@ describe("work beyond the limit", () => {
 			"Heard.",
 			"Heard.",
 		]);
-		await limitTo(tea, 1);
+		await limitTo(world, tea, 1);
 		const [away, gone] = [await idleOne(tea, "Away", model), await idleOne(tea, "Gone", model)];
 		await say(world, tea.session, "Do it");
 		await saidIn(world, tea.session, (text) => text.includes("Given."), "the start");
 		await say(world, tea.session, "Now the others");
-		await queueOf(tea, (all) => all.length === 3, "three");
+		await queueOf(world, world.owner, tea, (all) => all.length === 3, "three");
 		const archive = (archived: boolean) =>
 			moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: away, archived }, ctx));
 		await archive(true);
 		await moving(world, tea.place, (at, ctx) => at.removeWorkspace({ workspace: gone }, ctx));
-		await queueOf(tea, (all) => titles(all).join() === "Last", "the last alone shown");
+		await queueOf(world, world.owner, tea, (all) => titles(all).join() === "Last", "the last alone shown");
 		await open("go");
-		await queueOf(tea, (all) => all.length === 0, "it started");
+		await queueOf(world, world.owner, tea, (all) => all.length === 0, "it started");
+		assert.deepEqual(await kept(tea), [away]);
+		// It holds up nothing else: there is room once the last is done.
+		await saidIn(world, tea.session, (text) => text.split("finished a run").length === 3, "both reports");
+		const more = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "More", brief: "Do it", model: slow }, ctx),
+		);
+		assert.deepEqual([more.queued, typeof more.thread], [undefined, "string"]);
 		await archive(false);
 		assert.match(await saidIn(world, away, (text) => text.includes("Written."), "its work"), /Write Away/);
 		// The deleted one's went with it, with no word of it.
+		assert.deepEqual(await kept(tea), []);
 		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "all"), /could not start/);
+	});
+
+	it("waits with the coordinator that told it: one who has the thread now tells it itself", async () => {
+		const slow = await modelAnswering(world, [waitFor("go"), "Slow done."]);
+		const model = await modelAnswering(world, ["Hello.", "In blue then."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const other = await coordinatorAnswering(world, ["Heard."]);
+		await limitTo(world, tea, 1);
+		const thread = await idleOne(tea, "Moved", model);
+		await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Slow", brief: "Do it", model: slow }, ctx));
+		const told = await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "In red." }, ctx));
+		assert.equal(told.queued?.before, 0);
+		await moving(world, tea.place, (at, ctx) => at.moveWorkspace({ workspace: thread, to: other.place }, ctx));
+		await queueOf(world, world.owner, tea, (all) => all.length === 0, "nothing of it shown");
+		const now = await coordinatingAs(world, other, (ref, ctx) => ref.tell({ thread, message: "In blue." }, ctx));
+		assert.deepEqual(now, {});
+		const said = await saidIn(world, thread, (text) => text.includes("In blue then."), "the thread");
+		assert.doesNotMatch(said, /In red/);
+	});
+
+	it("is passed by what steers a thread that a person woke meanwhile", async () => {
+		const slow = await modelAnswering(world, [waitFor("go"), "Slow done."]);
+		const model = await modelAnswering(world, ["Hello.", waitFor("on"), "Done so.", "And that."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		await limitTo(world, tea, 1);
+		const thread = await idleOne(tea, "Woken", model);
+		await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Slow", brief: "Do it", model: slow }, ctx));
+		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "Then the table." }, ctx));
+		await say(world, thread, "Go on");
+		await saidIn(world, thread, (text) => text.includes("sleep 0.1"), "it at work");
+		const now = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.tell({ thread, message: "Another branch.", steer: true }, ctx),
+		);
+		assert.deepEqual(now, {});
+		await open("on");
+		const said = await saidIn(world, thread, (text) => text.includes("Then the table."), "both");
+		assert.ok(said.indexOf("Another branch.") < said.indexOf("Then the table."), said);
+	});
+
+	it("is off with a stop of its thread, and left alone by who has a role in one thread only", async () => {
+		const slow = await modelAnswering(world, [waitFor("go"), "Slow done."]);
+		const model = await modelAnswering(world, ["Hello."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		await limitTo(world, tea, 1);
+		const thread = await idleOne(tea, "Idle", model);
+		await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Slow", brief: "Do it", model: slow }, ctx));
+		const { queued } = await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "More." }, ctx));
+		const leo = await person(world.t, { name: "Leo", in: [tea.place], role: "viewer" }, context);
+		await as(world, world.owner, async (ctx) => {
+			const share = withTicks(await ctx.get(Workspace, { workspace: thread }), "share")!;
+			await share.setRole({ party: { kind: "person", person: leo.person }, role: "participant" }, ctx);
+		});
+		await as(world, leo, async (ctx) => {
+			const at = { workspace: thread, thing: tea.coordinator };
+			const mark = withTicks(await ctx.get(CoordinatorKind.contract, at), "mark")!;
+			await assert.rejects(mark.arrange({ id: queued!.id, to: "out" }, ctx), /in its workspace/);
+		});
+		assert.equal((await queueOf(world, leo, tea, () => true, "it")).length, 1);
+		const stopped = await coordinatingAs(world, tea, (ref, ctx) => ref.stop({ thread }, ctx));
+		assert.deepEqual(stopped, { stopped: true });
+		await queueOf(world, world.owner, tea, (all) => all.length === 0, "nothing left");
 	});
 
 	it("stays with why where it can't start, told once, and starts when that is seen to", async () => {
@@ -228,14 +297,14 @@ describe("work beyond the limit", () => {
 			],
 			{ folder: repo.root },
 		);
-		await limitTo(tea, 1);
+		await limitTo(world, tea, 1);
 		await say(world, tea.session, "Do both");
-		await queueOf(tea, (all) => all.length === 1, "it waits");
+		await queueOf(world, world.owner, tea, (all) => all.length === 1, "it waits");
 		const config = join(repo.root, ".git", "config");
 		await rename(config, `${config}.kept`);
 		await writeFile(config, "[broken\n");
 		await open("go");
-		const [next] = await queueOf(tea, ([one]) => one !== undefined && one.why !== "", "why");
+		const [next] = await queueOf(world, world.owner, tea, ([one]) => one !== undefined && one.why !== "", "why");
 		assert.match(next!.why, /config/);
 		const heard = await saidIn(world, tea.session, (text) => text.includes("could not start"), "word of it");
 		assert.match(heard, /"Next" could not start, though there is room: [^\n]*config/);
@@ -254,3 +323,10 @@ async function idleOne(tea: Tea, name: string, model: ModelChoice): Promise<Sess
 	await saidIn(world, session, (text) => text.includes("Hello."), "its answer");
 	return session;
 }
+
+/** Whose work the store keeps for `tea`, shown or not. */
+const kept = ({ coordinator }: Tea) =>
+	world.t.host.root(async (ctx) => {
+		const { items } = await (await ctx.get(QueueStore, {})).items.of.page({ coordinator }, 100, ctx);
+		return items.map(({ thread }) => thread);
+	}, context);

@@ -7,10 +7,8 @@ import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
-	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	epochOf,
-	type PiRoamPrincipal,
 	Request,
 	type SessionId,
 	sleep,
@@ -30,9 +28,11 @@ import { Turns } from "../turns.ts";
 import {
 	as,
 	coordinating,
+	coordinatingAs,
 	coordinatorAnswering,
 	eventually,
 	installedServer,
+	limitTo,
 	makePlace,
 	modelAnswering,
 	moving,
@@ -71,10 +71,6 @@ function starting(title: string, model: ModelChoice): string {
 	const args = `{ title: ${JSON.stringify(title)}, brief: 'Write the note.', model: ${JSON.stringify(model)} }`;
 	return script(`try { return await ${TOOLS}start(${args}); } catch (error) { return error.message; }`);
 }
-
-/** Has only `limit` threads of `tea` work at once. */
-const limitTo = (tea: Tea, limit: number) =>
-	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setLimit({ limit }, ctx));
 
 /** The session named `name` at `tea`, once it is there. */
 async function threadNamed(tea: Tea, name: string): Promise<SessionId> {
@@ -133,22 +129,9 @@ async function heardAt(tea: Tea): Promise<void> {
 	assert.match(heard, /Thread "Green tea" [^\n]*finished a run\.\n\nThe note is written\./);
 }
 
-/** Runs `fn` on the Coordinator of `tea` as the coordinator's agent. */
-async function coordinatingAs<T>(
-	{ session, coordinator }: Tea,
-	fn: (ref: Awaited<ReturnType<typeof coordinateAt>>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
-): Promise<T> {
-	const client = await world.t.client({ kind: "worker", session }, context);
-	return client.root(async (ctx) => fn(await coordinateAt(session, coordinator, ctx), ctx), context);
-}
-
-async function coordinateAt(workspace: SessionId, thing: Tea["coordinator"], ctx: Ctx<PiRoamPrincipal>) {
-	return withTicks(await ctx.get(CoordinatorKind.contract, { workspace, thing }), "coordinate")!;
-}
-
 /** Gives thread `thread` more, as the coordinator's agent. */
 async function tellAs(tea: Tea, thread: SessionId, message: string): Promise<void> {
-	await coordinatingAs(tea, (ref, ctx) => ref.tell({ thread, message }, ctx));
+	await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message }, ctx));
 }
 
 /** Gives thread `thread` work as another session's agent would, whatever the coordinator's session does. */
@@ -402,7 +385,7 @@ describe("a report", () => {
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
 		assert.doesNotMatch(heard, /never delete/);
 		const entry = Number(/__message with `entry: (\d+)`/.exec(heard)?.[1]);
-		const { text } = await coordinatingAs(tea, (ref, ctx) => ref.message({ thread, entry }, ctx));
+		const { text } = await coordinatingAs(world, tea, (ref, ctx) => ref.message({ thread, entry }, ctx));
 		assert.equal(text, long.slice(0, 50_000));
 	});
 });
@@ -491,12 +474,12 @@ describe("what happened unseen", () => {
 		await saidIn(world, thread, (text) => text.includes("Done."), "the end");
 		await switchPlugin(world, true);
 		await missedAt(tea);
-		const { messages } = await coordinatingAs(tea, (ref, ctx) => ref.messages({ thread }, ctx));
+		const { messages } = await coordinatingAs(world, tea, (ref, ctx) => ref.messages({ thread }, ctx));
 		const texts = messages.map(({ text }) => text).join("\n");
 		assert.match(texts, /the question "Keep the original\? \[Yes \/ No\]" was answered: Yes/);
 		assert.match(texts, /the question "Remove the copies\? [^\n]*not known whole[^\n]*was answered: No/);
 		const entry = Number(/"Remove[^\n]*`entry: (\d+)`\) was answered/.exec(texts)?.[1]);
-		const { text } = await coordinatingAs(tea, (ref, ctx) => ref.message({ thread, entry }, ctx));
+		const { text } = await coordinatingAs(world, tea, (ref, ctx) => ref.message({ thread, entry }, ctx));
 		assert.ok(text.includes(long), text);
 	});
 
@@ -512,7 +495,7 @@ describe("what happened unseen", () => {
 		await agedSweep();
 		await eventually(async () => {
 			await agedSweep();
-			return !(await coordinatingAs(tea, (ref, ctx) => ref.look({}, ctx))).threads.some(
+			return !(await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx))).threads.some(
 				({ state }) => state === "working",
 			);
 		}, "the place free again");
@@ -591,7 +574,7 @@ describe("what happened unseen", () => {
 		assert.match(heard, /did something unseen[\s\S]*finished a run/);
 		// It reads there what it missed.
 		const after = Number(/`after: (\d+)`/.exec(heard)?.[1]);
-		const { messages } = await coordinatingAs(tea, (ref, ctx) => ref.messages({ thread, after }, ctx));
+		const { messages } = await coordinatingAs(world, tea, (ref, ctx) => ref.messages({ thread, after }, ctx));
 		assert.deepEqual(
 			messages.slice(0, 2).map(({ by, text }) => [by, text]),
 			[
@@ -627,7 +610,7 @@ describe("the limit", () => {
 			"It waits.",
 			"Good to know.",
 		]);
-		await limitTo(tea, 1);
+		await limitTo(world, tea, 1);
 		await say(world, tea.session, "Write about green tea");
 		await saidIn(world, tea.session, (text) => text.includes("Started."), "the start");
 		const thread = await threadNamed(tea, "Green tea");
@@ -646,19 +629,19 @@ describe("the limit", () => {
 		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
 		const other = await modelAnswering(world, ["Other done."]);
 		const tea = await coordinatorAnswering(world, ["Good to know."]);
-		await limitTo(tea, 1);
+		await limitTo(world, tea, 1);
 		const thread = await newSession(world, tea.place, "Green tea", { model: slow });
 		await tellAs(tea, thread, "Write the note");
 		await saidIn(world, thread, (text) => text.includes("sleep 60"), "the thread at work");
-		const { queued } = await coordinatingAs(tea, (ref, ctx) =>
+		const { queued } = await coordinatingAs(world, tea, (ref, ctx) =>
 			ref.start({ title: "Black tea", brief: "Write it", model: other }, ctx),
 		);
 		assert.equal(queued?.before, 0);
 		await tellAs(tea, thread, "Call it Sencha");
-		assert.equal((await coordinatingAs(tea, (ref, ctx) => ref.look({}, ctx))).queue.length, 1);
+		assert.equal((await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx))).queue.length, 1);
 		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
 		await saidIn(world, tea.session, (text) => text.includes("Other done."), "the other's report");
-		assert.deepEqual((await coordinatingAs(tea, (ref, ctx) => ref.look({}, ctx))).queue, []);
+		assert.deepEqual((await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx))).queue, []);
 	});
 
 	it("counts a thread whose own agent is done while a subagent of its still works", async () => {
@@ -675,7 +658,7 @@ describe("the limit", () => {
 			"Heard the end.",
 			"Heard the other.",
 		]);
-		await limitTo(tea, 1);
+		await limitTo(world, tea, 1);
 		await say(world, tea.session, "Write about green tea");
 		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the first run's report");
 		await say(world, tea.session, "Now black tea");

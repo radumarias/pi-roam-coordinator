@@ -28,6 +28,7 @@ import {
 	coordinatorAnswering,
 	eventually,
 	foldersOf,
+	limitTo,
 	makePlace,
 	modelAnswering,
 	moving,
@@ -211,9 +212,7 @@ describe("threads that work on code", () => {
 			folder: repo.root,
 		});
 		await setWork(tea, { setup: 'sleep 3; cat "$PI_MAIN_FOLDER/tea.md" > ready.txt; echo all set; exit 3' });
-		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
-		);
+		await limitTo(world, tea, 1);
 		await say(world, tea.session, "Write both");
 		const { session } = await folderIn(tea, "preparing");
 		assert.match(await saidIn(world, tea.session, (text) => text.includes("One runs."), "both"), /"queued"/);

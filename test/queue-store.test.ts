@@ -9,7 +9,6 @@ import {
 	BACKGROUND_CONTEXT as context,
 	createHost,
 	defineFacet,
-	epochOf,
 	type Host,
 	openStore,
 	type PiRoamPrincipal,
@@ -56,65 +55,74 @@ afterEach(async () => {
 	await rm(folder, { recursive: true, force: true });
 });
 
-const add = (id: string, more: { readonly thread?: string; readonly coordinator?: typeof COORDINATOR } = {}) =>
-	store.add(
-		{
-			id,
-			coordinator: COORDINATOR,
-			thread: "",
-			title: id,
-			text: `Do ${id}`,
-			line: "",
-			model: null,
-			code: true,
-			at: epochOf(1),
-			...more,
-		},
-		context,
-	);
-const items = async (coordinator = COORDINATOR) =>
-	(await store.items.of.page({ coordinator }, 100, context)).items.map(({ id }) => id);
-const one = async (id: string) => (await store.items.one.page({ id }, 1, context)).items[0];
+type Of = { readonly thread?: string; readonly coordinator?: typeof COORDINATOR };
+const add = (id: string, more: Of = {}) => {
+	const task = { title: id, text: `Do ${id}`, line: "", model: null, code: true };
+	return store.add({ id, coordinator: COORDINATOR, thread: "", ...task, ...more }, context);
+};
+const rows = async (coordinator = COORDINATOR) => (await store.items.of.page({ coordinator }, 100, context)).items;
+const items = async (coordinator = COORDINATOR) => (await rows(coordinator)).map(({ id }) => id);
+const of = (id: string, coordinator = COORDINATOR) => ({ id, coordinator });
 
 it("keeps the order work came in, one put first before all, and still does after a restart", async () => {
-	assert.equal(await add("a"), 0);
-	assert.equal(await add("b"), 1);
-	assert.equal(await add("x", { coordinator: OTHER }), 0);
-	assert.equal(await add("c"), 2);
+	for (const id of ["a", "b", "c"]) assert.equal(await add(id), id);
+	await add("x", { coordinator: OTHER });
 	assert.deepEqual(await items(), ["a", "b", "c"]);
-	assert.equal(await store.first({ id: "c" }, context), true);
-	assert.equal(await store.first({ id: "b" }, context), true);
-	assert.equal(await store.first({ id: "b" }, context), true);
+	assert.equal(await store.first(of("c"), context), true);
+	assert.equal(await store.first(of("b"), context), true);
+	assert.equal(await store.first(of("b"), context), true);
 	assert.deepEqual(await items(), ["b", "c", "a"]);
-	assert.equal(await store.remove({ id: "c" }, context), true);
-	assert.equal(await store.remove({ id: "c" }, context), false);
-	assert.equal(await store.first({ id: "c" }, context), false);
-	assert.equal(await add("d"), 2);
+	assert.equal(await store.remove(of("c"), context), true);
+	assert.equal(await store.remove(of("c"), context), false);
+	assert.equal(await store.first(of("c"), context), false);
+	await add("d");
 	await close();
 	await open();
 	assert.deepEqual(await items(), ["b", "a", "d"]);
 	assert.deepEqual(await items(OTHER), ["x"]);
+	assert.deepEqual(new Set(await store.waiting({}, context)), new Set([COORDINATOR, OTHER]));
 	await store.clear({ coordinator: COORDINATOR }, context);
 	assert.deepEqual([await items(), await items(OTHER)], [[], ["x"]]);
+	assert.deepEqual(await store.waiting({}, context), [OTHER]);
 });
 
-it("finds what waits for a thread, takes more for it, and forgets it with the thread", async () => {
+it("is changed by its own Coordinator alone", async () => {
+	await add("a");
+	assert.equal(await store.first(of("a", OTHER), context), false);
+	assert.equal(await store.remove(of("a", OTHER), context), false);
+	assert.deepEqual(await items(), ["a"]);
+});
+
+it("takes more for a thread until it is sent, each Coordinator its own, and forgets it with the thread", async () => {
 	const thread = ids.session("t1");
 	await add("start");
-	await add("tell", { thread });
-	const found = async () => (await store.items.ofThread.page({ thread }, 9, context)).items;
+	assert.equal(await add("one", { thread }), "one");
+	assert.equal(await add("two", { thread }), "one");
+	assert.equal(await add("theirs", { thread, coordinator: OTHER }), "theirs");
+	await store.sending({ id: "one" }, context);
+	assert.equal(await add("three", { thread }), "three");
 	assert.deepEqual(
-		(await found()).map(({ id }) => id),
-		["tell"],
+		(await rows()).map(({ text }) => text),
+		["Do start", "Do one\n\nDo two", "Do three"],
 	);
-	assert.equal((await store.items.ofThread.page({ thread: "" }, 9, context)).items.length, 0);
-	await store.append({ id: "tell", text: "In blue" }, context);
-	assert.equal((await one("tell"))?.text, "Do tell\n\nIn blue");
-	await store.held({ id: "start", why: "no room for it" }, context);
-	await store.made({ id: "start", thread, folder: "f1" }, context);
-	const start = await one("start");
-	assert.deepEqual([start?.thread, start?.folder, start?.why], [thread, "f1", "no room for it"]);
+	assert.equal(await store.forget({ thread, coordinator: COORDINATOR }, context), true);
+	assert.deepEqual([await items(), await items(OTHER)], [["start"], ["theirs"]]);
 	assert.equal(await store.forget({ thread }, context), true);
 	assert.equal(await store.forget({ thread }, context), false);
-	assert.deepEqual(await items(), []);
+	assert.deepEqual([await items(), await items(OTHER)], [["start"], []]);
+});
+
+it("keeps why one didn't start until it is put first, and the thread made for it", async () => {
+	const thread = ids.session("t1");
+	await add("start");
+	await store.held({ id: "start", why: "no machine" }, context);
+	await store.told({ id: "start" }, context);
+	await store.made({ id: "start", thread, folder: "f1" }, context);
+	const now = async () => {
+		const [row] = await rows();
+		return [row?.thread, row?.folder, row?.sent, row?.why, row?.told];
+	};
+	assert.deepEqual(await now(), [thread, "f1", true, "no machine", true]);
+	await store.first(of("start"), context);
+	assert.deepEqual(await now(), [thread, "f1", true, "", true]);
 });

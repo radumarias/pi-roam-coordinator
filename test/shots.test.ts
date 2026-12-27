@@ -28,6 +28,7 @@ import {
 	as,
 	coordinating,
 	coordinatorAnswering,
+	limitTo,
 	modelAnswering,
 	moving,
 	newSession,
@@ -299,9 +300,7 @@ describe("the app", () => {
 			),
 			"One is at work, three wait.",
 		]);
-		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
-		);
+		await limitTo(world, tea, 1);
 		await say(world, tea.session, "Do all four");
 		const b = page.browser;
 		await page.open(`/at/w/${tea.place}`);

@@ -2,7 +2,7 @@
 // go, and for who may, putting one first or taking it out.
 
 import { IconButton } from "@earendil-works/elanor-react";
-import { CloseIcon, MoveUpIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CloseIcon, ErrorLine, MoveUpIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import styles from "./app.module.css";
 import type { QueuedWork } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -25,60 +25,72 @@ export function QueueList({
 				{t("queued")} <span className={styles.count}>{queue.length}</span>
 			</h3>
 			{queue.map((work, at) => (
-				<div className={styles.queued} data-coordinator-queued={work.id} key={work.id}>
-					<span aria-hidden="true" className={styles.mark} />
-					<span className={styles.words}>
-						<span className={styles.name}>{work.title || t("queuedThread")}</span>
-						{work.why === "" && work.thread === "" ? null : (
-							<span className={styles.why}>{work.why === "" ? t("queuedTell") : t("queuedHeld", work.why)}</span>
-						)}
-					</span>
-					{arrange === undefined ? null : <Arrange arrange={arrange} isFirst={at === 0} work={work} />}
-				</div>
+				<Queued arrange={arrange} isFirst={at === 0} key={work.id} work={work} />
 			))}
 		</section>
 	);
 }
 
-/** Start next, and Remove. */
-function Arrange({
-	work: { id, title },
+/** One of them, with Start next and Remove for who may. */
+function Queued({
+	work,
 	isFirst,
 	arrange,
 }: {
 	readonly work: QueuedWork;
 	readonly isFirst: boolean;
+	readonly arrange: Resolve | undefined;
+}) {
+	const { t } = useMessages(messages);
+	const { id, thread, why } = work;
+	const title = work.title || t("queuedThread");
+	return (
+		<div className={styles.queued} data-coordinator-queued={id}>
+			<span aria-hidden="true" className={styles.mark} />
+			<span className={styles.words}>
+				<span className={styles.name}>{title}</span>
+				{why === "" && thread === "" ? null : (
+					<span className={styles.why}>{why === "" ? t("queuedTell") : t("queuedHeld", why)}</span>
+				)}
+			</span>
+			{arrange === undefined ? null : <Arrange arrange={arrange} id={id} isFirst={isFirst} title={title} />}
+		</div>
+	);
+}
+
+/** Start next, and Remove; why one was refused under them. */
+function Arrange({
+	id,
+	title,
+	isFirst,
+	arrange,
+}: {
+	readonly id: string;
+	readonly title: string;
+	readonly isFirst: boolean;
 	readonly arrange: Resolve;
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction(arrange);
-	const go = (to: "first" | "out") => () => action.run((ctx) => arrange.arrange({ id, to }, ctx));
+	const button = (to: "first" | "out") => ({
+		"aria-label": `${t(to === "first" ? "queueFirst" : "queueOut")}: ${title}`,
+		density: "compact" as const,
+		disabled: action.pending,
+		hierarchy: "tertiary" as const,
+		onClick: () => action.run((ctx) => arrange.arrange({ id, to }, ctx)),
+		title: t(to === "first" ? "queueFirst" : "queueOut"),
+	});
 	return (
 		<>
 			{isFirst ? null : (
-				<IconButton
-					aria-label={`${t("queueFirst")}: ${title}`}
-					data-coordinator-queue-first={id}
-					density="compact"
-					disabled={action.pending}
-					hierarchy="tertiary"
-					onClick={go("first")}
-					title={action.error ?? t("queueFirst")}
-				>
+				<IconButton {...button("first")} data-coordinator-queue-first={id}>
 					<MoveUpIcon />
 				</IconButton>
 			)}
-			<IconButton
-				aria-label={`${t("queueOut")}: ${title}`}
-				data-coordinator-queue-out={id}
-				density="compact"
-				disabled={action.pending}
-				hierarchy="tertiary"
-				onClick={go("out")}
-				title={action.error ?? t("queueOut")}
-			>
+			<IconButton {...button("out")} data-coordinator-queue-out={id}>
 				<CloseIcon />
 			</IconButton>
+			<ErrorLine text={action.error} />
 		</>
 	);
 }

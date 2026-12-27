@@ -204,17 +204,9 @@ export async function planned(
 	const { machine, folder: people } = location.location;
 	const at = await reached(keep(), own.place, machine, ctx);
 	if (at === undefined)
-		throw invalid(
-			"args",
-			"coordinator: the machine this workspace's folder is on can't be reached now, so no thread was started: " +
-				"tell people, or try again later.",
-		);
+		throw invalid("args", "coordinator: the machine this workspace's folder is on can't be reached now");
 	const repository = await repositoryOf(gitOn(at, ctx), people).catch((error: Error) => {
-		throw invalid(
-			"args",
-			`coordinator: git can't tell whether ${people} is in a repository, so no thread was started: ${error.message}. ` +
-				"Tell people; `code: false` starts one that works in that folder itself.",
-		);
+		throw invalid("args", `coordinator: git can't tell whether ${people} is in a repository: ${error.message}`);
 	});
 	if (repository === undefined) return undefined;
 	const { root, inside } = repository;

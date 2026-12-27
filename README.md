@@ -47,7 +47,7 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 - **The queue:** work there is no room for waits on the server, listed under **Queued** in the order it goes, and starts
   by itself when a thread is done, also after a restart. Who may resolve threads may put work first or take it out, and
   so may the coordinator. What can't start though there is room stays in the list with why, holds up nothing behind it
-  and is tried again; the coordinator is told once.
+  and is tried again, less often each time; the coordinator is told once.
 - **A branch and folder per thread:** where the place's folder is in a git repository, each thread the coordinator starts
   works on a branch of its own, in a folder of its own. See [Threads that change code](#threads-that-change-code).
 - **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own. With a plugin
@@ -115,7 +115,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 
 `radumarias__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
 session; a place's **Project coordinator tools** switch it off for the agents there. A coordinator's own session has
-`start`, `tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `radumarias__coordinator__coordinator`, a
+`start`, `tell`, `look`, `answers`, `read`, `message`, `stop`, `queue` and `resolve` in `radumarias__coordinator__coordinator`, a
 thread has `note`; `api("radumarias__coordinator__coordinator")` describes them.
 
 ## Develop

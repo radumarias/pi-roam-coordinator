@@ -18,7 +18,7 @@ import {
 	usePageSlot,
 } from "@earendil-works/pi-roam/v1/web";
 import { reasonOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import styles from "./app.module.css";
 import type { CoordinatorKind, QueuedWork, ThreadFolder } from "./contract.ts";
 import { KeptFolders } from "./folders.tsx";
@@ -67,31 +67,30 @@ export function Overview({
 		<div className={styles.groups} data-coordinator-overview="">
 			{GROUPS.map((group) => {
 				const rows = threads.groups.get(group)!;
-				const queued = group === "working" ? <QueueList arrange={resolve} key="queue" queue={queue} /> : null;
-				if (rows.length === 0) return queued;
 				const list = rows.map((thread) => (
 					<Row key={thread.session} resolve={resolve} thread={thread} workspace={workspace} />
 				));
-				return group === "resolved" ? (
-					<Folded
-						count={rows.length}
-						group={group}
-						key={group}
-						unread={rows.some(({ mark }) => mark === "unread")}
-						workspace={workspace}
-					>
-						{list}
-					</Folded>
-				) : (
-					[
-						<section className={styles.group} data-coordinator-group={group} key={group}>
-							<h3 className={styles.heading}>
-								{t(group)} <span className={styles.count}>{rows.length}</span>
-							</h3>
-							{list}
-						</section>,
-						queued,
-					]
+				return (
+					<Fragment key={group}>
+						{rows.length === 0 ? null : group === "resolved" ? (
+							<Folded
+								count={rows.length}
+								group={group}
+								unread={rows.some(({ mark }) => mark === "unread")}
+								workspace={workspace}
+							>
+								{list}
+							</Folded>
+						) : (
+							<section className={styles.group} data-coordinator-group={group}>
+								<h3 className={styles.heading}>
+									{t(group)} <span className={styles.count}>{rows.length}</span>
+								</h3>
+								{list}
+							</section>
+						)}
+						{group === "working" ? <QueueList arrange={resolve} queue={queue} /> : null}
+					</Fragment>
 				);
 			})}
 			<KeptFolders folders={folders} />

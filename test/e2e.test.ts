@@ -30,6 +30,7 @@ import {
 	as,
 	coordinating,
 	coordinatorAnswering,
+	limitTo,
 	listedFor,
 	makePlace,
 	modelAnswering,
@@ -225,9 +226,7 @@ describe("a coordinated workspace", () => {
 			"const done = await Promise.allSettled(starts);\n" +
 			"return done.map((one) => one.value?.thread ? 'started' : 'queued behind ' + one.value.queued.before).join(' | ');";
 		const tea = await coordinatorAnswering(world, [script(both), "One runs.", "One is done.", "Two is done."]);
-		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
-		);
+		await limitTo(world, tea, 1);
 		await say(world, tea.session, "Do both");
 		const first = await saidIn(world, tea.session, (text) => text.includes("One runs."), "the first start");
 		assert.match(first, /started \| queued behind 0/);

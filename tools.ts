@@ -1,4 +1,4 @@
-// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, resolve) and a thread's one
+// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, resolve) and a thread's one
 // (note). Each is behind code mode in the Coordinator's namespace, only in the main conversation, and opens the
 // Coordinator for its call as the agents; the server decides who may do what.
 
@@ -137,7 +137,8 @@ function stop(coordinator: CoordinatorId) {
 		name: toolName("stop"),
 		description:
 			`Stops what a thread does now (${THREAD_FROM}); it keeps what it has and takes more with ${toolName("tell")}. ` +
-			"Answers `{ stopped }`: false when it did nothing.",
+			"What it was told and hasn't heard yet, waiting for room or its folder, is off until you tell it again. " +
+			"Answers `{ stopped }`: false when there was nothing to stop.",
 		parameters: obj({ thread: SessionId }),
 		structuredOutputSchema: obj({ stopped: bool() }),
 		scope: "main",

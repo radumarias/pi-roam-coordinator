@@ -3,8 +3,9 @@
 
 import {
 	and,
+	arr,
 	bool,
-	EpochMs,
+	type Ctx,
 	eq,
 	type FacetHost,
 	int,
@@ -13,6 +14,7 @@ import {
 	ne,
 	nul,
 	obj,
+	opt,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -31,18 +33,13 @@ import { coordinatorPlugin } from "./plugin.ts";
 export const Task = { title: str(), text: str(), line: str(), model: union([ModelChoice, nul()]), code: bool() };
 
 /** A new thread to be (see `Task`). */
-export type Task = {
-	readonly title: string;
-	readonly text: string;
-	readonly line: string;
-	readonly model: ModelChoice | null;
-	readonly code: boolean;
-};
+export type Task = Static<ReturnType<typeof obj<typeof Task>>>;
 
 /**
  * Work that waits, the smallest `place` first. `thread` is who hears `text`: `""` for a new thread until that is made;
- * then it goes on from there after a stop, `folder` the one it was planned with (`work-store.ts`). `why`: what kept it
- * from starting though there was room.
+ * then it goes on from there after a stop, `folder` the one it was planned with (`work-store.ts`). `sent`: it may have
+ * been sent, under its id's name, so its text stays as it is. `why`: what kept it from starting though there was room,
+ * `told` whether the coordinator knows.
  */
 export const StoredQueued = obj({
 	id: str(),
@@ -51,42 +48,45 @@ export const StoredQueued = obj({
 	thread: str(),
 	folder: str(),
 	...Task,
+	sent: bool(),
 	why: str(),
-	at: EpochMs,
+	told: bool(),
 });
 
 /** Work that waits as stored (see `StoredQueued`). */
 export type StoredQueued = Static<typeof StoredQueued>;
 
 const One = obj({ id: str() });
+const OfCoordinator = obj({ coordinator: CoordinatorId });
+const OneOf = obj({ id: str(), coordinator: CoordinatorId });
 
 export const QueueStore = coordinatorPlugin.local("queue", {
 	version: 1,
 	params: {},
 	members: {
 		items: queries(StoredQueued, {
-			one: One,
 			/** A Coordinator's, in the order they go. */
-			of: obj({ coordinator: CoordinatorId }),
-			/** What waits to be told a thread. */
-			ofThread: obj({ thread: str() }),
-			all: obj({}),
+			of: OfCoordinator,
 		}),
-		/** Puts work at the end; gives how much is before it. */
-		add: method(obj({ id: str(), coordinator: CoordinatorId, thread: str(), ...Task, at: EpochMs }), int()),
-		/** More for the same thread: it hears both at once. */
-		append: method(obj({ id: str(), text: str() }), nul()),
+		/** The Coordinators with work that waits. */
+		waiting: method(obj({}), arr(CoordinatorId)),
+		/** Puts work at the end, or its text to what waits for the same thread, which hears both at once; gives its id. */
+		add: method(obj({ id: str(), coordinator: CoordinatorId, thread: str(), ...Task }), str()),
+		/** It is being sent. */
+		sending: method(One, nul()),
 		/** Its thread was made. */
 		made: method(obj({ id: str(), thread: str(), folder: str() }), nul()),
-		/** Why it didn't start. */
+		/** Why it didn't start; `""` while it only lacks room. */
 		held: method(obj({ id: str(), why: str() }), nul()),
-		/** Puts it before all others; `false` where it is gone. */
-		first: method(One, bool()),
+		/** The coordinator knows that it didn't start. */
+		told: method(One, nul()),
+		/** Puts it before all others, to be tried at once; `false` where it is gone. */
+		first: method(OneOf, bool()),
 		/** Takes it out; `false` where it is gone. */
-		remove: method(One, bool()),
-		/** Takes out what was to be told a thread; `false` for nothing. */
-		forget: method(obj({ thread: str() }), bool()),
-		clear: method(obj({ coordinator: CoordinatorId }), nul()),
+		remove: method(OneOf, bool()),
+		/** Takes out what waits for a thread, of one Coordinator or of all; `false` for nothing. */
+		forget: method(obj({ thread: str(), coordinator: opt(CoordinatorId) }), bool()),
+		clear: method(OfCoordinator, nul()),
 	},
 });
 
@@ -103,8 +103,9 @@ const Queue = coordinatorPlugin.table("queue", {
 		line: str(),
 		model: json(Task.model, { version: 1 }),
 		code: bool(),
+		sent: bool(),
 		why: str(),
-		at: EpochMs,
+		told: bool(),
 	},
 	key: ["id"],
 	indexes: { by_coordinator: ["coordinator", "place"], by_thread: ["thread"] },
@@ -120,61 +121,59 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				.where((row) => eq(row.coordinator, coordinator))
 				.orderBy((row) => row.place);
 		// Index `by_thread`.
-		const ofThread = ({ thread }: { thread: string }) =>
-			query(Queue).where((row) => and(eq(row.thread, thread), ne(row.thread, "")));
+		const ofThread = (thread: string) => query(Queue).where((row) => and(eq(row.thread, thread), ne(row.thread, "")));
+		/** Changes the one with `id`; nothing where it is gone. */
+		const change = (id: string, changes: Partial<StoredQueued>, ctx: Ctx<PiRoamPrincipal>) =>
+			self.tx(async (tx) => {
+				tx.update(queue, { id }, changes);
+				return null;
+			}, ctx);
 		return {
-			items: self.queries(
-				queue,
-				{ map: (row) => row },
-				{
-					// The key.
-					one: ({ id }: { id: string }) => query(Queue).where((row) => eq(row.id, id)),
-					of: inOrder,
-					ofThread,
-					all: (_args: Record<never, never>) => query(Queue).orderBy((row) => row.id),
-				},
-			),
-			add: (row, ctx) =>
+			items: self.queries(queue, { map: (row) => row }, { of: inOrder }),
+			waiting: async (_args, ctx) => {
+				const found = new Set<CoordinatorId>();
+				for await (const { coordinator } of queue.rows(query(Queue), ctx)) found.add(coordinator);
+				return [...found];
+			},
+			add: ({ id, coordinator, thread, ...task }, ctx) =>
 				self.tx(async (tx) => {
-					let [before, last] = [0, 0];
-					for await (const { place } of tx.rows(queue, inOrder(row))) [before, last] = [before + 1, place];
-					tx.put(queue, { ...row, place: last + 1, folder: "", why: "" });
-					return before;
+					for await (const waits of tx.rows(queue, ofThread(thread)))
+						if (waits.coordinator === coordinator && !waits.sent) {
+							tx.update(queue, { id: waits.id }, { text: `${waits.text}\n\n${task.text}` });
+							return waits.id;
+						}
+					let last = 0;
+					for await (const { place } of tx.rows(queue, inOrder({ coordinator }))) last = place;
+					const fresh = { place: last + 1, folder: "", sent: false, why: "", told: false };
+					tx.put(queue, { id, coordinator, thread, ...task, ...fresh });
+					return id;
 				}, ctx),
-			append: ({ id, text }, ctx) =>
+			sending: ({ id }, ctx) => change(id, { sent: true }, ctx),
+			made: ({ id, thread, folder }, ctx) => change(id, { thread, folder, sent: true }, ctx),
+			held: ({ id, why }, ctx) => change(id, { why }, ctx),
+			told: ({ id }, ctx) => change(id, { told: true }, ctx),
+			first: ({ id, coordinator }, ctx) =>
 				self.tx(async (tx) => {
-					const row = await tx.get(queue, { id });
-					if (row !== undefined) tx.update(queue, { id }, { text: `${row.text}\n\n${text}` });
-					return null;
-				}, ctx),
-			made: ({ id, thread, folder }, ctx) =>
-				self.tx(async (tx) => {
-					tx.update(queue, { id }, { thread, folder });
-					return null;
-				}, ctx),
-			held: ({ id, why }, ctx) =>
-				self.tx(async (tx) => {
-					tx.update(queue, { id }, { why });
-					return null;
-				}, ctx),
-			first: ({ id }, ctx) =>
-				self.tx(async (tx) => {
-					const row = await tx.get(queue, { id });
-					if (row === undefined) return false;
-					const [first] = (await tx.page(queue, inOrder(row), 1)).items;
-					if (first !== undefined && first.id !== id) tx.update(queue, { id }, { place: first.place - 1 });
+					if ((await tx.get(queue, { id }))?.coordinator !== coordinator) return false;
+					const [first] = (await tx.page(queue, inOrder({ coordinator }), 1)).items;
+					const place = first === undefined || first.id === id ? {} : { place: first.place - 1 };
+					tx.update(queue, { id }, { ...place, why: "" });
 					return true;
 				}, ctx),
-			remove: ({ id }, ctx) =>
+			remove: ({ id, coordinator }, ctx) =>
 				self.tx(async (tx) => {
-					if ((await tx.get(queue, { id })) === undefined) return false;
+					if ((await tx.get(queue, { id }))?.coordinator !== coordinator) return false;
 					tx.delete(queue, { id });
 					return true;
 				}, ctx),
-			forget: ({ thread }, ctx) =>
+			forget: ({ thread, coordinator }, ctx) =>
 				self.tx(async (tx) => {
-					const any = (await tx.page(queue, ofThread({ thread }), 1)).items.length > 0;
-					if (any) tx.deleteWhere(queue, (row) => eq(row.thread, thread));
+					let any = false;
+					for await (const waits of tx.rows(queue, ofThread(thread)))
+						if (coordinator === undefined || waits.coordinator === coordinator) {
+							tx.delete(queue, { id: waits.id });
+							any = true;
+						}
 					return any;
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>

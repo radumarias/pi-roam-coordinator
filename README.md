@@ -1,8 +1,11 @@
-# Coordinator
+# Project coordinator
 
 One conversation that never ends, with a coordinator: you write everything there. It answers quick things itself and
 starts a thread for each piece of work, several at once. Beside the chat you see which threads work, which are done and
 which wait for you, and you answer a thread's question right there. Experimental: it changes as we use it.
+
+A fork of [badlogic's Coordinator](https://github.com/badlogic/pi-roam-coordinator) by Mario Zechner, under a name of its
+own (`radumarias.coordinator`): both can be installed in one Pi, and neither reads what the other keeps.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/coordinator-still.png">
@@ -17,12 +20,12 @@ Into a running Pi (Pi Roam 1.12 or newer): **Add plugin** on the Plugins page wi
 terminal on the Pi's machine:
 
 ```sh
-pi-roam plugin install https://github.com/badlogic/pi-roam-coordinator
+pi-roam plugin install https://github.com/radumarias/pi-roam-coordinator
 ```
 
-It makes no coordinator by itself, only the **Coordinator tools** in the Global settings: the switch for the tool with
-which agents make one. Press its tile on Home, then **New coordinator**; or **+ New** in any place, then Coordinator. An
-agent makes one when asked to, where it may make places.
+It makes no coordinator by itself, only the **Project coordinator tools** in the Global settings: the switch for the
+tool with which agents make one. Press its tile on Home, then **New coordinator**; or **+ New** in any place, then
+Project coordinator. An agent makes one when asked to, where it may make places.
 
 ## How it works
 
@@ -86,10 +89,10 @@ someone the chat's session alone was shared with. Their role in the place decide
 
 ## For agents
 
-`badlogic__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
-session; a place's **Coordinator tools** switch it off for the agents there. A coordinator's own session has `start`,
-`tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `badlogic__coordinator__coordinator`, a thread
-has `note`; `api("badlogic__coordinator__coordinator")` describes them.
+`radumarias__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
+session; a place's **Project coordinator tools** switch it off for the agents there. A coordinator's own session has
+`start`, `tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `radumarias__coordinator__coordinator`, a
+thread has `note`; `api("radumarias__coordinator__coordinator")` describes them.
 
 ## Develop
 

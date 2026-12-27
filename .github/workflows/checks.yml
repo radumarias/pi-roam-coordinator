@@ -1,0 +1,59 @@
+# The checks every change passes: types, lint, the plugin's own check and the quick tests, and beside them the test files
+# that run a real server, which take minutes. A new test file runs with the quick ones until it is named below.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm run test:files -- $(ls test/*.test.ts | grep -vE '/(e2e|reports|hot-swap|shots)\.test\.ts$')
+        if: ${{ !cancelled() }}
+
+  server:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: e2e
+            files: test/e2e.test.ts
+          - part: reports
+            files: test/reports.test.ts
+          - part: browser
+            files: test/hot-swap.test.ts test/shots.test.ts
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run test:files -- ${{ matrix.files }}
+        env:
+          CHROMIUM_BIN: /usr/bin/google-chrome

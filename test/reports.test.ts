@@ -588,7 +588,7 @@ describe("what happened unseen", () => {
 		assert.deepEqual(
 			messages.slice(0, 2).map(({ by, text }) => [by, text]),
 			[
-				["person Badlogic", "Do not publish"],
+				[`person ${world.owner.name}`, "Do not publish"],
 				["the thread", "Unseen."],
 			],
 		);

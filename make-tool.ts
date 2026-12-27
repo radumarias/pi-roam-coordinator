@@ -28,7 +28,7 @@ export function makeTool(here: () => SessionObjects["here"] | undefined) {
 	return defineTool({
 		name: agentTool(CoordinatedWorkspace.name, "make"),
 		description:
-			`Makes a coordinator right below a place (${WORKSPACE_FROM}): people write to it in one conversation and it ` +
+			`Makes a project coordinator right below a place (${WORKSPACE_FROM}): people write to it in one conversation and it ` +
 			"starts a thread for each piece of work. `goal` what the work is for, in the person's words; `location` where " +
 			'its sessions work: `{ kind: "folder", location: { machine, folder } }`, or `{ kind: "scratch", machine }`, a ' +
 			"new folder for each (the nearest session defaults' when left out); `private: true` hides it from people " +

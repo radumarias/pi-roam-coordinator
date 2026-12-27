@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	agentKind,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	idOf,
@@ -51,7 +52,7 @@ import { coordinatorPlugin } from "../plugin.ts";
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 /** The tools' names in a script, up to their verb. */
-export const TOOLS = "tools.badlogic__coordinator__coordinator__";
+export const TOOLS = `tools.${agentKind(CoordinatorKind.name)}__`;
 
 /**
  * The plugin's own files in a folder of their own: the repository can't be a test server's plugin, as Pi Roam's
@@ -309,11 +310,16 @@ export async function installedServer(): Promise<{ readonly t: TestServer; reado
 	return { t: await testServer({ dataDir, plugins: [TEST_MODEL_PROVIDER] }, context), plugin };
 }
 
-/** Switches this plugin on or off, as someone does while people and agents work. */
+/**
+ * Switches this plugin on or off, as someone does while people and agents work. A worker that ends at that moment leaves
+ * the switch owed ("write EPIPE"); the same switch asked for again delivers it.
+ */
 export async function switchPlugin({ t }: World, on: boolean): Promise<void> {
 	const runtime = await t.host.registry(ServerRuntime, context);
 	const request = { plugins: [coordinatorPlugin.name], on };
-	const answer = await runtime.value!.plugins.change({ kind: "switch", request }, context);
+	const change = () => runtime.value!.plugins.change({ kind: "switch", request }, context);
+	let answer = await change();
+	if (answer.kind === "owed") answer = await change();
 	if (answer.kind !== "delivered") throw new Error(`could not switch the plugin: ${JSON.stringify(answer)}`);
 }
 

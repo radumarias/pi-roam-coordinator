@@ -1,3 +1,12 @@
+## [Unreleased]
+
+### Changed
+
+- A fork of [badlogic's Coordinator](https://github.com/badlogic/pi-roam-coordinator) 0.2.0 under its own name,
+  `radumarias.coordinator`, shown as **Project coordinator**, so both can be installed in one Pi. Its
+  coordinators are its own: it doesn't take over those of the other plugin, and the agents' tools begin with
+  `radumarias__coordinator__`.
+
 ## [0.2.0]
 
 ### Added

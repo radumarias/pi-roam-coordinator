@@ -1,8 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "badlogic.coordinator",
+	"name": "radumarias.coordinator",
 	"version": "0.2.0",
-	"title": "Coordinator",
+	"title": "Project coordinator",
 	"description": "One conversation that coordinates your work: it splits it into threads, each a session of its own, and everyone there sees which threads work, wait for them or are done.",
 	"icon": "call_split",
 	"requires": ["pi.harness", "pi.sessions", "pi.coding", "pi.transcript"]

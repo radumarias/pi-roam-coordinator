@@ -239,7 +239,7 @@ export const COORDINATOR_SWITCHES = ["make"] as const;
 /** The agents' tools over coordinated workspaces: a switch per tool, so a place can keep them from its agents. */
 export const CoordinatorToolsKind = coordinatorPlugin.thing(
 	"tools",
-	toolSwitches(COORDINATOR_SWITCHES, "Coordinator tools"),
+	toolSwitches(COORDINATOR_SWITCHES, "Project coordinator tools"),
 );
 
 /** Something for people that lives in a thread: a document, a widget or a board. */

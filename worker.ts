@@ -63,7 +63,7 @@ export default defineFacet((host, self) => {
 	switchesTools(self, CoordinatorToolsKind, {
 		description: "Which tools for making coordinators the agents of a place have.",
 		names: COORDINATOR_SWITCHES,
-		seed: "Coordinator tools",
+		seed: "Project coordinator tools",
 		// No tool of its own: the place where a part is handed the session's objects, which `make` needs. (A second part
 		// on the same kind is refused, and a function for the switched tools came after Pi Roam 1.12.)
 		own: (objects) => {

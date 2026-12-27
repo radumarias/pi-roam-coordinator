@@ -4,8 +4,8 @@ import { coordinatorPlugin } from "./plugin.ts";
 
 export const messages = coordinatorPlugin.messages({
 	en: {
-		app: "Coordinator",
-		workspace: "Coordinator",
+		app: "Project coordinator",
+		workspace: "Project coordinator",
 		coordinator: "Coordinator",
 		tickRead: "See the threads",
 		tickMark: "Mark threads resolved",
@@ -77,15 +77,15 @@ export const messages = coordinatorPlugin.messages({
 		openCoding: "Open Coding",
 		openThread: "Open thread",
 		guestNote: "You see one thread here, not the coordinator it belongs to.",
-		toolsTitle: "Coordinator tools",
+		toolsTitle: "Project coordinator tools",
 		toolsNote: "Agents can make a coordinator where they may make places.",
 		toolsHidden: "Disabled here: agents here and below make no coordinators.",
 		toolMake: "Make coordinators",
 		save: "Save",
 	},
 	de: {
-		app: "Koordinator",
-		workspace: "Koordinator",
+		app: "Projektkoordinator",
+		workspace: "Projektkoordinator",
 		coordinator: "Koordinator",
 		tickRead: "Threads sehen",
 		tickMark: "Threads als erledigt markieren",
@@ -157,7 +157,7 @@ export const messages = coordinatorPlugin.messages({
 		openCoding: "Coding öffnen",
 		openThread: "Thread öffnen",
 		guestNote: "Du siehst hier einen Thread, nicht den Koordinator, zu dem er gehört.",
-		toolsTitle: "Koordinator-Werkzeuge",
+		toolsTitle: "Projektkoordinator-Werkzeuge",
 		toolsNote: "Agenten können einen Koordinator anlegen, wo sie Orte anlegen dürfen.",
 		toolsHidden: "Hier ausgeschaltet: Agenten hier und darunter legen keine Koordinatoren an.",
 		toolMake: "Koordinatoren anlegen",

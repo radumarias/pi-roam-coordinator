@@ -127,7 +127,8 @@ someone the chat's session alone was shared with. Their role in the place decide
 ## Limits
 
 - A thread's own folder is no sandbox: it keeps threads apart, but an agent can still change files elsewhere.
-- It sends no notifications, and tells no thread of failed checks or review comments: tell it yourself.
+- It sends no notifications, and tells no thread of failed checks, conflicts or review comments: tell it
+  yourself.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to.
 - Only a run whose end the plugin saw is reported. What a thread did while the plugin was off, or in another place, isn't
   pieced together: within about a minute the coordinator gets one line saying when it missed something, and is told to

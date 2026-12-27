@@ -12,7 +12,6 @@ import {
 	epochNow,
 	forbidden,
 	type Host,
-	idOf,
 	invalid,
 	NO_TIME,
 	type PiRoamPrincipal,
@@ -20,15 +19,13 @@ import {
 	type SessionId,
 	type Static,
 	sessionOf,
-	ThingsList,
-	until,
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
-import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
-import { AgentKind, SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
 import { MAKER } from "./maker.ts";
+import { giveModel, modelToName } from "./models.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredQueued, Task } from "./queue-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, wait, waiting } from "./room.ts";
@@ -143,7 +140,7 @@ export async function make(
 ): Promise<{ readonly thread: SessionId; readonly folder: string; readonly branch?: string }> {
 	const { work, bell } = acting;
 	const plan = code ? await planned(acting, own, title, root) : undefined;
-	const on = model ?? (await ownModel(own, root));
+	const on = model ?? (await modelToName(own, root));
 	const input = {
 		// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
 		shared: true,
@@ -167,22 +164,6 @@ export async function make(
 		await made?.(thread, folder, kept);
 	}, BACKGROUND_CONTEXT);
 	return { thread, folder, ...(plan === undefined ? {} : { branch: plan.branch }) };
-}
-
-/**
- * The coordinator's own model where its workspace has none set for new sessions, else `null`: people choose one under the
- * chat, and a thread without any fails at once.
- */
-async function ownModel({ place, session }: Own, root: Ctx<PiRoamPrincipal>): Promise<ModelChoice | null> {
-	if ((await nearestDefaults(place, root)).model !== null) return null;
-	const { list } = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
-	const [row] = (await until(list, () => true, root)).rows;
-	const thing = row && idOf(AgentKind, row);
-	if (thing === undefined) return null;
-	const agent = await root.get(AgentKind.contract, { workspace: session, thing });
-	const { rows } = await until(agent.settings, () => true, root);
-	const chosen = rows.find(({ conversation }) => conversation === agent.main.value)?.model;
-	return chosen ?? agent.model.value;
 }
 
 /** Gives a thread that was made its task, `text`, once its folder is ready where it has one. Asked again, it does it once. */
@@ -266,6 +247,7 @@ export async function give(
 	const { store, work, coordinator, bell } = acting;
 	const folder = await folderOf(work, thread, root);
 	if (folder?.took === requestId) return;
+	await giveModel(own, thread, root);
 	if (folder !== undefined && mustPrepare(folder)) {
 		const row = { resolved: false, line: lineOf(message), ...(await seenFrom(acting, own, thread, root)) };
 		await store.setThread({ coordinator, session: thread, ...row }, root);

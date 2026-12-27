@@ -131,6 +131,7 @@ describe("a coordinated workspace", () => {
 			[
 				write("By itself"),
 				callAnswer("bash", { command: `echo Itself > ${path}` }),
+				script(`return await tools.bash({ command: "echo Itself > ${path}" });`),
 				callAnswer(toolName("start"), brief),
 				"Started.",
 				"Heard.",
@@ -158,6 +159,19 @@ describe("a coordinated workspace", () => {
 		const thread = (await sessionsIn(world, world.owner, place, (names) => names.length === 2, "it")).get(
 			"Green tea",
 		)!;
+		assert.deepEqual(await steering(world, world.owner, thread, async ({ agent }) => agent.model.value), model);
+	});
+
+	it("gives a thread that began without a model one with its next message", async () => {
+		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
+		const thread = await newSession(world, tea.place, "Green tea");
+		const tell = script(`return await ${TOOLS}tell({ thread: ${JSON.stringify(thread)}, message: "Go on" });`);
+		const model = await modelAnswering(world, [tell, "Told.", "Written.", "Heard."]);
+		await steering(world, world.owner, tea.session, ({ agent }, ctx) =>
+			withTicks(agent, "configure")!.setModel({ conversation: agent.main.value!, model }, ctx),
+		);
+		await say(world, tea.session, "Have it go on");
+		await saidIn(world, thread, (text) => text.includes("assistant: "), "its answer");
 		assert.deepEqual(await steering(world, world.owner, thread, async ({ agent }) => agent.model.value), model);
 	});
 

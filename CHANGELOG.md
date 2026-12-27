@@ -13,7 +13,8 @@
 
 ### Fixed
 
-- A thread failed at once where its workspace has no model set for new sessions. It now starts on the coordinator's own.
+- A thread failed at once where its workspace has no model set for new sessions. It now starts on the coordinator's own, and one
+  that began without gets it with the next message.
 - A thread waiting for a person's answer was at times reported as done, when Pi recorded its question a moment late.
 - The end of a thread's run was at times missed while the coordinator's session was starting, so the thread counted as
   working for minutes.

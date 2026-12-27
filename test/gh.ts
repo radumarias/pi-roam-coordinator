@@ -56,7 +56,8 @@ export function pullNode(state: PullState, number = 12, over: object = {}): obje
 		headRefOid: "",
 		url: `https://github.com/ann/tea/pull/${number}`,
 		title: "Green tea",
-		createdAt: `2026-12-01T10:00:${number}Z`,
+		// After any thread of a test began.
+		createdAt: `2099-12-01T10:00:${String(number).padStart(2, "0")}Z`,
 		state: isOver ? state.toUpperCase() : "OPEN",
 		isDraft: state === "draft",
 		mergeable: "MERGEABLE",

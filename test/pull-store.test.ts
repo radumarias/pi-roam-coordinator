@@ -127,13 +127,16 @@ it("takes a merge heard of right after its thread was opened again for no news",
 	const { isSettled, settledAt } = await row();
 	assert.deepEqual([isSettled, settledAt], [true, NO_TIME]);
 	assert.equal(await answered(90, "merged", 13), true);
-	// Once it was heard to be open, or its thread worked, a merge is news again.
+	// Once it was heard to be open, a merge is news again.
 	await open(100);
 	await answered(100, "open", 14);
 	assert.equal(await answered(90, "merged", 14), true);
 	await open(110);
 	await ask("f1", 120);
-	assert.equal(await answered(120, "merged", 15), true);
+	// Nothing was heard since: it may have been merged before.
+	assert.equal(await answered(120, "merged", 15), false);
+	await ask("f1", 130);
+	assert.equal(await answered(130, "merged", 16), true);
 });
 
 it("asks again what was to be asked anew meanwhile, and later what got no answer, keeping what it knew", async () => {

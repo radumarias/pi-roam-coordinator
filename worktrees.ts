@@ -563,10 +563,10 @@ export async function repositoryOfRemote(at: MachineHost, root: string, remote: 
 
 /** The server a repository is at: people give one other names in ssh's settings. */
 async function hostOf(at: MachineHost, { host }: Repository, ctx: Root): Promise<string> {
-	if (host === "github.com") return host;
+	if (host.toLowerCase() === "github.com") return "github.com";
 	const ran = await ranOn(at, ["ssh", "-G", host], { cwd: at.home, timeout: ASK_SECONDS, env: {} }, SAID_MAX, ctx);
 	if (ran.code === -1) throw new Error(`ssh: ${ran.err}`);
-	return (ran.code === 0 ? hostIn(ran.out) : undefined) ?? host;
+	return (ran.code === 0 ? hostIn(ran.out) : undefined) ?? host.toLowerCase();
 }
 
 /** The Coordinator's row; none once it was deleted, which its folders outlive. */

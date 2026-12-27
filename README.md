@@ -96,7 +96,7 @@ otherwise. The coordinator reads GitHub's side of it through `gh`, GitHub's comm
   has commits beyond it, more work waits for the thread, or that waits for an answer of yours. Nobody but you, or a
   thread you told to, merges anything.
 - The pull request is the one of the thread's own branch, or of one it went on to, never someone else's that it only
-  looks at.
+  looks at, nor one opened before the thread began.
 - Only pull requests from the repository a branch was pushed to count, not one from a stranger's copy. A server of your
   own counts as GitHub when its name begins with `github.` or ends in `.ghe.com`.
 - An Editor can have them opened as drafts, in the settings.

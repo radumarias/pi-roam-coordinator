@@ -316,7 +316,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["goal", "session", "limit", "threads", "work", "folders", "pulls", "queue"],
+			gives: ["goal", "session", "limit", "threads", "work", "gh", "folders", "pulls", "queue"],
 			atLeast: viewer,
 		},
 		mark: { label: messages.message("tickMark"), gives: ["read", "setResolved", "arrange"], atLeast: participant },

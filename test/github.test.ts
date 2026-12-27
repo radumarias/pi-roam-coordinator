@@ -55,6 +55,10 @@ it("knows a server as GitHub by its name, also behind a name of ssh's own", () =
 	assert.equal(hostIn("user git\nhostname github.com\nport 22\n"), "github.com");
 	assert.equal(hostIn("hostname ssh.github.com\n"), "github.com");
 	assert.equal(hostIn(""), undefined);
+	// Its settings tell large letters from small; what they stand for is the same either way.
+	assert.equal(repositoryAt("git@GitHub-Work:ann/tea.git")?.host, "GitHub-Work");
+	assert.equal(repositoryAt("https://GitHub.com/ann/tea.git")?.host, "github.com");
+	assert.equal(hostIn("hostname GitHub.com\n"), "github.com");
 });
 
 it("asks about branches in one question, their names never part of its own text", () => {

@@ -22,7 +22,7 @@ import { PullStore } from "../pull-store.ts";
 import { CoordinatorStore } from "../store.ts";
 import { WorkStore } from "../work-store.ts";
 import { ghAnswers, ghAsked, pullNode } from "./gh.ts";
-import { git, type TestRepo, testRepo } from "./repo.ts";
+import { commit, git, type TestRepo, testRepo } from "./repo.ts";
 import {
 	as,
 	coordinating,
@@ -291,7 +291,7 @@ describe("a thread's pull request", () => {
 		await say(world, thread, "Go on");
 		await stateOf(tea, "open");
 		// By when it was opened: each repository counts its own.
-		const before = { createdAt: "2026-11-01T10:00:00Z" };
+		const before = { createdAt: "2099-11-01T10:00:00Z" };
 		ghAnswers({ [folder.branch]: [pullNode("closed", 5000, before)], better: [pullNode("merged", 14)] });
 		await dueNow(folder.branch);
 		assert.equal((await stateOf(tea, "merged"))[0]!.number, 14);
@@ -369,6 +369,58 @@ describe("a thread's pull request", () => {
 		ghAnswers({ [folder.branch]: [pullNode("merged", 15, { headRefOid: last }), pullNode("merged", 12)] });
 		await dueNow(folder.branch);
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
+	});
+
+	it("merged, closes its thread by its own branch, not by the one it looks at or went on to", async () => {
+		await git(repo.root, "checkout", "-q", "-b", "theirs");
+		await commit(repo.root, "theirs.md", "Theirs\n");
+		await git(repo.root, "push", "-q", "origin", "HEAD:ann/other");
+		await git(repo.root, "checkout", "-q", "main");
+		const look = "git fetch -q && git checkout -q ann/other";
+		const more =
+			"echo more > more.md && git add -A && git -c user.name=T -c user.email=t@example.com commit -qm more";
+		const one = await oneThread(
+			[WRITE],
+			["Opened.", bash(`${more} && git checkout -q --no-track -b next origin/main`), "On.", bash(look), "Read."],
+		);
+		const { tea, thread, folder } = one;
+		const headRefOid = await git(folder.folder, "rev-parse", "HEAD");
+		await seen(one, pullNode("open", 12, { headRefOid }), "open");
+		ghAnswers({ [folder.branch]: [pullNode("merged", 12, { headRefOid })] });
+		await say(world, thread, "The footer, too");
+		await stateOf(tea, "merged");
+		await new Promise((done) => setTimeout(done, 1_000));
+		assert.equal((await notesOf(world, world.owner, tea, () => true, "the note"))[0]!.resolved, false);
+		// All of its own is merged now; what it looks at isn't, which is not its.
+		const last = await git(folder.folder, "rev-parse", folder.branch);
+		ghAnswers({ [folder.branch]: [pullNode("merged", 15, { headRefOid: last })] });
+		await say(world, thread, "Look at theirs");
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
+	});
+
+	it("is none from before its thread began, of a branch that had the same name", async () => {
+		const one = await oneThread([WRITE], ["Checked."]);
+		const { tea, thread, folder } = one;
+		ghAnswers({ [folder.branch]: [pullNode("merged", 3, { createdAt: "2020-01-01T10:00:00Z" })] });
+		const asked = ghAsked().length;
+		await say(world, thread, "Go on");
+		await eventually(async () => ghAsked().length > asked, "asked");
+		await new Promise((done) => setTimeout(done, 1_000));
+		assert.deepEqual(await pullsOf(tea, () => true, "none"), []);
+		assert.equal((await notesOf(world, world.owner, tea, () => true, "the note"))[0]!.resolved, false);
+		assert.equal(await there(folder.folder), true);
+	});
+
+	it("is found at someone's own copy its branch was pushed to, though that follows another remote", async () => {
+		await git(repo.root, "remote", "add", "fork", "https://github.com/bob/tea.git");
+		await git(repo.root, "config", "--add", `url.${repo.origin}.insteadOf`, "https://github.com/bob/tea.git");
+		const one = await oneThread(
+			[`git checkout -qb better origin/main && ${WRITE.replace("origin HEAD", "fork HEAD")}`],
+			["Opened."],
+		);
+		ghAnswers({ better: [pullNode("open", 14, { headRepository: { nameWithOwner: "bob/tea" } })] });
+		await say(world, one.thread, "Go on");
+		assert.equal((await stateOf(one.tea, "open"))[0]!.number, 14);
 	});
 
 	it("is asked about again once its closed thread is opened, someone having opened it anew", async () => {

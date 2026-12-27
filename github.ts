@@ -21,7 +21,7 @@ import {
 import type { PullState, ThreadPull } from "./contract.ts";
 import type { Ran } from "./git.ts";
 
-/** A repository at a server; `ssh`: reached through it, so `host` may be a name of its settings. */
+/** A repository at a server; `ssh`: reached through it, so `host` may be a name of its settings, kept as written. */
 export type Repository = {
 	readonly host: string;
 	readonly owner: string;
@@ -46,7 +46,8 @@ export function repositoryAt(url: string): Repository | undefined {
 	const isWord = (word: string | undefined): word is string => word !== undefined && /^\w[\w.-]*$/.test(word);
 	// `.github` is one.
 	if (!isWord(host) || !isWord(owner) || !isWord(name?.replace(/^\./, ""))) return undefined;
-	return { host: host.toLowerCase(), owner, name: name!, ssh: how === "ssh" || how === "" };
+	const ssh = how === "ssh" || how === "";
+	return { host: ssh ? host : host.toLowerCase(), owner, name: name!, ssh };
 }
 
 /** Whether `host` is GitHub, or a server of its kind by its name: nobody else's is asked about pull requests. */
@@ -57,8 +58,17 @@ export function isGitHub(host: string): boolean {
 /** The host `ssh -G` says a name stands for. */
 export function hostIn(said: string): string | undefined {
 	// GitHub's own, for networks that let no other port through.
-	return /^hostname (\S+)$/m.exec(said)?.[1]?.replace(/^ssh\.github\.com$/, "github.com");
+	return /^hostname (\S+)$/m
+		.exec(said)?.[1]
+		?.toLowerCase()
+		.replace(/^ssh\.github\.com$/, "github.com");
 }
+
+/**
+ * How many of a branch's pull requests are read: strangers' copies may have it, too. GitHub counts what is asked for,
+ * not what there is, against what the person signed in may ask in an hour.
+ */
+const PULLS_MAX = 30;
 
 /** The question for `count` branches, each with an answer of its own, `b0` on. */
 function question(count: number): string {
@@ -68,7 +78,7 @@ function question(count: number): string {
   repository(owner: $owner, name: $name) { nameWithOwner ...Pulls parent { ...Pulls } }
 }
 fragment Pulls on Repository {
-  ${all.map((one) => `${one}: pullRequests(headRefName: $${one}, first: 100, ${orderBy}) { nodes { ...Pull } }`).join("\n  ")}
+  ${all.map((one) => `${one}: pullRequests(headRefName: $${one}, first: ${PULLS_MAX}, ${orderBy}) { nodes { ...Pull } }`).join("\n  ")}
 }
 fragment Pull on PullRequest {
   number url title createdAt headRefOid state isDraft mergeable reviewDecision isInMergeQueue

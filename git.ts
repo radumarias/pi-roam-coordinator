@@ -94,27 +94,48 @@ export async function atRemote(run: Run, root: string, name: string): Promise<st
 /** The remote work goes to: the one branch `wanted` names, else `origin`, else the first; none without one. */
 export async function remoteOf(run: Run, root: string, wanted: string): Promise<string | undefined> {
 	const remotes = await remotesOf(run, root);
-	const named = remotes.find((name) => wanted.startsWith(`${name}/`));
-	return named ?? (remotes.includes("origin") ? "origin" : remotes[0]);
+	return remotes.find((name) => wanted.startsWith(`${name}/`)) ?? mainOf(remotes);
 }
+
+const mainOf = (remotes: readonly string[]) => (remotes.includes("origin") ? "origin" : remotes[0]);
 
 /** A branch and where it is pushed: `remote` as set for it (`""`: none is), and its names there, its own first. */
 export type Pushed = { readonly name: string; readonly remote: string; readonly heads: readonly string[] };
 
-/** Where branches `names` are pushed, in their order, also ones that aren't here any more. */
+/**
+ * Where branches `names` are pushed, in their order, also ones that aren't here any more. One that was pushed from here
+ * to more remotes than the one set for it, as to a copy of one's own, comes again for each.
+ */
 export async function pushedAs(run: Run, root: string, names: readonly string[]): Promise<readonly Pushed[]> {
 	const fields = ["refname", "push:remotename", "push:remoteref", "upstream:remoteref"];
 	const format = `--format=${fields.map((field) => `%(${field})`).join("%09")}`;
-	const out = await said(run, root, ["for-each-ref", format, ...names.map((name) => `refs/heads/${name}`)]);
+	const remotes = await remotesOf(run, root);
+	const refs = names.flatMap((name) => [`refs/heads/${name}`, ...remotes.map((remote) => trackedAs(remote, name))]);
+	const out = await said(run, root, ["for-each-ref", format, ...refs]);
 	const known = new Map(out.split("\n").map((line) => [line.split("\t")[0], line.split("\t").slice(1)]));
-	return names.map((name) => {
+	const pushed = names.map(async (name): Promise<readonly Pushed[]> => {
 		const [remote = "", ...refs] = known.get(`refs/heads/${name}`) ?? [];
 		// A pull request's own, `refs/pull/…`, is no branch.
 		const there = refs.flatMap((ref) => (ref.startsWith("refs/heads/") ? [ref.slice("refs/heads/".length)] : []));
 		// `.` is the repository itself: it follows another one here.
-		return { name, remote: remote === "." ? "" : remote, heads: [...new Set([name, ...there])] };
+		const set = { name, remote: remote === "." ? "" : remote, heads: [...new Set([name, ...there])] };
+		const others = remotes.filter((other) => other !== (set.remote || mainOf(remotes)));
+		const alsoAt = await Promise.all(
+			others.map(async (other) => {
+				const ref = trackedAs(other, name);
+				return known.has(ref) && (await beganBy(run, root, ref)).how === PUSHED;
+			}),
+		);
+		return [set, ...others.filter((_, at) => alsoAt[at]).map((other) => ({ name, remote: other, heads: [name] }))];
 	});
+	return (await Promise.all(pushed)).flat();
 }
+
+/** What git keeps here of `remote`'s branch `head`. */
+const trackedAs = (remote: string, head: string) => `refs/remotes/${remote}/${head}`;
+
+/** How git's log of a remote's branch says that it was pushed from here. */
+const PUSHED = "update by push";
 
 /** How `ref` came to be, and when in seconds, as git's log of it says; none for one that isn't here or has no log. */
 async function beganBy(run: Run, root: string, ref: string): Promise<{ readonly how: string; readonly at: number }> {
@@ -123,42 +144,59 @@ async function beganBy(run: Run, root: string, ref: string): Promise<{ readonly 
 	return { how: how ?? "", at: Number(at ?? 0) };
 }
 
+/** When branch `name` began, in seconds; 0 where git doesn't tell. */
+export async function beganAt(run: Run, root: string, name: string): Promise<number> {
+	return (await beganBy(run, root, `refs/heads/${name}`)).at;
+}
+
 /**
  * Whether what a branch is pushed as, `head`, is someone else's: the branch was taken over from there, or merely follows
- * one that wasn't first pushed from here. All here share one repository: what began before branch `since`, the one its
- * thread was given, isn't that thread's either. So it says also where git doesn't tell.
+ * one that wasn't first pushed from here. All here share one repository: what began before `since`, when the branch its
+ * thread was given did (`beganAt`), isn't that thread's either. So it says also where git doesn't tell.
  */
 export async function isTaken(
 	run: Run,
 	root: string,
-	{ name, remote, since }: Pick<Pushed, "name" | "remote"> & { readonly since: string },
+	{ name, remote, since }: Pick<Pushed, "name" | "remote"> & { readonly since: number },
 	head: string,
 ): Promise<boolean> {
-	const given = await beganBy(run, root, `refs/heads/${since}`);
 	if (head !== name) {
-		const { how, at } = await beganBy(run, root, `refs/remotes/${remote || (await remoteOf(run, root, ""))}/${head}`);
-		return how !== "update by push" || at < given.at;
+		const { how, at } = await beganBy(run, root, trackedAs(remote || (await remoteOf(run, root, ""))!, head));
+		return how !== PUSHED || at < since;
 	}
 	const { how, at } = await beganBy(run, root, `refs/heads/${name}`);
 	const from = /^branch: Created from (.+)$/.exec(how)?.[1];
-	if (from === undefined || from === "FETCH_HEAD" || at < given.at) return true;
+	if (from === undefined || from === "FETCH_HEAD" || at < since) return true;
 	return (await atRemote(run, root, from)) === head;
 }
 
+/** A pull request's last commit, the branch it is of (`head`, at `remote`: `""` is the one work goes to), and where that began. */
+export type Merged = Pick<Pushed, "remote"> & {
+	readonly commit: string;
+	readonly head: string;
+	readonly base: string;
+};
+
 /**
- * Whether branch `name` goes on from a pull request whose last commit is `commit`: with ones that neither that nor
- * `base` has. Not where that isn't here, as someone added to it at GitHub.
+ * Whether branch `name` goes on from a pull request: with commits that neither its last one nor `base` has. Where that
+ * one isn't here, as someone added to it at GitHub, what was last pushed of it counts. So it says also where git can't
+ * tell: nobody's work is taken for merged.
  */
 export async function goesOn(
 	run: Run,
 	root: string,
 	name: string,
-	{ commit, base }: { readonly commit: string; readonly base: string },
+	{ commit, remote, head, base }: Merged,
 ): Promise<boolean> {
-	if ((await answered(run, root, ["cat-file", "-e", `${commit}^{commit}`])).code !== 0) return false;
-	const range = [`refs/heads/${name}`, `^${commit}`, `^${base}`, "--"];
+	const isHere = async (ref: string) => (await answered(run, root, ["cat-file", "-e", `${ref}^{commit}`])).code === 0;
+	const own = `refs/heads/${name}`;
+	if (!(await isHere(own))) return false;
+	const last =
+		commit !== "" && (await isHere(commit)) ? commit : trackedAs(remote || (await remoteOf(run, root, ""))!, head);
+	const done = [...((await isHere(last)) ? [last] : []), ...((await isHere(base)) ? [base] : [])];
+	const range = [own, ...done.map((ref) => `^${ref}`), "--"];
 	const { code, out } = await answered(run, root, ["rev-list", "--max-count=1", ...range]);
-	return code === 0 && out.trim() !== "";
+	return code !== 0 || out.trim() !== "";
 }
 
 /**

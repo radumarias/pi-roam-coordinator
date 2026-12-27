@@ -204,8 +204,10 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 						trouble: "",
 						settled: "",
 						settledAt: NO_TIME,
+						opened: false,
 					};
-					tx.put(pulls, { ...row, coordinator, session, next: at, opened });
+					// Until something is heard: it may have been merged before.
+					tx.put(pulls, { ...row, coordinator, session, next: at, opened: opened || row.opened });
 					return null;
 				}, ctx),
 			answered: ({ id, asked, pull, head, remote, next }, ctx) =>

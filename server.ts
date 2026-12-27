@@ -204,18 +204,19 @@ export default defineFacet((host, self) => {
 						own === null ? null : shownWork(rows[0], set[0]),
 					);
 				},
-				gh: self.derive(
-					[
-						theRow(),
-						self.liveQuery(pullStore.pulls.troubled, { coordinator }, { first: FOLDERS_MAX }),
-						seenSessions(),
-					],
-					([own, { rows }, sessions]) => {
-						if (own === null) return "";
-						const visible = new Set(sessions.split(" "));
-						return rows.find(({ session }) => visible.has(session))?.trouble ?? "";
-					},
-				),
+				gh: () =>
+					self.derive(
+						[
+							theRow(),
+							self.liveQuery(pullStore.pulls.troubled, { coordinator }, { first: FOLDERS_MAX }),
+							seenSessions(),
+						],
+						([own, { rows }, sessions]) => {
+							if (own === null) return "";
+							const visible = new Set(sessions.split(" "));
+							return rows.find(({ session }) => visible.has(session))?.trouble ?? "";
+						},
+					),
 				folders: () => {
 					const kept = self.list("folders", [[work.folders.shown, { coordinator }]], {
 						first: FOLDERS_MAX,

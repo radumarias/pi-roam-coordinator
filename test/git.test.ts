@@ -58,7 +58,7 @@ describe("the branch a thread starts from", () => {
 		// Commits on the person's own branch are theirs.
 		await git(repo.root, "checkout", "-qb", "mine");
 		await commit(repo.root, "mine.md", "Mine\n");
-		assert.equal(await fetched(run, repo.root), "fetched");
+		assert.equal(await fetched(run, repo.root), true);
 		assert.equal(await baseOf(run, repo.root, ""), "origin/main");
 		await add();
 		assert.equal(await there(join(folder, "news.md")), true);
@@ -69,7 +69,7 @@ describe("the branch a thread starts from", () => {
 		await git(repo.root, "remote", "set-head", "origin", "--delete");
 		assert.equal(await baseOf(run, repo.root, ""), "origin/main");
 		await git(repo.root, "remote", "remove", "origin");
-		assert.equal(await fetched(run, repo.root), "none");
+		assert.equal(await fetched(run, repo.root), true);
 		assert.equal(await baseOf(run, repo.root, ""), "main");
 	});
 
@@ -85,7 +85,7 @@ describe("the branch a thread starts from", () => {
 
 	it("is the last known one when the remote can't be reached", async () => {
 		await rm(repo.origin, { recursive: true });
-		assert.equal(await fetched(run, repo.root), "failed");
+		assert.equal(await fetched(run, repo.root), false);
 		assert.equal(await baseOf(run, repo.root, ""), "origin/main");
 	});
 });
@@ -116,7 +116,7 @@ describe("a thread's folder", () => {
 		await rm(folder, { recursive: true });
 		await add();
 		assert.equal(await there(join(folder, "green.md")), true);
-		assert.deepEqual(await remove(), { kind: "removed", branch: "kept" });
+		assert.equal(await remove(), undefined);
 		await add();
 		assert.equal(await there(join(folder, "green.md")), true);
 	});
@@ -133,22 +133,22 @@ describe("removing a thread's folder", () => {
 
 	it("keeps it while a file is changed or new", async () => {
 		await writeFile(join(folder, "new.md"), "New\n");
-		assert.deepEqual(await remove(), { kind: "kept", why: "changed" });
+		assert.equal(await remove(), "changed");
 		await rm(join(folder, "new.md"));
 		await writeFile(join(folder, "tea.md"), "Changed\n");
-		assert.deepEqual(await remove(), { kind: "kept", why: "changed" });
+		assert.equal(await remove(), "changed");
 		assert.equal(await there(join(folder, "tea.md")), true);
 	});
 
 	it("keeps it while it has commits on no branch", async () => {
 		await git(folder, "checkout", "-q", "--detach");
 		await commit(folder, "loose.md", "Loose\n");
-		assert.deepEqual(await remove(), { kind: "kept", why: "commits" });
+		assert.equal(await remove(), "commits");
 	});
 
 	it("takes the folder and keeps the branch when its commits are nowhere else", async () => {
 		await commit(folder, "green.md", "Green\n");
-		assert.deepEqual(await remove(), { kind: "removed", branch: "kept" });
+		assert.equal(await remove(), undefined);
 		assert.equal(await there(folder), false);
 		assert.deepEqual(await branches(), ["main", branch]);
 	});
@@ -157,29 +157,31 @@ describe("removing a thread's folder", () => {
 		await commit(folder, "green.md", "Green\n");
 		await git(folder, "push", "-q", "origin", "HEAD:main");
 		await fetched(run, repo.root);
-		assert.deepEqual(await remove(), { kind: "removed", branch: "deleted" });
+		assert.equal(await remove(), undefined);
 		assert.deepEqual(await branches(), ["main"]);
 		await add();
-		assert.deepEqual(await remove(), { kind: "removed", branch: "deleted" });
+		assert.equal(await remove(), undefined);
+		assert.deepEqual(await branches(), ["main"]);
 	});
 
 	it("keeps a branch the thread left for another one", async () => {
 		await commit(folder, "green.md", "Green\n");
 		await git(folder, "checkout", "-qb", "better-name");
-		assert.deepEqual(await remove(), { kind: "removed", branch: "kept" });
+		assert.equal(await remove(), undefined);
 		assert.deepEqual(await branches(), ["better-name", "main", branch]);
 	});
 
 	it("is done with one deleted by hand", async () => {
 		await commit(folder, "green.md", "Green\n");
 		await rm(folder, { recursive: true });
-		assert.deepEqual(await remove(), { kind: "removed", branch: "kept" });
+		assert.equal(await remove(), undefined);
 		assert.doesNotMatch(await git(repo.root, "worktree", "list"), /green-1/);
+		assert.deepEqual(await branches(), ["main", branch]);
 	});
 
 	it("keeps what it can't read", async () => {
 		await rm(join(folder, ".git"));
-		assert.equal((await remove()).kind, "kept");
+		assert.match((await remove()) ?? "", /./);
 		assert.equal(await there(join(folder, "tea.md")), true);
 	});
 });

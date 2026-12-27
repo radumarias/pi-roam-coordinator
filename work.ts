@@ -1,7 +1,7 @@
 // The rules of threads' own branches and folders, apart from doing it: the names, what people may set, when a folder
 // goes, and what a thread is told of its own. Pure functions; English where the agents read them.
 
-import type { EpochMs } from "@earendil-works/pi-roam/v1";
+import { type EpochMs, foldName } from "@earendil-works/pi-roam/v1";
 import type { FolderState, WorkSettings } from "./contract.ts";
 
 /** How threads work on code where nobody set anything: from the remote's default branch, with nothing to run first. */
@@ -17,8 +17,9 @@ export function branchFor(prefix: string, title: string, id: string): string {
 
 /** `title` in plain small letters, digits and dashes; `work` where it has none. */
 export function slugOf(title: string): string {
-	const plain = title.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
-	const words = plain.replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "");
+	const words = foldName(title)
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+/, "");
 	return words.slice(0, SLUG_MAX).replace(/-+$/, "") || "work";
 }
 
@@ -34,6 +35,9 @@ export function isRefText(text: string): boolean {
 /** How long a resolved thread's folder stays after its last word: someone may have one more. */
 export const QUIET_FOLDER_MS = 3_600_000;
 
+/** How long a folder may be without its session, which is made right after it. */
+export const MAKING_MS = 300_000;
+
 /** How often a folder kept for what is in it is looked at again. */
 export const RETRY_MS = 600_000;
 
@@ -48,9 +52,8 @@ export function isDue(
 		| undefined,
 	now: number,
 ): boolean {
-	const looked =
-		state === "ready" || state === "failed" || state === "removing" || (state === "kept" && at < now - RETRY_MS);
-	if (!looked) return false;
+	if (state === "preparing" || state === "gone") return false;
+	if ((state === "making" && at >= now - MAKING_MS) || (state === "kept" && at >= now - RETRY_MS)) return false;
 	if (thread === undefined) return true;
 	return thread.here && thread.resolved && !thread.busy && thread.touchedAt < now - QUIET_FOLDER_MS;
 }
@@ -58,7 +61,10 @@ export function isDue(
 /** How the set-up command ended (-1: it didn't start or took too long) and the end of what it said. */
 export type SetUp = { readonly code: number; readonly out: string };
 
-/** What a thread reads of its folder after its task; `back`: it had one before, taken away meanwhile. */
+/**
+ * What a thread reads of its folder after its task; `stale`: the remote couldn't be reached;
+ * `back`: it had one before, taken away meanwhile.
+ */
 export function folderText(
 	{
 		folder,
@@ -66,16 +72,12 @@ export function folderText(
 		branch,
 		base,
 	}: { readonly folder: string; readonly root: string; readonly branch: string; readonly base: string },
-	{
-		fetch,
-		setup,
-		back,
-	}: { readonly fetch: "fetched" | "failed" | "none"; readonly setup: SetUp | undefined; readonly back: boolean },
+	{ stale, setup, back }: { readonly stale: boolean; readonly setup: SetUp | undefined; readonly back: boolean },
 ): string {
 	const made = back
 		? `Your folder was made anew on your branch ${branch}, with all that was committed there:`
 		: `You have a folder and a git branch of your own for this. The branch is ${branch}, begun at ${base}. The folder:`;
-	const old = fetch === "failed" ? `\n- The remote could not be reached, so ${base} may be out of date.` : "";
+	const old = stale ? `\n- The remote could not be reached, so ${base} may be out of date.` : "";
 	return `${made}
 
     ${folder}

@@ -20,12 +20,11 @@ import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v
 import type { CoordinatorId } from "./contract.ts";
 import type { CoordinatorStore, NotedThread, StoredCoordinator } from "./store.ts";
 import type { Turns } from "./turns.ts";
-import type { StoredFolder, WorkStore } from "./work-store.ts";
+import { type StoredFolder, WorkStore } from "./work-store.ts";
 
-/** A Coordinator as the server knows it: its id, the stores it is kept in, and the turns its work takes. */
+/** A Coordinator as the server knows it: its id, the store it is kept in, and the turns its work takes. */
 export type Known = {
 	readonly store: Reference<typeof CoordinatorStore>;
-	readonly work: Reference<typeof WorkStore>;
 	readonly coordinator: CoordinatorId;
 	readonly turns: Turns;
 };
@@ -34,10 +33,7 @@ export type Known = {
 export type Own = Omit<StoredCoordinator, "session"> & { readonly session: SessionId };
 
 /** The row of `known`. */
-export async function ownOf(
-	{ store, coordinator }: Pick<Known, "store" | "coordinator">,
-	root: Ctx<PiRoamPrincipal>,
-): Promise<Own> {
+export async function ownOf({ store, coordinator }: Known, root: Ctx<PiRoamPrincipal>): Promise<Own> {
 	const row = (await store.coordinators.one.page({ coordinator }, 1, root)).items[0];
 	if (row === undefined) throw invalid("args", `coordinator: no coordinator ${coordinator}`);
 	// Cast: a session's id, or `""`, which no session has.
@@ -107,20 +103,18 @@ export async function rowsOf(
 	return rows;
 }
 
-/** The threads' own folders, by thread. */
+/** The own folders of threads `sessions`, by thread. */
 async function foldersOf(
-	{ work, coordinator }: Known,
+	sessions: readonly SessionId[],
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<ReadonlyMap<string, StoredFolder>> {
-	const folders = new Map<string, StoredFolder>();
-	let after: string | undefined;
-	do {
-		const from = after === undefined ? {} : { after };
-		const page = await work.folders.ofCoordinator.page({ coordinator }, ROWS, root, from);
-		for (const folder of page.items) folders.set(folder.session, folder);
-		after = page.next;
-	} while (after !== undefined);
-	return folders;
+	const { folders } = await root.get(WorkStore, {});
+	const found = new Map<string, StoredFolder>();
+	for (let from = 0; from < sessions.length; from += ROWS) {
+		const args = { sessions: sessions.slice(from, from + ROWS) };
+		for (const folder of (await folders.of.page(args, ROWS, root)).items) found.set(folder.session, folder);
+	}
+	return found;
 }
 
 /** How long work given counts as under way before the thread's session says it works. */
@@ -128,17 +122,14 @@ const GIVEN_MS = 60_000;
 
 /**
  * The threads now, the rows on them, their own folders and which sessions count as working: a run under way, a
- * subagent's too, work just given, or a folder being made ready. A Private session is no thread; one counts only if the coordinator started it: it knows of that one, and
+ * subagent's too, work just given, or a folder being made ready. A Private session is no thread; one counts only if
+ * the coordinator started it: it knows of that one, and
  * making threads Private mustn't lift the limit. Of any other it would only learn, by being refused, that it is there.
  */
 export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal>) {
 	const live = await sessionsAt(own, root);
-	const rows = await rowsOf(
-		known,
-		live.map(({ session }) => session),
-		root,
-	);
-	const folders = await foldersOf(known, root);
+	const sessions = live.map(({ session }) => session);
+	const [rows, folders] = await Promise.all([rowsOf(known, sessions, root), foldersOf(sessions, root)]);
 	const since = epochNow() - GIVEN_MS;
 	const works = (one: Live) =>
 		isBusy(one) ||

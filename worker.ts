@@ -24,7 +24,7 @@ import {
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
-import { runEnded } from "./run-end.ts";
+import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, noteTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
@@ -40,20 +40,30 @@ const COORDINATORS = {
 /** The tool that asks a person something. */
 const ASK = agentTool(Workspace.name, "ask");
 
+/** The tool that runs a script: the calls it makes are looked at one by one. */
+const SCRIPT = "codemode";
+
 /** The most questions remembered whole: those of the run under way; the history keeps the start of older ones. */
 const QUESTIONS_MAX = 50;
 
 export default defineFacet((host, self) => {
 	/** Runs are told in the order they ended. */
 	const turns = new Turns();
-	/** The whole arguments of the calls that asked a person something, by the call: the history cuts long ones. */
-	const questions = new Map<string, string>();
-	serveThreadMessages(host, (call) => questions.get(call));
+	/** The calls that asked a person something, by their ids: the history cuts long ones, and may have them late. */
+	const questions = new Map<string, AskCall>();
+	serveThreadMessages(host, (call) => questions.get(call)?.args);
 	const asked = hook(ToolTask, {
 		beforeTool: (call) => {
 			if (call.name !== ASK) return undefined;
-			questions.set(call.id, JSON.stringify(call.arguments));
+			questions.set(call.id, { args: JSON.stringify(call.arguments) });
 			for (const oldest of questions.keys()) if (questions.size > QUESTIONS_MAX) questions.delete(oldest);
+			return undefined;
+		},
+		afterTool: (call, { structuredOutput }) => {
+			const asked = questions.get(call.id);
+			// Cast: the ask tool answers with the request it raised; a refused call with nothing.
+			const { request } = (structuredOutput ?? {}) as { readonly request?: string };
+			if (asked !== undefined && request !== undefined) questions.set(call.id, { ...asked, request });
 			return undefined;
 		},
 	});
@@ -156,12 +166,14 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 }
 
 /**
- * Has a thread's own folder there before a tool runs in it: it may have been taken away since the last run. A tool that
- * can't have it is refused with why.
+ * Has a thread's own folder there before a tool works in it: it may have been taken away since the last run. A tool that
+ * can't have it is refused with why. Roam's own tools and scripts' calls of them need none: a thread without its folder
+ * can still say so and ask.
  */
 function readying(held: HeldCoordinator, folder: { ready?: Promise<null> }): Hook {
 	return hook(ToolTask, {
-		beforeTool: async (_call, _api, context) => {
+		beforeTool: async ({ name }, _api, context) => {
+			if (name === SCRIPT || name.includes("__")) return undefined;
 			folder.ready ??= chord(
 				async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ready({}, ctx),
 				context,
@@ -181,7 +193,7 @@ function readying(held: HeldCoordinator, folder: { ready?: Promise<null> }): Hoo
 function ending(
 	held: HeldCoordinator,
 	objects: SessionObjects,
-	questions: ReadonlyMap<string, string>,
+	questions: ReadonlyMap<string, AskCall>,
 	turns: Turns,
 	folder: { ready?: Promise<null> },
 ): Hook {

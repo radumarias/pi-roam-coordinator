@@ -8,7 +8,7 @@ import type { Asked, Question, Run, Said } from "./run.ts";
 import { keepEnds, quoted } from "./words.ts";
 
 /** Roam's own entries for a question: raised, and settled. */
-export const RAISED = "pi.things.request";
+const RAISED = "pi.things.request";
 const SETTLED = "pi.things.reply";
 
 /** The longest message of a person's a run carries; of a longer one its start and end. */
@@ -70,7 +70,7 @@ type RequestData = {
 	readonly answer?: { readonly text: string };
 };
 
-export function requestIn(entry: EntryRecord): RequestData {
+function requestIn(entry: EntryRecord): RequestData {
 	// Cast: only the sessions plugin writes these kinds, with the request's id and the call that raised it, and once
 	// settled how, with the answer.
 	return entry.data as RequestData;
@@ -131,7 +131,7 @@ function argsIn(details: unknown, toolCall: string): string | undefined {
  * A question's words with its choices from the arguments `args` of the call that asked it; of arguments the history
  * cut, as much of the question as there is.
  */
-function questionOf(args: string): Pick<Question, "text" | "cut"> {
+export function questionOf(args: string): Pick<Question, "text" | "cut"> {
 	try {
 		// Cast: checked by the ask tool before the call was made.
 		const { question, choices } = JSON.parse(args) as { readonly question: string; readonly choices?: string[] };

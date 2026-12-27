@@ -25,7 +25,7 @@ const SESSION_NAME = "Coordinator";
  * Sees to it that a Coordinator has its session: makes it where there is none yet and where it was deleted for good, also
  * while the plugin was off. One that is archived or was moved elsewhere is only away: its reports wait for it.
  */
-export async function keepOwnSession(known: Omit<Known, "work">, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+export async function keepOwnSession(known: Known, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
 	const { store, coordinator, turns } = known;
 	await turns.in(`own:${coordinator}`, async () => {
 		const row = await ownOf(known, ctx);

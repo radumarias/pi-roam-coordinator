@@ -42,10 +42,7 @@ export function useThreads(workspace: WorkspaceId, held: CoordinatorHeld): Threa
 		const groups = groupThreads(rows, {
 			notes: new Map(notes.rows.map((note): [SessionId, typeof note] => [note.session, note])),
 			requests,
-			// Cast: a folder's session is a thread's id, or `""`, which no row has.
-			preparing: new Set(
-				folders.rows.flatMap(({ session, state }) => (state === "preparing" ? [session as SessionId] : [])),
-			),
+			folders: new Map(folders.rows.map(({ session, state }) => [session, state])),
 			markOf,
 			readAt,
 			now: Date.now(),

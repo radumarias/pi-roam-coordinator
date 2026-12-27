@@ -47,7 +47,6 @@ import { CoordinatorStore, type StoredReport, type StoredThread, UNKNOWN } from 
 import { hasRoom } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 import { lineOf, missedText, type Quiet, reportText, roomText, saidText, settledLine, wroteLine } from "./words.ts";
-import { WorkStore } from "./work-store.ts";
 
 /** Runs code as the server, each time in a scope of its own: what it reached is let go of when it is done. */
 type Root = Pick<Host<PiRoamPrincipal>, "root">;
@@ -85,9 +84,7 @@ export async function sweep(host: Root, turns: Turns, looks: Looks, ctx: Ctx<PiR
 		for (const { coordinator } of page.items)
 			try {
 				await host.root(async (root) => {
-					const store = await root.get(CoordinatorStore, {});
-					const work = await root.get(WorkStore, {});
-					await sweepOne({ store, work, coordinator, turns }, looks, root);
+					await sweepOne({ store: await root.get(CoordinatorStore, {}), coordinator, turns }, looks, root);
 				}, ctx);
 			} catch (error) {
 				if (ctx.abortSignal?.aborted === true) throw error;

@@ -48,7 +48,7 @@ import { coordinatorPlugin } from "./plugin.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
-import { answers, look, note, read, resolve, start, stop, tell } from "./threads.ts";
+import { answers, look, note, read, resolve, send, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
 import { serveWorkStore, WorkStore } from "./work-store.ts";
 import { ready, serveWork, setWork, shownFolders, shownWork } from "./worktrees.ts";
@@ -78,7 +78,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(WorkStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
-	serveWork(host, { turns, bell, deliver });
+	serveWork(host, { turns, bell, deliver, send });
 	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 
 	workspaceServer(host, CoordinatedWorkspace, {
@@ -126,9 +126,9 @@ export default defineFacet((host, self) => {
 			const runtime = self.registry(ServerRuntime);
 			const work = self.get(WorkStore, {});
 			const connections = self.registry(MachineConnections);
-			const known: Known = { store, work, coordinator, turns };
+			const known: Known = { store, coordinator, turns };
 			const host = () => runtime.value.host;
-			const acting = { ...known, host, caller, bell, keep: () => connections.value };
+			const acting = { ...known, host, caller, work, bell, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
 				if (caller.kind !== "person") return self.derive([row], ([{ rows }]) => rows[0] ?? null);
@@ -177,7 +177,7 @@ export default defineFacet((host, self) => {
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? null : shownWork(rows[0])));
 				},
 				folders: () => {
-					const kept = self.list("folders", [[work.folders.ofCoordinator, { coordinator }]], {
+					const kept = self.list("folders", [[work.folders.shown, { coordinator }]], {
 						first: FOLDERS_MAX,
 					});
 					return self.derive([theRow(), kept.value, seenSessions()], ([own, { rows, moreAfter }, sessions]) => ({

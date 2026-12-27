@@ -10,11 +10,12 @@ import { messages } from "./messages.ts";
 export function Branch({ folder }: { readonly folder: ThreadFolder | undefined }) {
 	const { t } = useMessages(messages);
 	if (folder === undefined) return null;
-	const { branch, base, folder: path } = folder;
+	const { branch, base, folder: path, state, why } = folder;
 	return (
 		<p className={styles.branch} data-coordinator-branch="" title={path}>
 			<code>{branch}</code>
 			{base === "" ? null : <span>{t("branchFrom", base)}</span>}
+			{state === "failed" ? <span>{t("folderFailed", why)}</span> : null}
 		</p>
 	);
 }

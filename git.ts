@@ -19,18 +19,12 @@ export type Place = {
 	readonly base: string;
 };
 
-/** What became of a folder that was to be removed; `unknown`: git couldn't say, in its words. */
-export type Removal =
-	| { readonly kind: "removed"; readonly branch: "kept" | "deleted" }
-	| { readonly kind: "kept"; readonly why: "changed" | "commits" }
-	| { readonly kind: "kept"; readonly why: "unknown"; readonly said: string };
-
 /** Git in folder `at`, run from `cwd`, which is there whatever became of `at`. */
 const git = (run: Run, cwd: string, args: readonly string[], at = cwd) => run(["git", "-C", at, ...args], cwd);
 
 /** What git said to `args`, trimmed; refused with its own words where it fails. */
-async function said(run: Run, cwd: string, args: readonly string[], at = cwd): Promise<string> {
-	const ran = await git(run, cwd, args, at);
+async function said(run: Run, cwd: string, args: readonly string[]): Promise<string> {
+	const ran = await git(run, cwd, args);
 	if (ran.code !== 0) throw new Error(`git ${args[0]}: ${wordsOf(ran)}`);
 	return ran.out.trim();
 }
@@ -71,11 +65,10 @@ async function remoteOf(run: Run, root: string): Promise<string | undefined> {
 	return remotes.includes("origin") ? "origin" : remotes[0];
 }
 
-/** Gets what is new on the remote; `failed`: it can't be reached now, `none`: there is no remote. */
-export async function fetched(run: Run, root: string): Promise<"fetched" | "failed" | "none"> {
+/** Gets what is new on the remote, if there is one; `false` where that can't be reached now. */
+export async function fetched(run: Run, root: string): Promise<boolean> {
 	const remote = await remoteOf(run, root);
-	if (remote === undefined) return "none";
-	return (await git(run, root, ["fetch", "--quiet", remote])).code === 0 ? "fetched" : "failed";
+	return remote === undefined || (await git(run, root, ["fetch", "--quiet", remote])).code === 0;
 }
 
 /**
@@ -127,30 +120,31 @@ export async function addFolder(run: Run, place: Place): Promise<void> {
 
 /**
  * Removes a thread's folder unless it holds what is nowhere else (see the file's head); its branch goes along only when
- * the base has all its commits.
+ * the base has all its commits. Gives why it was kept: `changed`, `commits`, or what git said where it couldn't tell.
  */
-export async function removeFolder(run: Run, place: Place): Promise<Removal> {
+export async function removeFolder(run: Run, place: Place): Promise<string | undefined> {
 	const { root, folder, branch } = place;
-	const unknown = (ran: Ran): Removal => ({ kind: "kept", why: "unknown", said: wordsOf(ran) });
 	if (await isFolderOf(run, root, folder)) {
 		const status = await git(run, root, ["status", "--porcelain"], folder);
-		if (status.code !== 0) return unknown(status);
-		if (status.out.trim() !== "") return { kind: "kept", why: "changed" };
+		if (status.code !== 0) return wordsOf(status);
+		if (status.out.trim() !== "") return "changed";
 		const loose = await git(
 			run,
 			root,
 			["rev-list", "-n1", "HEAD", "--not", "--branches", "--remotes", "--tags"],
 			folder,
 		);
-		if (loose.code !== 0) return unknown(loose);
-		if (loose.out.trim() !== "") return { kind: "kept", why: "commits" };
+		if (loose.code !== 0) return wordsOf(loose);
+		if (loose.out.trim() !== "") return "commits";
 	}
 	// Without force: git looks again itself, and refuses one it can't read.
 	if (await isListed(run, place)) {
 		const removed = await git(run, root, ["worktree", "remove", folder]);
-		if (removed.code !== 0) return unknown(removed);
+		if (removed.code !== 0) return wordsOf(removed);
 	}
-	return { kind: "removed", branch: (await isMerged(run, place)) ? await deleted(run, root, branch) : "kept" };
+	// Its commits are elsewhere; git keeps one checked out in another folder.
+	if (await isMerged(run, place)) await git(run, root, ["branch", "--quiet", "-D", "--", branch]);
+	return undefined;
 }
 
 /** Whether the base has every commit of the branch; not for a branch that is gone. */
@@ -159,9 +153,4 @@ async function isMerged(run: Run, { root, branch, base }: Place): Promise<boolea
 	if (base === "" || (await commitOf(run, root, ref)) === undefined) return false;
 	const { code, out } = await git(run, root, ["rev-list", "-n1", ref, "--not", base]);
 	return code === 0 && out.trim() === "";
-}
-
-/** Deletes a branch whose commits are elsewhere; git keeps one checked out in another folder. */
-async function deleted(run: Run, root: string, branch: string): Promise<"kept" | "deleted"> {
-	return (await git(run, root, ["branch", "--quiet", "-D", "--", branch])).code === 0 ? "deleted" : "kept";
 }

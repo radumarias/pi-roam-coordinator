@@ -93,8 +93,7 @@ export function start(
 			const row = { started: true, givenAt: epochNow(), line: lineOf(args.brief), touchedAt: BEFORE_ALL };
 			await store.setThread({ coordinator, session: thread, ...row }, root);
 			if (plan !== undefined) {
-				await work.change({ id: plan.id, session: thread }, root);
-				await work.say({ id: plan.id, text: briefText(args.brief, args.words) }, root);
+				await work.begin({ id: plan.id, session: thread, text: briefText(args.brief, args.words) }, root);
 				bell.ring();
 				return { thread, branch: plan.branch };
 			}
@@ -169,9 +168,12 @@ export function stop(acting: Acting, thread: SessionId, ctx: Ctx<PiRoamPrincipal
 			await threadAt(own, thread, root);
 			const folder = await folderOf(acting.work, thread, root);
 			// Not begun: what it was to hear waits until it is told more.
-			if (folder !== undefined && (await acting.work.move({ id: folder.id, from: "preparing", to: "ready" }, root)))
-				return { stopped: true };
-			return (await root.get(SessionControl, { session: thread })).stop({}, root);
+			const called =
+				folder !== undefined && (await acting.work.move({ id: folder.id, from: "preparing", to: "stopped" }, root));
+			if (called)
+				await acting.store.setThread({ coordinator: acting.coordinator, session: thread, givenAt: NO_TIME }, root);
+			const { stopped } = await (await root.get(SessionControl, { session: thread })).stop({}, root);
+			return { stopped: stopped || called };
 		},
 		ctx,
 	);
@@ -229,10 +231,12 @@ export function look(
 					const row = rows.get(session);
 					const folder = folders.get(session);
 					const works = folder?.state === "preparing" ? "preparing" : "working";
+					const rests =
+						folder?.state === "failed" || folder?.state === "stopped" ? folder.state : stateOf(summary);
 					return {
 						thread: session,
 						name,
-						state: working.has(session) ? works : row?.asking === true ? "asking" : stateOf(summary),
+						state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
 						line: row?.line ?? "",
 						...(folder === undefined ? {} : { branch: folder.branch }),
 						resolved: row?.resolved ?? false,
@@ -353,7 +357,7 @@ function notThread(thread: SessionId) {
 }
 
 /** Sends `text` to a thread, by its `control`, as the coordinator's agent. */
-async function send(
+export async function send(
 	own: Own,
 	control: Reference<typeof SessionControl>,
 	text: string,

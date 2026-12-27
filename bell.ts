@@ -22,8 +22,10 @@ export class Bell {
 			const { promise, resolve } = Promise.withResolvers<void>();
 			const timer = setTimeout(resolve, ms);
 			this.#wake = resolve;
-			signal?.addEventListener("abort", () => resolve(), { once: true });
+			const ended = () => resolve();
+			signal?.addEventListener("abort", ended, { once: true });
 			await promise;
+			signal?.removeEventListener("abort", ended);
 			clearTimeout(timer);
 			this.#wake = undefined;
 		}

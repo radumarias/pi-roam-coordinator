@@ -9,6 +9,7 @@ import {
 	EpochMs,
 	eq,
 	type FacetHost,
+	inArray,
 	int,
 	json,
 	method,
@@ -16,6 +17,7 @@ import {
 	nul,
 	obj,
 	opt,
+	or,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -71,27 +73,32 @@ export const WorkStore = coordinatorPlugin.local("work", {
 		folders: queries(StoredFolder, {
 			one: One,
 			ofSession: obj({ session: str() }),
-			ofCoordinator: Of,
+			of: obj({ sessions: arr(str()) }),
+			/** What its people see: all but the ones gone with their threads away. */
+			shown: Of,
 			/** Those there is something to do about: all but the ones gone. */
 			standing: obj({}),
 		}),
 		settings: queries(StoredWork, { one: Of }),
 		add: method(StoredFolder, nul()),
+		/** Its session was made: what that is to hear, once the folder is ready. */
+		begin: method(obj({ id: str(), session: str(), text: str() }), nul()),
 		change: method(
+			obj({ id: str(), base: opt(str()), why: opt(str()), prepared: opt(bool()), archived: opt(bool()) }),
+			nul(),
+		),
+		/** Changes the state from the one seen, with what goes with it; `false` where it is another by now. */
+		move: method(
 			obj({
 				id: str(),
-				session: opt(str()),
-				base: opt(str()),
-				state: opt(FolderState),
+				from: FolderState,
+				to: FolderState,
 				why: opt(str()),
-				prepared: opt(bool()),
 				archived: opt(bool()),
 				at: opt(EpochMs),
 			}),
-			nul(),
+			bool(),
 		),
-		/** Changes the state from the one seen; `false` where it is another by now. */
-		move: method(obj({ id: str(), from: FolderState, to: FolderState }), bool()),
 		/** Adds what the thread is to hear once its folder is ready, and has that seen to. */
 		say: method(obj({ id: str(), text: str() }), nul()),
 		/** The first `count` were said; `true` when that was all: the thread is ready. */
@@ -146,6 +153,9 @@ const Settings = coordinatorPlugin.table("work-settings", {
 	indexes: {},
 });
 
+/** The states of folders there may be something to do about: all but `gone`. */
+const STANDING: readonly FolderState[] = ["making", "preparing", "ready", "failed", "stopped", "removing", "kept"];
+
 /** Serves `WorkStore` on `host`. */
 export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(WorkStore, (_params, self) => {
@@ -155,30 +165,33 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 			folders: self.queries(
 				folders,
 				// Casts: written by the methods below alone, whose schemas checked them.
-				{
-					map: (row) => ({ ...row, machine: row.machine as MachineId, state: row.state as FolderState }),
-					reads: FOLDER_COLUMNS,
-				},
+				{ map: (row) => ({ ...row, machine: row.machine as MachineId, state: row.state as FolderState }) },
 				{
 					// The key.
 					one: ({ id }: { id: string }) => query(Folders).where((row) => eq(row.id, id)),
 					// Index `by_session`.
 					ofSession: ({ session }: { session: string }) =>
 						query(Folders).where((row) => and(eq(row.session, session), ne(row.session, ""))),
+					// Index `by_session`.
+					of: ({ sessions }: { sessions: string[] }) =>
+						query(Folders).where((row) => inArray(row.session, sessions)),
 					// Index `by_coordinator`.
-					ofCoordinator: ({ coordinator }: { coordinator: CoordinatorId }) =>
+					shown: ({ coordinator }: { coordinator: CoordinatorId }) =>
 						query(Folders)
-							.where((row) => eq(row.coordinator, coordinator))
+							.where((row) =>
+								and(eq(row.coordinator, coordinator), or(ne(row.state, "gone"), eq(row.archived, false))),
+							)
 							.orderBy((row) => row.id),
+					// Index `by_state`: those gone, the most in time, aren't read.
 					standing: (_args: Record<never, never>) =>
 						query(Folders)
-							.where((row) => ne(row.state, "gone"))
+							.where((row) => inArray(row.state, STANDING))
 							.orderBy((row) => row.id),
 				},
 			),
 			settings: self.queries(
 				settings,
-				{ map: (row) => row, reads: ["coordinator", "base", "prefix", "setup", "setupMachine"] },
+				{ map: (row) => row },
 				{
 					// The key.
 					one: ({ coordinator }: { coordinator: CoordinatorId }) =>
@@ -190,15 +203,20 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(folders, row);
 					return null;
 				}, ctx),
+			begin: ({ id, session, text }, ctx) =>
+				self.tx(async (tx) => {
+					tx.update(folders, { id }, { session, texts: [text], state: "preparing" });
+					return null;
+				}, ctx),
 			change: ({ id, ...changes }, ctx) =>
 				self.tx(async (tx) => {
 					if ((await tx.get(folders, { id })) !== undefined) tx.update(folders, { id }, changes);
 					return null;
 				}, ctx),
-			move: ({ id, from, to }, ctx) =>
+			move: ({ id, from, to, ...changes }, ctx) =>
 				self.tx(async (tx) => {
 					if ((await tx.get(folders, { id }))?.state !== from) return false;
-					tx.update(folders, { id }, { state: to });
+					tx.update(folders, { id }, { state: to, ...changes });
 					return true;
 				}, ctx),
 			say: ({ id, text }, ctx) =>
@@ -246,24 +264,3 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 		};
 	});
 }
-
-const FOLDER_COLUMNS = [
-	"id",
-	"coordinator",
-	"place",
-	"session",
-	"name",
-	"machine",
-	"root",
-	"inside",
-	"folder",
-	"branch",
-	"base",
-	"state",
-	"why",
-	"prepared",
-	"archived",
-	"texts",
-	"sent",
-	"at",
-] as const;

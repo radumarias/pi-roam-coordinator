@@ -380,3 +380,12 @@ export function moving<T>(
 async function movable(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
 	return withTicks(await ctx.get(Workspace, { workspace }), "move")!;
 }
+
+/** Waits until `test` holds. */
+export async function eventually(test: () => Promise<boolean>, what: string): Promise<void> {
+	const end = Date.now() + 30_000;
+	while (!(await test())) {
+		if (Date.now() > end) throw new Error(`waited for ${what}`);
+		await sleep(50, context);
+	}
+}

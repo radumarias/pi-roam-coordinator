@@ -3,7 +3,7 @@
 
 import { type EpochMs, NO_TIME, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { RowStatus, SessionStatus } from "@earendil-works/pi-roam/v1/web/sessions";
-import type { ThreadNote } from "./contract.ts";
+import type { FolderState, ThreadNote } from "./contract.ts";
 
 /** The groups, in the order they show. */
 export const GROUPS = ["waiting", "working", "unread", "idle", "resolved"] as const;
@@ -46,8 +46,8 @@ export function groupThreads<R>(
 	facts: {
 		readonly notes: ReadonlyMap<SessionId, ThreadNote>;
 		readonly requests: ReadonlyMap<SessionId, readonly R[]>;
-		/** The threads whose folders are being made ready. */
-		readonly preparing: ReadonlySet<SessionId>;
+		/** How the threads' own folders stand. */
+		readonly folders: ReadonlyMap<string, FolderState>;
 		readonly markOf: (row: RowStatus) => SessionStatus;
 		/** The reader's read mark on a row; `undefined`: never opened. */
 		readonly readAt: (row: RowStatus) => number | undefined;
@@ -57,8 +57,11 @@ export function groupThreads<R>(
 	const groups = new Map<Group, Thread<R>[]>(GROUPS.map((group) => [group, []]));
 	for (const row of rows) {
 		const note = facts.notes.get(row.session);
-		const preparing = facts.preparing.has(row.session);
-		const mark = preparing ? "working" : isNew(row.status, facts.readAt) ? "unread" : facts.markOf(row.status);
+		const folder = facts.folders.get(row.session);
+		const preparing = folder === "preparing";
+		const own = isNew(row.status, facts.readAt) ? "unread" : facts.markOf(row.status);
+		// It hears nothing of its work before there is a folder.
+		const mark = preparing ? "working" : folder === "failed" && own !== "working" ? "failed" : own;
 		const resumed = note?.asking === true && mark === "working";
 		const thread: Thread<R> = {
 			...row,

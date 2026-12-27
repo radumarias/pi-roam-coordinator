@@ -79,8 +79,11 @@ const row = async () => (await store.folders.one.page({ id: FOLDER.id }, 1, cont
 
 it("keeps what a thread is to hear until all of it was said, also what came meanwhile", async () => {
 	await store.add(FOLDER, context);
-	await store.say({ id: FOLDER.id, text: "Write it." }, context);
-	assert.deepEqual([(await row())!.texts, (await row())!.state], [["Write it."], "preparing"]);
+	await store.begin({ id: FOLDER.id, session: ids.session("t1"), text: "Write it." }, context);
+	assert.deepEqual(
+		[(await row())!.session, (await row())!.texts, (await row())!.state],
+		[ids.session("t1"), ["Write it."], "preparing"],
+	);
 	await store.say({ id: FOLDER.id, text: "In blue." }, context);
 	// Only one was said when it looked: the other came later, so it isn't done.
 	assert.equal(await store.said({ id: FOLDER.id, count: 1 }, context), false);
@@ -88,19 +91,26 @@ it("keeps what a thread is to hear until all of it was said, also what came mean
 	assert.equal(await store.said({ id: FOLDER.id, count: 1 }, context), true);
 	assert.deepEqual([(await row())!.texts, (await row())!.sent, (await row())!.state], [[], 2, "ready"]);
 	// Nothing to say: ready, as for a person who writes there themselves.
-	await store.change({ id: FOLDER.id, state: "preparing" }, context);
+	assert.equal(await store.move({ id: FOLDER.id, from: "ready", to: "preparing" }, context), true);
 	assert.equal(await store.said({ id: FOLDER.id, count: 0 }, context), true);
 });
 
 it("finds a thread's folder by its session and a Coordinator's by it, and changes a state only from the one seen", async () => {
 	await store.add(FOLDER, context);
 	const session = ids.session("t1");
-	await store.change({ id: FOLDER.id, session, state: "ready" }, context);
+	await store.begin({ id: FOLDER.id, session, text: "Write it." }, context);
+	await store.said({ id: FOLDER.id, count: 1 }, context);
 	assert.equal((await store.folders.ofSession.page({ session }, 1, context)).items[0]?.id, FOLDER.id);
-	assert.equal((await store.folders.ofCoordinator.page({ coordinator: COORDINATOR }, 9, context)).items.length, 1);
+	const shown = async () => (await store.folders.shown.page({ coordinator: COORDINATOR }, 9, context)).items.length;
+	assert.equal((await store.folders.of.page({ sessions: [session] }, 9, context)).items.length, 1);
+	assert.equal(await shown(), 1);
 	assert.equal(await store.move({ id: FOLDER.id, from: "preparing", to: "removing" }, context), false);
 	assert.equal(await store.move({ id: FOLDER.id, from: "ready", to: "removing" }, context), true);
 	assert.equal((await row())?.state, "removing");
+	// One gone with its thread away is of no more use to anyone who reads the list.
+	assert.equal(await store.move({ id: FOLDER.id, from: "removing", to: "gone", archived: true }, context), true);
+	assert.equal(await shown(), 0);
+	assert.equal((await store.folders.standing.page({}, 9, context)).items.length, 0);
 	await store.drop({ id: FOLDER.id }, context);
 	assert.equal(await row(), undefined);
 });

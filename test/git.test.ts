@@ -87,7 +87,7 @@ describe("the branch a thread starts from", () => {
 		// Commits on the person's own branch are theirs.
 		await git(repo.root, "checkout", "-qb", "mine");
 		await commit(repo.root, "mine.md", "Mine\n");
-		assert.equal(await fetched(run, repo.root, "origin", ""), true);
+		assert.equal(await fetched(run, run, repo.root, "origin", ""), true);
 		assert.equal(await baseOf(run, repo.root, ""), "origin/main");
 		await add();
 		assert.equal(await there(join(folder, "news.md")), true);
@@ -105,7 +105,7 @@ describe("the branch a thread starts from", () => {
 	it("is the one people set, the remote's before their own, and refused when there is none", async () => {
 		await git(repo.root, "branch", "local");
 		await git(repo.root, "push", "-q", "origin", "main:release");
-		await fetched(run, repo.root, "origin", "");
+		await fetched(run, run, repo.root, "origin", "");
 		assert.equal(await baseOf(run, repo.root, "release"), "origin/release");
 		assert.equal(await baseOf(run, repo.root, "origin/release"), "origin/release");
 		assert.equal(await baseOf(run, repo.root, "local"), "local");
@@ -116,7 +116,7 @@ describe("the branch a thread starts from", () => {
 		await git(repo.root, "push", "-q", "origin", "main:trunk");
 		await git(repo.origin, "symbolic-ref", "HEAD", "refs/heads/trunk");
 		await git(repo.origin, "branch", "-D", "main");
-		await fetched(run, repo.root, "origin", "");
+		await fetched(run, run, repo.root, "origin", "");
 		assert.equal(await baseOf(run, repo.root, ""), "origin/trunk");
 		await assert.rejects(baseOf(run, repo.root, "main"), /no branch "main" on origin any more/);
 		// Not asked of a remote that can't be reached now.
@@ -127,10 +127,14 @@ describe("the branch a thread starts from", () => {
 		await git(repo.root, "push", "-q", "origin", "main:develop", "main:release");
 		const alone = join(repo.own, "alone");
 		await git(repo.own, "clone", "-q", "--single-branch", "-b", "develop", repo.origin, alone);
-		assert.equal(await fetched(run, alone, "origin", "release"), true);
+		assert.equal(await fetched(run, run, alone, "origin", "release"), true);
 		assert.equal(await baseOf(run, alone, ""), "origin/main");
 		assert.equal(await baseOf(run, alone, "release"), "origin/release");
-		assert.equal(await fetched(run, alone, "origin", "gone"), true);
+		// Not only the first time.
+		await commit(repo.root, "later.md", "Later\n");
+		await git(repo.root, "push", "-q", "origin", "main");
+		assert.equal(await fetched(run, run, alone, "origin", "gone"), true);
+		assert.equal(await git(alone, "rev-parse", "origin/main"), await git(repo.root, "rev-parse", "main"));
 		await assert.rejects(baseOf(run, alone, "gone"), /no branch "gone"/);
 	});
 
@@ -139,10 +143,10 @@ describe("the branch a thread starts from", () => {
 		await git(repo.own, "clone", "-q", "--bare", repo.origin, upstream);
 		await git(repo.root, "remote", "add", "upstream", upstream);
 		assert.equal(await remoteOf(run, repo.root, "upstream/main"), "upstream");
-		assert.equal(await fetched(run, repo.root, "upstream", "upstream/main"), true);
+		assert.equal(await fetched(run, run, repo.root, "upstream", "upstream/main"), true);
 		assert.equal(await baseOf(run, repo.root, "upstream/main"), "upstream/main");
 		await rm(upstream, { recursive: true });
-		assert.equal(await fetched(run, repo.root, "upstream", "upstream/main"), false);
+		assert.equal(await fetched(run, run, repo.root, "upstream", "upstream/main"), false);
 	});
 
 	it("is the branch, not a tag of the same name", async () => {
@@ -156,7 +160,7 @@ describe("the branch a thread starts from", () => {
 
 	it("is the last known one when the remote can't be reached", async () => {
 		await rm(repo.origin, { recursive: true });
-		assert.equal(await fetched(run, repo.root, "origin", ""), false);
+		assert.equal(await fetched(run, run, repo.root, "origin", ""), false);
 		assert.equal(await baseOf(run, repo.root, ""), "origin/main");
 	});
 });
@@ -190,6 +194,16 @@ describe("a thread's folder", () => {
 		assert.equal(await remove(), undefined);
 		await add();
 		assert.equal(await there(join(folder, "green.md")), true);
+	});
+
+	it("stays for commits in a repository someone made inside it, added as a mere link", async () => {
+		await add();
+		await git(folder, "init", "-q", "-b", "main", "my lib");
+		await commit(join(folder, "my lib"), "lib.md", "Lib\n");
+		await git(folder, "add", "my lib");
+		await git(folder, "commit", "-qm", "my lib");
+		assert.equal(await remove(), "commits");
+		assert.equal(await there(join(folder, "my lib", "lib.md")), true);
 	});
 
 	it("is not taken for none where git could not tell", async () => {
@@ -304,7 +318,7 @@ describe("removing a thread's folder", () => {
 	it("takes the branch too once its commits are in the base, or when it has none", async () => {
 		await commit(folder, "green.md", "Green\n");
 		await git(folder, "push", "-q", "origin", "HEAD:main");
-		await fetched(run, repo.root, "origin", "");
+		await fetched(run, run, repo.root, "origin", "");
 		assert.equal(await remove(), undefined);
 		assert.deepEqual(await branches(), ["main"]);
 		await add();

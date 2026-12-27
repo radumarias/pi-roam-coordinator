@@ -73,7 +73,7 @@ export function needsFolder(name: string): boolean {
 }
 
 /**
- * What a thread reads of its folder after its task; `stale`: the remote couldn't be reached;
+ * What a thread reads of its folder after its task; `stale`: what is new on the remote couldn't be had;
  * `back`: it had one before, taken away meanwhile; `instead`: its branch, where someone has that checked out.
  */
 export function folderText(
@@ -96,7 +96,7 @@ export function folderText(
 	const made = back
 		? `Your folder was made anew on your branch ${branch}, with all that was committed there:`
 		: `You have a folder and a git branch of your own for this. The branch is ${branch}, begun at ${base}. The folder:`;
-	const old = stale ? `\n- The remote could not be reached, so ${base} may be out of date.` : "";
+	const old = stale ? `\n- What is new on the remote could not be had, so ${base} may be out of date.` : "";
 	const taken =
 		instead === ""
 			? ""

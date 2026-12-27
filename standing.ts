@@ -131,9 +131,9 @@ export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal
 	const sessions = live.map(({ session }) => session);
 	const [rows, folders] = await Promise.all([rowsOf(known, sessions, root), foldersOf(sessions, root)]);
 	const since = epochNow() - GIVEN_MS;
-	const waits = ({ session }: Live) => {
-		const folder = folders.get(session);
-		return folder?.state === "preparing" && folder.due;
+	const waits = (one: Live) => {
+		const folder = folders.get(one.session);
+		return folder?.due === true && (folder.state === "preparing" || (folder.state === "ready" && !one.private));
 	};
 	const works = (one: Live) => isBusy(one) || (rows.get(one.session)?.givenAt ?? NO_TIME) > since || waits(one);
 	const counts = (one: Live) => !one.private || rows.get(one.session)?.started === true;

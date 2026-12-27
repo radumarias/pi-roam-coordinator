@@ -14,6 +14,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace, CoordinatorKind, type ThreadFolder } from "../contract.ts";
 import { ownOf, sessionsAt } from "../standing.ts";
@@ -106,6 +107,18 @@ const stored = () =>
 /** Archives or brings back a thread. */
 const archive = (tea: Tea, thread: WorkspaceId, archived = true) =>
 	moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: thread, archived }, ctx));
+
+/** A coordinator over the repository with one thread, "Green", stopped before it heard its task. */
+async function calledOff() {
+	const model = await modelAnswering(world, [bash("ls"), bash("echo mine > mine.md"), "Done so.", "Written."]);
+	const first = `const { thread } = await ${start("Green", model)};\nreturn await ${TOOLS}stop({ thread });`;
+	const answers = [script(first), "Stopped.", script(retell("'Now.'")), "Told.", "Heard."];
+	const tea = await coordinatorAnswering(world, answers, { folder: repo.root });
+	await say(world, tea.session, "Write it");
+	await saidIn(world, tea.session, (text) => text.includes("Stopped."), "the stop");
+	const { session, folder } = await folderIn(tea, "ready");
+	return { tea, session: session as SessionId, folder };
+}
 
 /** A coordinator over the repository with one thread, "Green", that ran `commands` and then answered. */
 async function oneThread(commands: readonly string[], more: readonly string[] = []) {
@@ -288,7 +301,7 @@ describe("threads that work on code", () => {
 			[script(`return await ${start("Green", model)};`), "Started.", "Heard."],
 			{ folder: repo.root },
 		);
-		await setWork(tea, { setup: "sleep 2; echo all set > ready.txt" });
+		await setWork(tea, { setup: "sleep 12; echo all set > ready.txt" });
 		await say(world, tea.session, "Write it");
 		const session = (await folderIn(tea, "preparing")).session as SessionId;
 		const setPrivate = (to: boolean) =>
@@ -299,6 +312,9 @@ describe("threads that work on code", () => {
 				);
 			});
 		await setPrivate(true);
+		// Known at once, not only when the set-up is done: deleted now, it must stay hidden.
+		await eventually(async () => (await stored())?.private === true, "it known as Private");
+		assert.equal((await stored())?.state, "preparing");
 		await say(world, session, "What is here?");
 		const own = await saidIn(world, session, (text) => text.includes("A file."), "what is there");
 		assert.match(own, /toolResult: [\s\S]*ready\.txt/);
@@ -307,6 +323,35 @@ describe("threads that work on code", () => {
 		const said = await saidIn(world, session, (text) => text.includes("Written."), "its task");
 		assert.equal(said.split("Write the note.").length, 2, said);
 		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "the coordinator"), /could not be made ready/);
+	});
+
+	it("hear their task after what a person had them do first, also when that is stopped", async () => {
+		const model = await modelAnswering(world, [bash("ls"), bash("touch begun; sleep 60"), "Written."]);
+		const tea = await coordinatorAnswering(
+			world,
+			[script(`return await ${start("Green", model)};`), "Started.", "Heard."],
+			{ folder: repo.root },
+		);
+		await setWork(tea, { setup: "sleep 2" });
+		await say(world, tea.session, "Write it");
+		const { session, folder } = await folderIn(tea, "preparing");
+		await say(world, session as SessionId, "What is here?");
+		while (!(await there(join(folder, "begun")))) await new Promise((done) => setTimeout(done, 100));
+		await world.t.host.root(async (ctx) => {
+			await (await ctx.get(SessionControl, { session: session as SessionId })).stop({}, ctx);
+		}, context);
+		const said = await saidIn(world, session as SessionId, (text) => text.includes("Written."), "its task");
+		assert.equal(said.split("Write the note.").length, 2, said);
+	});
+
+	it("run no set-up command that was set only after they had their folder", async () => {
+		const { tea, session, folder } = await calledOff();
+		await say(world, session, "Do it differently");
+		await saidIn(world, session, (text) => text.includes("Done so."), "it");
+		await setWork(tea, { setup: "rm -f mine.md" });
+		await say(world, tea.session, "Go on after all");
+		await saidIn(world, session, (text) => text.includes("Written."), "the task");
+		assert.equal(await there(join(folder, "mine.md")), true);
 	});
 
 	it("hear what another workspace's coordinator tells them once they moved there", async () => {
@@ -470,6 +515,14 @@ describe("a thread's folder once it is archived", () => {
 		await setWork(tea, { base: "" });
 		await say(world, tea.session, "Go on");
 		assert.equal((await folderIn(tea, "ready")).branch, branch);
+	});
+
+	it("is off the list once it was deleted by hand, also with the repository gone", async () => {
+		const { tea, thread, folder } = await oneThread([]);
+		await rm(repo.root, { recursive: true });
+		await rm(folder.folder, { recursive: true });
+		await archive(tea, thread);
+		await allGone();
 	});
 
 	it("goes with a workspace deleted while it is made ready", async () => {

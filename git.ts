@@ -75,17 +75,24 @@ export async function remoteOf(run: Run, root: string, wanted: string): Promise<
 }
 
 /**
- * Gets what is new on `remote`, also which branch is its default one now; `false` where it can't be reached. A clone of
- * one branch follows no other by itself: it gets the default one and the one `wanted` too.
+ * Gets what is new on `remote`, also which branch is its default one now; `false` where that can't be had. `ask` runs
+ * what needs only an answer, `run` what may take long. A clone of one branch follows no other by itself: it gets the
+ * default one and the one `wanted` too.
  */
-export async function fetched(run: Run, root: string, remote: string, wanted: string): Promise<boolean> {
-	if ((await git(run, root, ["fetch", "--quiet", remote])).code !== 0) return false;
-	const { out } = await git(run, root, ["ls-remote", "--symref", remote, "HEAD"]);
-	const main = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1];
-	for (const name of new Set([main, wanted.startsWith(`${remote}/`) ? wanted.slice(remote.length + 1) : wanted])) {
-		if (!name || (await commitOf(run, root, `refs/remotes/${remote}/${name}`)) !== undefined) continue;
+export async function fetched(ask: Run, run: Run, root: string, remote: string, wanted: string): Promise<boolean> {
+	const own = wanted.startsWith(`${remote}/`) ? wanted.slice(remote.length + 1) : wanted;
+	const refs = ["HEAD", ...(own === "" ? [] : [`refs/heads/${own}`])];
+	const asked = await git(ask, root, ["ls-remote", "--symref", remote, ...refs]);
+	if (asked.code !== 0 || (await git(run, root, ["fetch", "--quiet", remote])).code !== 0) return false;
+	const main = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(asked.out)?.[1];
+	const lines = asked.out.split("\n").map((line) => line.split("\t"));
+	for (const [name, ref] of [[main, "HEAD"] as const, [own, `refs/heads/${own}`] as const]) {
+		const newest = lines.find(([commit, of]) => of === ref && !commit!.startsWith("ref:"))?.[0];
 		// One that isn't there is found missing by `baseOf`.
-		await git(run, root, ["fetch", "--quiet", remote, `+refs/heads/${name}:refs/remotes/${remote}/${name}`]);
+		if (!name || newest === undefined) continue;
+		if (newest === (await commitOf(run, root, `refs/remotes/${remote}/${name}`))) continue;
+		const got = `+refs/heads/${name}:refs/remotes/${remote}/${name}`;
+		if ((await git(run, root, ["fetch", "--quiet", remote, got])).code !== 0) return false;
 	}
 	if (main !== undefined) await git(run, root, ["remote", "set-head", remote, main]);
 	return true;
@@ -192,14 +199,16 @@ export async function addFolder(run: Run, place: Place, partial: boolean): Promi
 }
 
 /**
- * Says something where a submodule's own repository has commits, stashed ones too, that no remote has. Those are in the
- * folder's part of the repository and go with it, also of submodules its branch has no more. A git alias, so git's own
- * shell runs it, on Windows as well.
+ * Says something where a repository inside a folder has commits, stashed ones too, that no remote has: a submodule's,
+ * which is in the folder's part of the repository and goes with it, also when its branch has that no more; or one made
+ * right in the folder and added as a link. A git alias, so git's own shell runs it, on Windows as well.
  */
 const LOOSE =
-	'!d="$(git rev-parse --absolute-git-dir)/modules"; [ ! -d "$d" ] || find "$d" -type f -name config -exec sh -c ' +
-	`'for c; do g=\${c%/config}; [ ! -f "$g/HEAD" ] || ` +
-	`git --git-dir="$g" rev-list -n1 --all HEAD --not --remotes --tags || echo unknown; done' sh {} +`;
+	`!look() { find "$1" -type f -name config -exec sh -c 'for c; do g=\${c%/config}; [ ! -f "$g/HEAD" ] || ` +
+	`git --git-dir="$g" rev-list -n1 --all HEAD --not --remotes --tags || echo unknown; done' sh {} +; }; ` +
+	`d="$(git rev-parse --absolute-git-dir)/modules"; [ ! -d "$d" ] || look "$d"; ` +
+	"git -c core.quotePath=false ls-files --stage | grep ^160000 | cut -f2- | " +
+	`while IFS= read -r p; do case "$p" in '"'*) echo unknown;; *) [ ! -d "$p" ] || look "./$p";; esac; done`;
 const looseIn = (run: Run, root: string, folder: string) =>
 	run(["git", "-C", folder, "-c", `alias.loose=${LOOSE}`, "loose"], root);
 

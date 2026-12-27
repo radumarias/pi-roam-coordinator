@@ -236,7 +236,9 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			begin: ({ id, session, text }, ctx) =>
 				self.tx(async (tx) => {
-					tx.update(folders, { id }, { session, texts: [text], due: true, state: "preparing" });
+					// Once: it may be asked again after a stop.
+					if ((await tx.get(folders, { id }))?.session === "")
+						tx.update(folders, { id }, { session, texts: [text], due: true, state: "preparing" });
 					return null;
 				}, ctx),
 			change: ({ id, ...changes }, ctx) =>

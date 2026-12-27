@@ -72,6 +72,10 @@ function starting(title: string, model: ModelChoice): string {
 	return script(`try { return await ${TOOLS}start(${args}); } catch (error) { return error.message; }`);
 }
 
+/** Has only `limit` threads of `tea` work at once. */
+const limitTo = (tea: Tea, limit: number) =>
+	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setLimit({ limit }, ctx));
+
 /** The session named `name` at `tea`, once it is there. */
 async function threadNamed(tea: Tea, name: string): Promise<SessionId> {
 	const sessions = await sessionsIn(world, world.owner, tea.place, (names) => names.includes(name), name);
@@ -613,115 +617,48 @@ describe("what happened unseen", () => {
 });
 
 describe("the limit", () => {
-	it("counts a thread it started that someone made Private, and says when there is room", async () => {
+	it("counts a thread it started that someone made Private, and starts the next once there is room", async () => {
 		const threads = await modelAnswering(world, [callAnswer("bash", { command: "sleep 8" }), "The note is written."]);
 		const other = await modelAnswering(world, ["Other done."]);
 		const tea = await coordinatorAnswering(world, [
 			starting("Green tea", threads),
 			"Started.",
 			starting("Black tea", other),
-			"No room.",
+			"It waits.",
 			"Good to know.",
 		]);
-		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
-		);
+		await limitTo(tea, 1);
 		await say(world, tea.session, "Write about green tea");
 		await saidIn(world, tea.session, (text) => text.includes("Started."), "the start");
 		const thread = await threadNamed(tea, "Green tea");
 		await setPrivate(thread, true);
 
 		await say(world, tea.session, "Now black tea");
-		await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
-		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
-		assert.match(heard, /as many threads work here[\s\S]*There is room for another thread now/);
+		const waits = await saidIn(world, tea.session, (text) => text.includes("It waits."), "the queue");
+		assert.match(waits, /"queued":\{"id":"[^"]+","before":0\}/);
+		assert.doesNotMatch(waits, /Other done/);
+		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "the other's report");
+		assert.match(heard, /Other done/);
 		assert.doesNotMatch(heard, /The note is written/);
 	});
 
-	it("says why there is room when the thread that held it was stopped", async () => {
-		const threads = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
-		const tea = await coordinatorAnswering(world, [
-			starting("Green tea", threads),
-			"Started.",
-			starting("Black tea", threads),
-			"No room.",
-			"Good to know.",
-		]);
-		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
-		);
-		await say(world, tea.session, "Write about green tea");
-		await saidIn(world, tea.session, (text) => text.includes("Started."), "the start");
-		const thread = await threadNamed(tea, "Green tea");
-		await say(world, tea.session, "Now black tea");
-		await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
-		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
-		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
-		assert.match(heard, /"Green tea" was stopped\. There is room for another thread now/);
-	});
-
-	it("still says that there is room after a report that made none", async () => {
+	it("has room when the thread that held it was stopped, not by a word to it", async () => {
 		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
-		const quick = await modelAnswering(world, ["Aside done."]);
-		const tea = await coordinatorAnswering(world, [
-			starting("Green tea", slow),
-			"Started.",
-			starting("Black tea", quick),
-			"No room.",
-			"Heard the aside.",
-			"Good to know.",
-		]);
-		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
-		);
-		await say(world, tea.session, "Write about green tea");
-		await saidIn(world, tea.session, (text) => text.includes("Started."), "the start");
-		const thread = await threadNamed(tea, "Green tea");
-		await say(world, tea.session, "Now black tea");
-		await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
-		await giveTo(await newSession(world, tea.place, "Aside", { model: quick }));
-		await saidIn(world, tea.session, (text) => text.includes("Heard the aside."), "the other report");
-		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
-		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
-		assert.match(heard, /There is room for another thread now/);
-	});
-
-	it("still says that there is room after a word to a thread at work", async () => {
-		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
+		const other = await modelAnswering(world, ["Other done."]);
 		const tea = await coordinatorAnswering(world, ["Good to know."]);
-		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
-		);
+		await limitTo(tea, 1);
 		const thread = await newSession(world, tea.place, "Green tea", { model: slow });
 		await tellAs(tea, thread, "Write the note");
 		await saidIn(world, thread, (text) => text.includes("sleep 60"), "the thread at work");
-		await assert.rejects(
-			coordinatingAs(tea, (ref, ctx) => ref.start({ title: "Black tea", brief: "Write it" }, ctx)),
-			/as many threads work here/,
+		const { queued } = await coordinatingAs(tea, (ref, ctx) =>
+			ref.start({ title: "Black tea", brief: "Write it", model: other }, ctx),
 		);
+		assert.equal(queued?.before, 0);
 		await tellAs(tea, thread, "Call it Sencha");
+		assert.equal((await coordinatingAs(tea, (ref, ctx) => ref.look({}, ctx))).queue.length, 1);
 		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
-		await saidIn(world, tea.session, (text) => text.includes("There is room for another thread now"), "the note");
-	});
-
-	it("reminds at the next sweep when a report made room and the coordinator started nothing", async () => {
-		const tea = await coordinatorAnswering(world, ["Heard.", "Good to know."]);
-		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
-		);
-		// Work that outlasts the moment a start waits for room.
-		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 8" }), "The note is written."]);
-		const thread = await newSession(world, tea.place, "Green tea", { model: slow });
-		await giveTo(thread);
-		await saidIn(world, thread, (text) => text.includes("sleep 8"), "the thread at work");
-		await assert.rejects(
-			coordinatingAs(tea, (ref, ctx) => ref.start({ title: "Black tea", brief: "Write it" }, ctx)),
-			/as many threads work here/,
-		);
-		await answeredBy(thread);
-		await saidIn(world, tea.session, (text) => text.includes("finished a run"), "the report");
-		await sweeping();
-		await saidIn(world, tea.session, (text) => text.includes("There is room for another thread now"), "the note");
+		await saidIn(world, tea.session, (text) => text.includes("Other done."), "the other's report");
+		assert.deepEqual((await coordinatingAs(tea, (ref, ctx) => ref.look({}, ctx))).queue, []);
 	});
 
 	it("counts a thread whose own agent is done while a subagent of its still works", async () => {
@@ -734,19 +671,19 @@ describe("the limit", () => {
 			"Started.",
 			"Heard.",
 			starting("Black tea", other),
-			"No room.",
+			"It waits.",
 			"Heard the end.",
+			"Heard the other.",
 		]);
-		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
-		);
+		await limitTo(tea, 1);
 		await say(world, tea.session, "Write about green tea");
 		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the first run's report");
 		await say(world, tea.session, "Now black tea");
-		const refused = await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
-		assert.match(refused, /as many threads work here/);
-		assert.doesNotMatch(refused, /The note is written/);
-		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard the end."), "the last report");
+		const waits = await saidIn(world, tea.session, (text) => text.includes("It waits."), "the queue");
+		assert.match(waits, /"queued"/);
+		assert.doesNotMatch(waits, /The note is written/);
+		const heard = await saidIn(world, tea.session, (text) => text.includes("Heard the other."), "the other's report");
+		assert.match(heard, /The note is written[\s\S]*Other done/);
 	});
 });
 

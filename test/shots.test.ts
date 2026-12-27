@@ -288,6 +288,37 @@ describe("the app", () => {
 		await shot(b, "54-kept");
 	});
 
+	it("lists what waits for room, and has who may put it first or take it out", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 240" })]);
+		const names = ["Write the green tea note", "Write the black tea note", "Compare the shop prices", "Pick a font"];
+		const tea = await coordinatorAnswering(world, [
+			script(
+				`for (const title of ${JSON.stringify(names)}) ` +
+					`await ${TOOLS}start({ title, brief: title, model: ${JSON.stringify(model)} });`,
+			),
+			"One is at work, three wait.",
+		]);
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
+		);
+		await say(world, tea.session, "Do all four");
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		const order = (...left: readonly string[]) =>
+			b.wait(
+				`[...document.querySelectorAll("[data-coordinator-queued]")].map((row) => row.innerText.trim()).join() === ` +
+					JSON.stringify(left.join()),
+			);
+		await order(names[1]!, names[2]!, names[3]!);
+		await b.settled("[data-coordinator-queue]");
+		await shot(b, "55-queue");
+		await b.click(`[aria-label="Start next: Pick a font"]`);
+		await order(names[3]!, names[1]!, names[2]!);
+		await b.click(`[aria-label="Remove from the queue: Compare the shop prices"]`);
+		await order(names[3]!, names[1]!);
+	});
+
 	const map = process.env.MAP_PLUGIN;
 	const withMap = { ...BROWSER, skip: BROWSER.skip || (map === undefined ? "no MAP_PLUGIN" : false) };
 	it("sets a coordinator up on the Map where that is installed, Back returning to the chat", withMap, async () => {

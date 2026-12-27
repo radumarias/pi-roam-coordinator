@@ -135,9 +135,6 @@ export const ThreadLook = obj({
 /** A thread as the coordinator's agent sees it (see `ThreadLook`). */
 export type ThreadLook = Static<typeof ThreadLook>;
 
-/** The threads as the coordinator's agent looks at them: how many may work at once, how many do, and each. */
-export const Threads = obj({ limit: int(), working: int(), threads: arr(ThreadLook) });
-
 /** Where to read what was said in a thread on from: after an entry, or from the start. */
 export const MessagesFrom = { after: opt(int({ min: 0 })) };
 
@@ -166,8 +163,32 @@ export const Brief = {
 	code: opt(bool()),
 };
 
-/** A started thread, and its own branch where it gets one. */
-export const Started = obj({ thread: SessionId, branch: opt(str()) });
+/** Work that waits for room: its id in the queue, and how much is before it. */
+export const Waits = obj({ id: str(), before: int() });
+
+/** What came of a start: the thread, and its own branch where it gets one; or `queued`, where there was no room yet. */
+export const Started = obj({ thread: opt(SessionId), branch: opt(str()), queued: opt(Waits) });
+
+/** What came of telling a thread something: said, or `queued`. */
+export const Told = obj({ queued: opt(Waits) });
+
+/**
+ * Work that waits for room, in the order it goes: a new thread's title, or the `thread` (else `""`) it is to be told;
+ * `why`: what keeps it from starting though there is room (`""`: nothing).
+ */
+export const QueuedWork = obj({ id: str(), title: str(), thread: str(), why: str() });
+
+/** Work that waits for room (see `QueuedWork`). */
+export type QueuedWork = Static<typeof QueuedWork>;
+
+/** Where queued work goes: before all others, or out. */
+export const Arrange = { id: str(), to: oneOf("first", "out") };
+
+/**
+ * The threads as the coordinator's agent looks at them: how many may work at once, how many do, each, and what waits
+ * for room.
+ */
+export const Threads = obj({ limit: int(), working: int(), threads: arr(ThreadLook), queue: arr(QueuedWork) });
 
 /** What a report is of: a run and how it ended, or (`missed`) something that happened unseen. */
 export const Outcome = union([RunOutcome, lit("missed")]);
@@ -199,6 +220,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		work: union([WorkShown, nul()]),
 		/** The threads' own folders: those of threads the caller sees, and of ones archived since. */
 		folders: listOf(ThreadFolder),
+		/** What waits for room. */
+		queue: listOf(QueuedWork),
 	},
 	methods: {
 		setGoal: method(obj({ goal: Goal }), nul()),
@@ -207,10 +230,12 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		setWork: method(obj({ base: opt(RefText), prefix: opt(RefText), setup: opt(str({ max: SETUP_MAX })) }), nul()),
 		/** Marks a thread resolved, or opens it again. */
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
+		/** Puts queued work before all others, or takes it out. */
+		arrange: method(obj(Arrange), nul()),
 		/** Starts a thread: a new session in the workspace with `brief` as its first input, `words` the person's own. */
 		start: method(obj(Brief), Started),
 		/** Gives a thread more to do or to know; `steer`: into the run under way. */
-		tell: method(obj({ thread: SessionId, message: Text, steer: opt(bool()) }), nul()),
+		tell: method(obj({ thread: SessionId, message: Text, steer: opt(bool()) }), Told),
 		/** Stops what a thread does now. */
 		stop: method(obj({ thread: SessionId }), obj({ stopped: bool() })),
 		/** The threads as they stand. */
@@ -234,10 +259,10 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["goal", "session", "limit", "threads", "work", "folders"],
+			gives: ["goal", "session", "limit", "threads", "work", "folders", "queue"],
 			atLeast: viewer,
 		},
-		mark: { label: messages.message("tickMark"), gives: ["read", "setResolved"], atLeast: participant },
+		mark: { label: messages.message("tickMark"), gives: ["read", "setResolved", "arrange"], atLeast: participant },
 		coordinate: {
 			label: messages.message("tickCoordinate"),
 			for: "agents",

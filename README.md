@@ -43,8 +43,11 @@ Project coordinator. An agent makes one when asked to, where it may make places.
   the thread is Private.
 - **The limit:** how many threads work at once (4 at first) is kept by the server. Every working thread counts, one with
   a busy subagent too, but only what the coordinator starts or wakes is held back; what people start or write to always
-  runs. Refused for want of room, the coordinator is told once there is some. The line under the name opens the limit
-  and the goal, which every thread reads.
+  runs. The line under the name opens the limit and the goal, which every thread reads.
+- **The queue:** work there is no room for waits on the server, listed under **Queued** in the order it goes, and starts
+  by itself when a thread is done, also after a restart. Who may resolve threads may put work first or take it out, and
+  so may the coordinator. What can't start though there is room stays in the list with why, holds up nothing behind it
+  and is tried again; the coordinator is told once.
 - **A branch and folder per thread:** where the place's folder is in a git repository, each thread the coordinator starts
   works on a branch of its own, in a folder of its own. See [Threads that change code](#threads-that-change-code).
 - **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own. With a plugin
@@ -79,7 +82,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 | Role | May |
 | --- | --- |
 | Viewer | read the chat, the threads and the list |
-| Participant | also write in the chat and the threads, answer questions, resolve threads |
+| Participant | also write in the chat and the threads, answer questions, resolve threads, change the queue |
 | Editor | also change the goal, the limit and how threads work on code, start threads, change models and machines |
 
 - **Waiting for you** is each person's own: the questions they may answer. Someone who joins after a question was asked
@@ -97,7 +100,6 @@ someone the chat's session alone was shared with. Their role in the place decide
 
 - A thread's own folder is no sandbox: it keeps threads apart, but an agent can still change files elsewhere.
 - It knows nothing of pull requests, and it sends no notifications.
-- Work beyond the limit waits in the coordinator's head, not in the list.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to.
 - Only a run whose end the plugin saw is reported. What a thread did while the plugin was off, or in another place, isn't
   pieced together: within about a minute the coordinator gets one line saying when it missed something, and is told to

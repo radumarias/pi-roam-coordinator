@@ -5,6 +5,8 @@
 - Each thread the coordinator starts in a git repository works on a branch and in a folder of its own. An Editor sets
   the branch they begin at, what their names begin with and a set-up command. The folders of finished threads are
   removed, but never one with work that is nowhere else.
+- Work beyond the limit waits in a queue the server keeps, shown in the list, and starts by itself once there is room.
+  Before, it was refused and left to the coordinator to remember.
 
 ### Fixed
 

@@ -165,17 +165,10 @@ export function cut(text: string, max: number): string {
 		.trimEnd()}…`;
 }
 
-/** A thread that stopped working without a report, and why. */
-export type Quiet = { readonly name: string; readonly why: "stopped" | "asking" };
-
-/**
- * What the coordinator reads when there is room for work it was refused, and no report came to say so; `quiet`: the
- * threads that stopped working since without a report, and why.
- */
-export function roomText(quiet: readonly Quiet[]): string {
-	const why = quiet.map(
-		({ name, why: how }) => `"${name}" ${how === "stopped" ? "was stopped" : "waits for a person's answer"}`,
+/** What the coordinator reads of queued work that couldn't start: `title` its name, `why` as the server says it. */
+export function heldText(title: string, why: string): string {
+	return (
+		`"${title}" could not start, though there is room: ${why}. It stays in the queue and is tried again by itself. ` +
+		"Tell people what they must see to; start nothing else for it."
 	);
-	const first = why.length === 0 ? "" : `${why.join(", ")}. `;
-	return `${first}There is room for another thread now: start or tell what you were refused before, right away.`;
 }

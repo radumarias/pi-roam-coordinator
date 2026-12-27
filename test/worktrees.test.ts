@@ -206,16 +206,17 @@ describe("threads that work on code", () => {
 	it("are made ready first, counting as at work, and hear how the set-up command went", async () => {
 		const model = await modelAnswering(world, [bash("cat ready.txt"), "Written."]);
 		const [one, two] = [start("Green", model), start("Black", model)];
-		const both = `await ${one};\ntry { await ${two}; } catch (error) { return error.message; }`;
-		const tea = await coordinatorAnswering(world, [script(both), "One runs.", "Heard."], { folder: repo.root });
+		const both = `await ${one};\nreturn await ${two};`;
+		const tea = await coordinatorAnswering(world, [script(both), "One runs.", "Heard.", "Heard."], {
+			folder: repo.root,
+		});
 		await setWork(tea, { setup: 'sleep 3; cat "$PI_MAIN_FOLDER/tea.md" > ready.txt; echo all set; exit 3' });
 		await coordinating(world, world.owner, tea, (ref, ctx) =>
 			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
 		);
 		await say(world, tea.session, "Write both");
 		const { session } = await folderIn(tea, "preparing");
-		const refused = await saidIn(world, tea.session, (text) => text.includes("One runs."), "the starts");
-		assert.match(refused, /as many threads work here as the workspace allows at once, 1 /);
+		assert.match(await saidIn(world, tea.session, (text) => text.includes("One runs."), "both"), /"queued"/);
 		const said = await saidIn(world, session as SessionId, (text) => text.includes("Written."), "the thread");
 		assert.match(said, /failed \(exit code 3\)[\s\S]*all set[\s\S]*toolResult: Tea/);
 	});

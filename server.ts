@@ -45,10 +45,25 @@ import {
 import { messages } from "./messages.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { serveQueue } from "./queue.ts";
+import { QueueStore, serveQueueStore } from "./queue-store.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
-import { answers, look, note, read, resolve, send, start, stop, tell } from "./threads.ts";
+import {
+	answers,
+	arrange,
+	look,
+	note,
+	QUEUE_MAX,
+	read,
+	resolve,
+	send,
+	shownQueue,
+	start,
+	stop,
+	tell,
+} from "./threads.ts";
 import { Turns } from "./turns.ts";
 import { serveWorkStore, WorkStore } from "./work-store.ts";
 import { ready, serveWork, setWork, shownFolders, shownWork } from "./worktrees.ts";
@@ -69,16 +84,21 @@ const FOLDERS_MAX = 1_000;
 export default defineFacet((host, self) => {
 	const turns = new Turns();
 	const bell = new Bell();
+	/** Rung when a queued thread may have room. */
+	const next = new Bell();
 	serveStore(host);
+	serveQueueStore(host);
 	serveWorkStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
 		await removed(session, ctx);
 		await (await ctx.get(WorkStore, {})).forget({ session }, ctx);
+		await (await ctx.get(QueueStore, {})).forget({ thread: session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
+	serveQueue(host, { turns, bell, next });
 	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 
 	workspaceServer(host, CoordinatedWorkspace, {
@@ -128,7 +148,8 @@ export default defineFacet((host, self) => {
 			const connections = self.registry(MachineConnections);
 			const known: Known = { store, coordinator, turns };
 			const host = () => runtime.value.host;
-			const acting = { ...known, host, caller, work, bell, keep: () => connections.value };
+			const queue = self.get(QueueStore, {});
+			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
 				if (caller.kind !== "person") return self.derive([row], ([{ rows }]) => rows[0] ?? null);
@@ -202,6 +223,21 @@ export default defineFacet((host, self) => {
 						},
 					);
 				},
+				queue: () => {
+					const kept = self.list("queue", [[queue.items.of, { coordinator }]], { first: QUEUE_MAX });
+					const { children } = self.get(Workspace, { workspace });
+					return self.derive([theRow(), kept.value, children], ([own, { rows, moreAfter }, live]) => {
+						// A thread's name only for who sees it.
+						const names = new Map(
+							live.rows.flatMap((row): [string, string][] =>
+								row.presence.kind === "present" ? [[row.workspace, row.name]] : [],
+							),
+						);
+						const shown = own === null ? [] : rows.filter((row) => row.thread === "" || names.has(row.thread));
+						return { rows: shownQueue(shown, names), moreAfter };
+					});
+				},
+				arrange: (args, ctx) => arrange(acting, args, ctx),
 				setWork: (changes, ctx) =>
 					host().root(
 						async (root) => setWork({ coordinator, work, caller }, await ownOf(known, root), changes, root),
@@ -210,8 +246,8 @@ export default defineFacet((host, self) => {
 				setGoal: ({ goal }, ctx) => store.set({ coordinator, goal }, ctx),
 				setLimit: async ({ limit }, ctx) => {
 					await store.set({ coordinator, limit }, ctx);
-					// There may be room now for what was refused.
-					await host().root((root) => deliver(known, root), ctx);
+					// There may be room now for what waits.
+					next.ring();
 					return null;
 				},
 				setResolved: (args, ctx) => resolve(acting, args, ctx),
@@ -227,7 +263,12 @@ export default defineFacet((host, self) => {
 				note: ({ line }, ctx) => note(acting, line, ctx),
 				ready: async (_args, ctx) =>
 					caller.kind === "agent" ? host().root((root) => ready(acting, caller.session, root), ctx) : "",
-				ended: async (run) => (caller.kind === "agent" ? ended(host(), known, caller.session, run) : null),
+				ended: async (run) => {
+					if (caller.kind !== "agent") return null;
+					await ended(host(), known, caller.session, run);
+					next.ring();
+					return null;
+				},
 			};
 		},
 		making: async ({ thing: coordinator, workspace, input }, ctx) => {
@@ -243,6 +284,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(CoordinatorStore, {})).clear({ coordinator }, ctx);
 			// The folders of its threads stay known until they are seen to.
 			await (await ctx.get(WorkStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(QueueStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

@@ -218,20 +218,20 @@ describe("a coordinated workspace", () => {
 		assert.equal(heard.split("finished a run").length, 2, heard);
 	});
 
-	it("holds the limit, also for two starts at once, and starts the next one when a report makes room", async () => {
+	it("holds the limit, also for two starts at once, and starts the next one by itself when a thread is done", async () => {
 		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 5" }), "Slept."]);
 		const both =
 			`const starts = ['One', 'Two'].map((title) => ${TOOLS}start({ title, brief: 'Do it', model: ${JSON.stringify(slow)} }));\n` +
 			"const done = await Promise.allSettled(starts);\n" +
-			"return done.map((one) => one.status === 'fulfilled' ? 'started' : one.reason.message).join(' | ');";
-		const tea = await coordinatorAnswering(world, [script(both), "One runs.", starting("Two", slow), "Two runs."]);
+			"return done.map((one) => one.value?.thread ? 'started' : 'queued behind ' + one.value.queued.before).join(' | ');";
+		const tea = await coordinatorAnswering(world, [script(both), "One runs.", "One is done.", "Two is done."]);
 		await coordinating(world, world.owner, tea, (ref, ctx) =>
 			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
 		);
 		await say(world, tea.session, "Do both");
 		const first = await saidIn(world, tea.session, (text) => text.includes("One runs."), "the first start");
-		assert.match(first, /started \| [^|]*as many threads work here as the workspace allows at once, 1 /);
-		await saidIn(world, tea.session, (text) => text.includes("Two runs."), "the second start");
+		assert.match(first, /started \| queued behind 0/);
+		await saidIn(world, tea.session, (text) => text.includes("Two is done."), "the second report");
 		const sessions = await sessionsIn(world, world.owner, tea.place, (names) => names.length === 3, "both threads");
 		assert.deepEqual([...sessions.keys()].sort(), ["Coordinator", "One", "Two"]);
 	});

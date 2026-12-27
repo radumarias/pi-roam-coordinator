@@ -26,6 +26,7 @@ import {
 	sleep,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import { placedFolder, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	checkMachine,
@@ -43,7 +44,9 @@ import {
 	addFolder,
 	baseOf,
 	branchAt,
+	type Fetched,
 	fetched,
+	hasBranch,
 	heldIn,
 	isFolderOf,
 	type Ran,
@@ -284,17 +287,22 @@ const LOOK_MS = 250;
 
 /**
  * Waits until thread `session`'s own folder is ready, having it made again where it is gone; refused where it can't be.
- * Gives what the thread is to know of it before it goes on, once. What waits to be said to it is not its business.
+ * Gives what the thread is to know of it before it goes on, once. What waits to be said to it is not its business; nor
+ * is the folder for one that works elsewhere (`at`) by now.
  */
-export async function ready({ work, keep, bell }: Working, session: SessionId, ctx: Root): Promise<string> {
+export async function ready(
+	{ work, keep, bell }: Working,
+	session: SessionId,
+	at: Location | null | undefined,
+	ctx: Root,
+): Promise<string> {
 	for (let asked = false; ; ) {
 		const row = await folderOf(work, session, ctx);
-		if (row === undefined) return "";
+		if (row === undefined || (at !== undefined && !worksIn(row, at))) return "";
 		const { id, state, why, news } = row;
 		const there = state === "ready" || state === "kept";
-		// Deleted by hand: made again as one that is gone.
-		const missing =
-			there && !asked && (await isMissing(await reached(keep(), row.place, row.machine, ctx), row, ctx));
+		// Deleted by hand, it is made again as one that is gone; that is refused for one with files in it.
+		const missing = there && !asked && (await isLost(await reached(keep(), row.place, row.machine, ctx), row, ctx));
 		if (state === "ready" && !missing) {
 			if (news !== "") await work.change({ id, news: "" }, ctx);
 			return news;
@@ -309,6 +317,21 @@ export async function ready({ work, keep, bell }: Working, session: SessionId, c
 			await sleep(LOOK_MS, ctx);
 		}
 	}
+}
+
+/** Whether a thread works in its own folder. */
+function worksIn({ machine, folder }: StoredFolder, at: Location | null): boolean {
+	return (
+		at?.machine === machine &&
+		(at.folder === folder || (/^[\\/]/.test(at.folder.slice(folder.length)) && at.folder.startsWith(folder)))
+	);
+}
+
+/** Whether a folder is certainly not there, or no working copy of its repository any more: git may have left a part. */
+async function isLost(at: MachineHost | undefined, row: StoredFolder, ctx: Root): Promise<boolean> {
+	if (at === undefined) return false;
+	if (await isMissing(at, row, ctx)) return true;
+	return !(await isFolderOf(gitOn(at, ctx), row.root, row.folder).catch(() => true));
 }
 
 /** Whether a folder is certainly not there: not for a machine that can't tell now. */
@@ -334,7 +357,7 @@ type Given = {
 type Seeing = Given & {
 	readonly keep: () => MachineKeep;
 	/** The fetches under way, by machine, repository, remote and branch: threads started together share one. */
-	readonly fetches: Map<string, Promise<boolean>>;
+	readonly fetches: Map<string, Promise<Fetched>>;
 	/** Until when no folder is taken away on a machine that couldn't be reached. */
 	readonly away: Map<string, number>;
 };
@@ -396,15 +419,21 @@ async function toDo(host: ServerHost, seeing: Seeing, under: ReadonlyMap<string,
 			const known = { store: await root.get(CoordinatorStore, {}), coordinator, turns: seeing.turns };
 			const work = await root.get(WorkStore, {});
 			const threads = await threadsOf(known, its, root);
+			const home = (await coordinatorRow(known, root))?.place;
 			for (const row of its) {
 				const thread = threads.get(row.id);
 				if (thread !== undefined && thread.private !== row.private)
 					await work.change({ id: row.id, private: thread.private }, root);
-				if (thread?.here === false && thread.place !== null) await adopted(known, work, row, thread.place, root);
+				if (thread !== undefined && thread.place !== null && thread.place !== row.place)
+					await followed(known, work, row, thread.place, root);
 				if (row.state === "preparing" || under.has(row.id)) continue;
+				const moved = home !== undefined && row.place !== home && !row.deleted;
 				if (thread !== undefined && row.archived) await isBack(work, row, thread.resolved, root);
 				else if (row.state === "ready" && row.due && mayHear(thread)) found.push([row, prepare]);
-				else if (isDue(row, thread, epochNow()) && !((seeing.away.get(row.machine) ?? 0) > epochNow()))
+				else if (
+					isDue({ ...row, moved }, thread, epochNow()) &&
+					!((seeing.away.get(row.machine) ?? 0) > epochNow())
+				)
 					found.push([row, takenAway]);
 			}
 		});
@@ -462,11 +491,11 @@ async function coordinatorRow({ store, coordinator }: Known, ctx: Root) {
 	return (await store.coordinators.one.page({ coordinator }, 1, ctx)).items[0];
 }
 
-/** A thread moved to another coordinated workspace takes its folder along: it is that Coordinator's from now on. */
-async function adopted({ store }: Known, work: Store, { id }: StoredFolder, place: WorkspaceId, ctx: Root) {
+/** Notes where a thread was moved, its folder with it: in another coordinated workspace that Coordinator's from now on. */
+async function followed({ store }: Known, work: Store, { id }: StoredFolder, place: WorkspaceId, ctx: Root) {
 	const { items } = await store.coordinators.all.page({}, 1_000, ctx);
 	const next = items.find((one) => one.place === place);
-	if (next !== undefined) await work.change({ id, coordinator: next.coordinator, place }, ctx);
+	await work.change({ id, place, ...(next === undefined ? {} : { coordinator: next.coordinator }) }, ctx);
 }
 
 /** Notes that the thread of folder `row` was brought back; it goes on in what was kept. */
@@ -544,8 +573,12 @@ async function madeReady(known: Known & Working, seeing: Seeing, row: StoredFold
 	const made = !(row.added && (await isFolderOf(git, root, folder)));
 	let { news } = row;
 	if (made) {
-		const stale = !(await fetchedOnce(seeing, at, row, settings.base, ctx));
-		const base = row.base || (await baseOf(git, root, settings.base, !stale));
+		// What is new matters to a branch about to begin: one there is goes on from its own commits.
+		const remotes = (await hasBranch(git, root, row.on))
+			? "there"
+			: await fetchedOnce(seeing, at, row, settings.base, ctx);
+		const stale = remotes === "away";
+		const base = row.base || (await baseOf(git, root, settings.base, remotes));
 		await emptied(at, folder, inside, false, ctx);
 		const on = await addFolder(git, { root, folder, base, branch: row.on }, !row.added);
 		// One it never heard of is its first.
@@ -562,18 +595,18 @@ async function madeReady(known: Known & Working, seeing: Seeing, row: StoredFold
 	await work.change({ id, prepared: true, news: news + setupText(setup) }, ctx);
 }
 
-/** Gets what is new for the repository of `row`, or waits for the one who does; `false`: the remote can't be reached. */
+/** Gets what is new for the repository of `row`, or waits for the one who does. */
 async function fetchedOnce(
 	{ fetches, turns }: Seeing,
 	at: MachineHost,
 	{ machine, root, base }: StoredFolder,
 	wanted: string,
 	ctx: Root,
-): Promise<boolean> {
+): Promise<Fetched> {
 	const [ask, git] = [gitOn(at, ctx, ASK_SECONDS), gitOn(at, ctx, FETCH_SECONDS)];
 	const branch = base || wanted;
 	const remote = await remoteOf(ask, root, branch);
-	if (remote === undefined) return true;
+	if (remote === undefined) return "there";
 	const key = `${machine} ${root} ${remote} ${branch}`;
 	const fetching =
 		fetches.get(key) ??

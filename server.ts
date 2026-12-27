@@ -225,8 +225,8 @@ export default defineFacet((host, self) => {
 				message: ({ thread, ...from }, ctx) =>
 					read(acting, thread, (messages, root) => messages.text(from, root), ctx),
 				note: ({ line }, ctx) => note(acting, line, ctx),
-				ready: async (_args, ctx) =>
-					caller.kind === "agent" ? host().root((root) => ready(acting, caller.session, root), ctx) : "",
+				ready: async ({ at }, ctx) =>
+					caller.kind === "agent" ? host().root((root) => ready(acting, caller.session, at, root), ctx) : "",
 				ended: async (run) => (caller.kind === "agent" ? ended(host(), known, caller.session, run) : null),
 			};
 		},

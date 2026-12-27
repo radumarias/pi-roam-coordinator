@@ -10,13 +10,16 @@
 import {
 	agentKind,
 	agentTool,
+	type Ctx,
 	defineFacet,
 	isChordError,
+	type PiRoamPrincipal,
 	sessionOf,
+	until,
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { type ConversationKey, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { chord, GenerationTask, hook, type PromptSection, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
 	againAll,
@@ -92,9 +95,21 @@ export default defineFacet((host, self) => {
 		const held = things.at(-1);
 		return held === undefined || held.depth !== 1
 			? {}
-			: partOf(held, objects, [asked, readying(held, folder)], ending(held, objects, questions, turns, folder));
+			: partOf(
+					held,
+					objects,
+					[asked, readying(held, objects, folder)],
+					ending(held, objects, questions, turns, folder),
+				);
 	});
 });
+
+/** Where a conversation works: where it was moved, else its session's main one, else where the session began. */
+async function workedIn(conversation: ConversationKey, { agent }: SessionObjects, ctx: Ctx<PiRoamPrincipal>) {
+	const { rows } = await until(agent.settings, () => true, ctx);
+	const own = (key: ConversationKey | null) => rows.find((row) => row.conversation === key)?.location;
+	return own(conversation) ?? own(agent.main.value) ?? agent.location.value;
+}
 
 type Hook = NonNullable<HarnessPart["hooks"]>[number];
 
@@ -178,17 +193,17 @@ type Ready = Map<string, Promise<string>>;
  * Has a thread's own folder there before a tool works in it: it may have been taken away since the last run. A tool that
  * can't have it is refused with why; those that need none aren't, so its thread can still say so and ask.
  */
-function readying(held: HeldCoordinator, folder: Ready): Hook {
+function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready): Hook {
 	return hook(ToolTask, {
 		beforeTool: async ({ name }, api, context) => {
 			if (!needsFolder(name)) return undefined;
 			const conversation = String(api.conversationId);
 			const asked =
 				folder.get(conversation) ??
-				chord(
-					async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ready({}, ctx),
-					context,
-				);
+				chord(async (ctx) => {
+					const coordinator = await getThingWith(CoordinatorKind, held.thing, "report", ctx);
+					return coordinator.ready({ at: await workedIn(conversationKey(api.conversationId), objects, ctx) }, ctx);
+				}, context);
 			folder.set(conversation, asked);
 			try {
 				const news = await asked;

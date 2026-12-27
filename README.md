@@ -66,6 +66,8 @@ share the place's folder.
 - When a thread is resolved and has been quiet for an hour, or was archived or deleted, its folder is removed. One
   with changes not committed, or with commits that are on no branch, is kept and listed under **Kept folders** with
   why, or, when its thread was Private, not listed. The branch stays, unless all of it is in the branch it began at.
+- A thread moved to a place without a coordinator keeps its folder, also when it is archived there: nothing would make
+  it again.
 - **Files git ignores go with the folder**, such as a `.env` or build output: nothing counts them as changes.
 - A thread told something after its folder was removed gets it back, on its branch. While someone has that checked out,
   it goes on from it on a new one.

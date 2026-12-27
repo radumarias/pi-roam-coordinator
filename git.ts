@@ -39,6 +39,9 @@ function wordsOf({ code, out, err }: Ran): string {
 	return lines.findLast((line) => /^(fatal|error):/.test(line)) ?? lines.at(-1) ?? `it failed (${code})`;
 }
 
+/** What git says of a folder that is in no repository, or in one that is gone. */
+const NO_REPOSITORY = /not a git repository|gitfile does not point to a valid repository/i;
+
 /**
  * The repository `folder` is in; none for a folder in none, a bare repository, one without a commit or that has nothing
  * of the folder, or where git is missing. Where git can't tell it is refused with why.
@@ -46,7 +49,8 @@ function wordsOf({ code, out, err }: Ran): string {
 export async function repositoryOf(run: Run, folder: string): Promise<Repository | undefined> {
 	const asked = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--show-prefix"];
 	const ran = await git(run, folder, asked);
-	if (ran.code === 127 || /not a git repository|must be run in a work tree/.test(ran.err)) return undefined;
+	const none = ran.code === 127 || NO_REPOSITORY.test(ran.err) || /must be run in a work tree/.test(ran.err);
+	if (none) return undefined;
 	if (ran.code !== 0) throw new Error(wordsOf(ran));
 	const [root = "", inside = ""] = ran.out.split("\n");
 	if (root.startsWith("--")) throw new Error("git here is older than 2.31");
@@ -74,35 +78,36 @@ export async function remoteOf(run: Run, root: string, wanted: string): Promise<
 	return named ?? (remotes.includes("origin") ? "origin" : remotes[0]);
 }
 
+/** Whether a remote has the branch wanted: `there` (also with none wanted), `gone`, or `away`: it can't be reached now. */
+export type Fetched = "there" | "gone" | "away";
+
 /**
- * Gets what is new on `remote`, also which branch is its default one now; `false` where that can't be had. `ask` runs
- * what needs only an answer, `run` what may take long. A clone of one branch follows no other by itself: it gets the
- * default one and the one `wanted` too.
+ * Gets what new branches may begin at from `remote`: its default branch, also which that is now, and the one `wanted`.
+ * `ask` runs what needs only an answer, `run` what may take long.
  */
-export async function fetched(ask: Run, run: Run, root: string, remote: string, wanted: string): Promise<boolean> {
+export async function fetched(ask: Run, run: Run, root: string, remote: string, wanted: string): Promise<Fetched> {
 	const own = wanted.startsWith(`${remote}/`) ? wanted.slice(remote.length + 1) : wanted;
 	const refs = ["HEAD", ...(own === "" ? [] : [`refs/heads/${own}`])];
 	const asked = await git(ask, root, ["ls-remote", "--symref", remote, ...refs]);
-	if (asked.code !== 0 || (await git(run, root, ["fetch", "--quiet", remote])).code !== 0) return false;
-	const main = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(asked.out)?.[1];
-	const lines = asked.out.split("\n").map((line) => line.split("\t"));
-	for (const [name, ref] of [[main, "HEAD"] as const, [own, `refs/heads/${own}`] as const]) {
-		const newest = lines.find(([commit, of]) => of === ref && !commit!.startsWith("ref:"))?.[0];
-		// One that isn't there is found missing by `baseOf`.
-		if (!name || newest === undefined) continue;
-		if (newest === (await commitOf(run, root, `refs/remotes/${remote}/${name}`))) continue;
-		const got = `+refs/heads/${name}:refs/remotes/${remote}/${name}`;
-		if ((await git(run, root, ["fetch", "--quiet", remote, got])).code !== 0) return false;
-	}
+	if (asked.code !== 0) return "away";
+	const has = (ref: string) => asked.out.split("\n").some((line) => /^\w+\t/.test(line) && line.endsWith(`\t${ref}`));
+	// A default branch without a commit is named, but isn't there.
+	const main = has("HEAD") ? /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(asked.out)?.[1] : undefined;
+	const gone = own !== "" && !has(`refs/heads/${own}`);
+	const names = new Set([...(main === undefined ? [] : [main]), ...(own === "" || gone ? [] : [own])]);
+	// Named one by one: a clone of one branch follows no other by itself, and the rest is nobody's business here. A
+	// remote that names no default branch gives all it has.
+	const refspecs = [...names].map((name) => `+refs/heads/${name}:refs/remotes/${remote}/${name}`);
+	if ((await git(run, root, ["fetch", "--quiet", remote, ...refspecs])).code !== 0) return "away";
 	if (main !== undefined) await git(run, root, ["remote", "set-head", remote, main]);
-	return true;
+	return gone ? "gone" : "there";
 }
 
 /**
  * What new branches begin at: `wanted`, the remote's before one here; with `""` the remote's default branch, else the
- * one checked out. Refused for a branch there isn't, also on the remote by now, where that was `reached`.
+ * one checked out. Refused for a branch there isn't, also where the remote has it no more (`remotes`, by `fetched`).
  */
-export async function baseOf(run: Run, root: string, wanted: string, reached = true): Promise<string> {
+export async function baseOf(run: Run, root: string, wanted: string, remotes: Fetched = "there"): Promise<string> {
 	const remote = await remoteOf(run, root, wanted);
 	if (wanted !== "") {
 		for (const [ref, name] of [
@@ -111,8 +116,8 @@ export async function baseOf(run: Run, root: string, wanted: string, reached = t
 			[`refs/remotes/${wanted}`, wanted] as const,
 		])
 			if ((await commitOf(run, root, ref)) !== undefined) {
-				if (reached && remote !== undefined && ref === `refs/remotes/${name}`)
-					await stillThere(run, root, remote, name);
+				if (remotes === "gone" && ref === `refs/remotes/${name}`)
+					throw new Error(`there is no branch "${name.slice(remote!.length + 1)}" on ${remote} any more`);
 				return name;
 			}
 		throw new Error(`there is no branch "${wanted}"`);
@@ -125,9 +130,8 @@ export async function baseOf(run: Run, root: string, wanted: string, reached = t
 	return (await branchAt(run, root, root)) || said(run, root, ["rev-parse", "HEAD"]);
 }
 
-/** What git says of a folder that is none of a repository's, or not there. */
-const NO_COPY =
-	/not a git repository|gitfile does not point to a valid repository|cannot change to .*(No such file|Not a directory)/i;
+/** What git says of a folder that isn't there. */
+const NO_FOLDER = /cannot change to .*(No such file|Not a directory)/i;
 
 /**
  * Whether `folder` is a working copy of the repository at `root`, not merely inside one around it. Throws git's words
@@ -137,18 +141,16 @@ export async function isFolderOf(run: Run, root: string, folder: string): Promis
 	const asked = ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-prefix"];
 	const [own, its] = await Promise.all([said(run, root, asked), git(run, root, asked, folder)]);
 	if (its.code !== 0) {
-		if (its.code > 0 && NO_COPY.test(its.err)) return false;
+		if (its.code > 0 && (NO_REPOSITORY.test(its.err) || NO_FOLDER.test(its.err))) return false;
 		throw new Error(wordsOf(its));
 	}
 	const [common, inside] = its.out.split("\n");
 	return inside === "" && common === own.split("\n")[0];
 }
 
-/** Refuses a branch `name` of `remote` that was deleted there: the copy here stays. Unknown, it passes. */
-async function stillThere(run: Run, root: string, remote: string, name: string): Promise<void> {
-	const branch = name.slice(remote.length + 1);
-	const asked = await git(run, root, ["ls-remote", "--exit-code", remote, `refs/heads/${branch}`]);
-	if (asked.code === 2) throw new Error(`there is no branch "${branch}" on ${remote} any more`);
+/** Whether there is a branch `name` here. */
+export async function hasBranch(run: Run, root: string, name: string): Promise<boolean> {
+	return (await commitOf(run, root, `refs/heads/${name}`)) !== undefined;
 }
 
 /** The branch checked out in `folder`; `""` for none, or where that isn't there. */
@@ -184,18 +186,17 @@ export async function addFolder(run: Run, place: Place, partial: boolean): Promi
 	if (await isListed(run, place))
 		await said(run, root, ["worktree", "remove", ...(partial ? ["--force", "--force"] : []), folder]);
 	const add = (...how: readonly string[]) => git(run, root, ["worktree", "add", "--quiet", ...how]);
-	const isNew = async (name: string) => (await commitOf(run, root, `refs/heads/${name}`)) === undefined;
 	const begun = async (name: string, from: string) => {
 		const made = await add("--no-track", "-b", name, folder, from);
 		if (made.code !== 0) throw new Error(wordsOf(made));
 		return name;
 	};
-	if (await isNew(branch)) return begun(branch, (await commitAt(run, root, base)) ?? base);
+	if (!(await hasBranch(run, root, branch))) return begun(branch, (await commitAt(run, root, base)) ?? base);
 	const back = await add(folder, branch);
 	if (back.code === 0) return branch;
 	if (!/already (used by worktree|checked out)/.test(back.err)) throw new Error(wordsOf(back));
 	let next = 2;
-	while (!(await isNew(`${branch}-${next}`))) next++;
+	while (await hasBranch(run, root, `${branch}-${next}`)) next++;
 	return begun(`${branch}-${next}`, `refs/heads/${branch}`);
 }
 

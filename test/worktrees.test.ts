@@ -2,7 +2,7 @@
 // ready before it hears its task, taken away once it is archived without losing anything, and back when it goes on.
 
 import assert from "node:assert/strict";
-import { access, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
@@ -13,11 +13,12 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace, CoordinatorKind, type ThreadFolder } from "../contract.ts";
-import { ownOf, sessionsAt } from "../standing.ts";
+import { ownOf, sessionsAt, standing } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { Turns } from "../turns.ts";
 import { WorkStore } from "../work-store.ts";
@@ -344,6 +345,46 @@ describe("threads that work on code", () => {
 		assert.equal(said.split("Write the note.").length, 2, said);
 	});
 
+	it("leave their place to others once resolved before they heard their task", async () => {
+		const model = await modelAnswering(world, ["Written."]);
+		const tea = await coordinatorAnswering(world, [script(`return await ${start("Green", model)};`), "Started."], {
+			folder: repo.root,
+		});
+		await setWork(tea, { setup: "sleep 2" });
+		await say(world, tea.session, "Write it");
+		const { session } = await folderIn(tea, "preparing");
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.setResolved({ thread: session as SessionId, resolved: true }, ctx),
+		);
+		await folderIn(tea, "ready");
+		assert.equal((await stored())?.due, true);
+		const working = await world.t.host.root(async (ctx) => {
+			const known = { store: await ctx.get(CoordinatorStore, {}), coordinator: tea.coordinator, turns: new Turns() };
+			return (await standing(known, await ownOf(known, ctx), ctx)).working.size;
+		}, context);
+		assert.equal(working, 0);
+	});
+
+	it("work where they moved themselves to, whatever became of their folder", async () => {
+		const elsewhere = join(world.t.home, "elsewhere");
+		await mkdir(elsewhere);
+		const move = script(
+			`const { location } = await tools.pi__sessions__session__config({});\n` +
+				`return await tools.pi__sessions__session__configure({ location: { ...location, folder: ${JSON.stringify(elsewhere)} } });`,
+		);
+		const model = await modelAnswering(world, [bash("ls"), move, bash("echo here > here.txt"), "Moved."]);
+		const tea = await coordinatorAnswering(world, [script(`return await ${start("Green", model)};`), "Started."], {
+			folder: repo.root,
+		});
+		await setWork(tea, { base: "release" });
+		await say(world, tea.session, "Write it");
+		const { session } = await folderIn(tea, "failed");
+		await say(world, session as SessionId, "Work elsewhere");
+		const said = await saidIn(world, session as SessionId, (text) => text.includes("Moved."), "its answer");
+		assert.equal(said.split("no branch").length, 2, said);
+		assert.equal(await readFile(join(elsewhere, "here.txt"), "utf8"), "here\n");
+	});
+
 	it("run no set-up command that was set only after they had their folder", async () => {
 		const { tea, session, folder } = await calledOff();
 		await say(world, session, "Do it differently");
@@ -436,9 +477,12 @@ describe("a thread's folder once it is archived", () => {
 		await allGone();
 		assert.equal(await there(folder.folder), false);
 		assert.equal(await git(repo.root, "show", `${folder.branch}:green.md`), "green");
+		// Its branch is here: nothing of the remote is waited for.
+		await rm(repo.origin, { recursive: true });
 		await archive(tea, thread, false);
 		await say(world, thread, "Go on");
 		const said = await saidIn(world, thread, (text) => text.includes("More."), "its answer");
+		assert.doesNotMatch(said, /out of date/);
 		// Its first command tells it that the folder is new, in place of running.
 		assert.match(said, /made anew on your branch[\s\S]*toolResult: green/);
 		assert.equal(await there(join(folder.folder, "more.md")), true);
@@ -487,11 +531,28 @@ describe("a thread's folder once it is archived", () => {
 	});
 
 	it("stays listed with what is in it where its repository was made anew", async () => {
-		const { tea, thread, folder } = await oneThread(["echo half > half.md"]);
+		const { tea, thread, folder } = await oneThread(["echo half > half.md"], [bash("echo x > x.md"), "I can't."]);
 		await rm(join(repo.root, ".git", "worktrees"), { recursive: true });
 		await archive(tea, thread);
 		assert.match((await folderIn(tea, "kept")).why, /no longer/);
 		assert.equal(await there(join(folder.folder, "half.md")), true);
+		// Brought back, its thread isn't put to work in what is no working copy any more.
+		await archive(tea, thread, false);
+		await say(world, thread, "Go on");
+		const said = await saidIn(world, thread, (text) => text.includes("I can't."), "its answer");
+		assert.match(said, /no folder to work in/);
+		assert.equal(await there(join(folder.folder, "x.md")), false);
+	});
+
+	it("stays with a thread archived in a place without a coordinator it had moved to", async () => {
+		const { tea, thread, folder } = await oneThread([]);
+		const place = await makePlace(world, world.pi, Project.name, "Shed", { folder: world.t.home });
+		await moving(world, tea.place, (at, ctx) => at.moveWorkspace({ workspace: thread, to: place }, ctx));
+		await eventually(async () => (await stored())?.place === place, "the folder followed");
+		await moving(world, place, (at, ctx) => at.archiveWorkspace({ workspace: thread, archived: true }, ctx));
+		// Longer than the loop rests.
+		await new Promise((done) => setTimeout(done, 12_000));
+		assert.equal(await there(folder.folder), true);
 	});
 
 	it("keeps its own branch where it was never made, in a home that is a repository itself", async () => {

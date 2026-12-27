@@ -29,7 +29,7 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
-import { ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { Location, ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { WidgetKind } from "@earendil-works/pi-roam/v1/html-widgets";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { ControlAnswer, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
@@ -250,9 +250,9 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		note: method(obj({ line: Line }), nul()),
 		/**
 		 * Waits until the calling thread's own folder is ready, made again where it was taken away; gives what the thread
-		 * should know of that before it goes on (`""`: nothing).
+		 * should know of that before it goes on (`""`: nothing). `at`: where the thread works now, elsewhere maybe.
 		 */
-		ready: method(obj({}), str()),
+		ready: method(obj({ at: opt(union([Location, nul()])) }), str()),
 		/** A run of the calling session ended. */
 		ended: method(Run, nul()),
 	},

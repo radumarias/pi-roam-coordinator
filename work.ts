@@ -49,15 +49,18 @@ export type ThreadNow = {
 	readonly touchedAt: EpochMs;
 };
 
-/** Whether a folder may go now, `at` when that was last looked at; no `thread`: that is archived or deleted. */
+/**
+ * Whether a folder may go now, `at` when that was last looked at; no `thread`: that is archived or deleted. `moved`: it
+ * was so where no coordinator is, so nobody would make its folder again once it is brought back.
+ */
 export function isDue(
-	{ state, at }: { readonly state: FolderState; readonly at: EpochMs },
+	{ state, at, moved = false }: { readonly state: FolderState; readonly at: EpochMs; readonly moved?: boolean },
 	thread: ThreadNow | undefined,
 	now: number,
 ): boolean {
 	if (state === "preparing" || state === "gone") return false;
 	if ((state === "making" && at >= now - MAKING_MS) || (state === "kept" && at >= now - RETRY_MS)) return false;
-	if (thread === undefined) return true;
+	if (thread === undefined) return !moved;
 	return thread.here && thread.resolved && !thread.busy && thread.touchedAt < now - QUIET_FOLDER_MS;
 }
 

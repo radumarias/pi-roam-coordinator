@@ -75,6 +75,11 @@ describe("when a folder goes", () => {
 		assert.equal(isDue({ state: "ready", at: at(0) }, { ...live, resolved: false }, now), false);
 	});
 
+	it("is not for a thread archived where it had moved to: brought back there, nobody makes it again", () => {
+		assert.equal(isDue({ state: "ready", at: at(0), moved: true }, undefined, now), false);
+		assert.equal(isDue({ state: "kept", at: at(0), moved: true }, undefined, now), false);
+	});
+
 	it("is never while it is being prepared, or once it is gone", () => {
 		assert.equal(isDue({ state: "preparing", at: at(0) }, live, now), false);
 		assert.equal(isDue({ state: "gone", at: at(0) }, undefined, now), false);

@@ -346,7 +346,8 @@ it("says no word of where branches are pushed when git was cut off: that is no a
 it("names what a branch began at as its remote does, and nothing for one that is only here", async () => {
 	assert.equal(await atRemote(run, repo.root, "origin/main"), "main");
 	assert.equal(await atRemote(run, repo.root, "main"), "");
-	await git(repo.root, "remote", "add", "origin/more", repo.origin);
+	// By hand: git 2.56 makes no remote whose name begins as another's does, but works with one there is.
+	await git(repo.root, "config", "remote.origin/more.url", repo.origin);
 	assert.equal(await atRemote(run, repo.root, "origin/more/feature/tea"), "feature/tea");
 });
 

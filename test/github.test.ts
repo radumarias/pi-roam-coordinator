@@ -1,0 +1,175 @@
+// What `gh` is asked of a thread's branch and what its answers say (`github.ts`): broken ones, too.
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { epochOf, NO_TIME } from "@earendil-works/pi-roam/v1";
+import { askFor, nextAsk, type Pull, pullIn, pullText, repositoryAt, troubleIn } from "../github.ts";
+
+const TEA = { host: "github.com", owner: "ann", name: "tea" };
+
+describe("the repository a remote names", () => {
+	it("is read of every way GitHub writes one, with no password kept", () => {
+		for (const url of [
+			"https://github.com/ann/tea.git",
+			"https://github.com/ann/tea",
+			"https://ann:secret@github.com/ann/tea.git/",
+			"git@github.com:ann/tea.git",
+			"ssh://git@github.com/ann/tea.git",
+			"ssh://git@github.com:22/ann/tea",
+			"git://github.com/ann/tea.git",
+		])
+			assert.deepEqual(repositoryAt(url), TEA, url);
+		assert.deepEqual(repositoryAt("git@git.example.com:ann/tea.js"), {
+			host: "git.example.com",
+			owner: "ann",
+			name: "tea.js",
+		});
+	});
+
+	it("is none for a folder, or what could be read as something else", () => {
+		for (const url of [
+			"/home/ann/tea.git",
+			"../tea.git",
+			"file:///home/ann/tea.git",
+			"C:\\tea",
+			"https://github.com/tea",
+			"https://github.com/a/b/c",
+			"git@github.com:-x/tea",
+			"git@-host:ann/tea",
+			"",
+		])
+			assert.equal(repositoryAt(url), undefined, url);
+	});
+});
+
+it("asks about one branch, its name never part of the question's own text", () => {
+	const argv = askFor(TEA, "thread/a\"b");
+	assert.deepEqual(argv.slice(0, 5), ["gh", "api", "graphql", "--hostname", "github.com"]);
+	assert.ok(argv.includes("branch=thread/a\"b"));
+	assert.ok(!argv.find((one) => one.startsWith("query="))!.includes("thread/"));
+	// Text as it is: `-F` would read a file for `@…` and take a number for one.
+	assert.ok(!argv.includes("-F"));
+});
+
+/** A pull request as GitHub answers it, all well and open unless `over` says otherwise. */
+const node = (over: object = {}) => ({
+	number: 12,
+	url: "https://github.com/ann/tea/pull/12",
+	title: "Green tea",
+	createdAt: "2026-12-01T10:00:00Z",
+	state: "OPEN",
+	isDraft: false,
+	mergeable: "MERGEABLE",
+	reviewDecision: null,
+	isInMergeQueue: false,
+	autoMergeRequest: null,
+	headRepository: { nameWithOwner: "ann/tea" },
+	statusCheckRollup: null,
+	...over,
+});
+const answer = (nodes: readonly object[], parent: readonly object[] | null = null) =>
+	JSON.stringify({
+		data: {
+			repository: {
+				nameWithOwner: "ann/tea",
+				pullRequests: { nodes },
+				parent: parent === null ? null : { pullRequests: { nodes: parent } },
+			},
+		},
+	});
+const checks = (state: string, runs: readonly object[] = [], statuses: readonly object[] = []) => ({
+	statusCheckRollup: { state, contexts: { checkRunCountsByState: runs, statusContextCountsByState: statuses } },
+});
+const stateOf = (over: object) => {
+	const pull = pullIn(answer([node(over)]));
+	return [pull?.state, pull?.failed];
+};
+
+describe("a branch's pull request", () => {
+	it("says the one thing that matters most", () => {
+		assert.deepEqual(stateOf({}), ["open", 0]);
+		assert.deepEqual(stateOf(checks("SUCCESS")), ["open", 0]);
+		assert.deepEqual(stateOf(checks("PENDING")), ["running", 0]);
+		assert.deepEqual(stateOf(checks("EXPECTED")), ["running", 0]);
+		const runs = [
+			{ state: "FAILURE", count: 1 },
+			{ state: "TIMED_OUT", count: 1 },
+			{ state: "SUCCESS", count: 7 },
+		];
+		assert.deepEqual(stateOf(checks("FAILURE", runs, [{ state: "ERROR", count: 1 }])), ["failed", 3]);
+		assert.deepEqual(stateOf(checks("ERROR")), ["failed", 1]);
+		assert.deepEqual(stateOf({ reviewDecision: "CHANGES_REQUESTED", ...checks("PENDING") }), ["changes", 0]);
+		assert.deepEqual(stateOf({ reviewDecision: "APPROVED" }), ["approved", 0]);
+		assert.deepEqual(stateOf({ reviewDecision: "APPROVED", mergeable: "CONFLICTING" }), ["conflict", 0]);
+		assert.deepEqual(stateOf({ isDraft: true, ...checks("PENDING") }), ["draft", 0]);
+		assert.deepEqual(stateOf({ state: "MERGED", isDraft: true }), ["merged", 0]);
+		assert.deepEqual(stateOf({ state: "CLOSED" }), ["closed", 0]);
+	});
+
+	it("lands in the merge queue, or by itself once nothing but time is in the way", () => {
+		const auto = { autoMergeRequest: { enabledAt: "2026-12-01T10:00:00Z" } };
+		assert.deepEqual(stateOf({ isInMergeQueue: true }), ["landing", 0]);
+		assert.deepEqual(stateOf({ ...auto, reviewDecision: "APPROVED", ...checks("PENDING") }), ["landing", 0]);
+		assert.deepEqual(stateOf(auto), ["landing", 0]);
+		assert.deepEqual(stateOf({ ...auto, reviewDecision: "REVIEW_REQUIRED" }), ["open", 0]);
+		assert.deepEqual(stateOf({ ...auto, ...checks("FAILURE") }), ["failed", 1]);
+		assert.deepEqual(stateOf({ ...auto, mergeable: "CONFLICTING" }), ["conflict", 0]);
+	});
+
+	it("is the open one, else the newest, of the repository or the one it was forked from", () => {
+		const old = node({ number: 3, state: "MERGED", createdAt: "2026-11-01T10:00:00Z" });
+		const newer = node({ number: 4, state: "CLOSED", createdAt: "2026-11-02T10:00:00Z" });
+		assert.equal(pullIn(answer([old, newer]))?.number, 4);
+		assert.equal(pullIn(answer([newer], [node({ createdAt: "2026-10-01T10:00:00Z" })]))?.number, 12);
+	});
+
+	it("is never someone else's from a branch with the same name", () => {
+		const theirs = { headRepository: { nameWithOwner: "eve/tea" }, state: "MERGED" };
+		assert.equal(pullIn(answer([node(theirs), node({ headRepository: null })])), null);
+		assert.equal(pullIn(answer([node({ headRepository: { nameWithOwner: "Ann/Tea" } })]))?.number, 12);
+	});
+
+	it("is refused where the answer is broken, and none where there is none", () => {
+		assert.equal(pullIn(answer([])), null);
+		for (const text of [
+			"",
+			"<html>",
+			"null",
+			"{}",
+			'{"data":{"repository":null}}',
+			answer([{ number: "12" }]),
+			answer([node({ url: "javascript:alert(1)" })]),
+			answer([node({ state: "SOMETHING" })]),
+		])
+			assert.throws(() => pullIn(text), /GitHub's answer/, text);
+	});
+});
+
+describe("when to ask next", () => {
+	const NOW = epochOf(1_000_000);
+	const after = (state: Pull["state"] | undefined) => nextAsk(state, NOW) - NOW;
+
+	it("is soon while something runs, later while it waits, and not once it is over", () => {
+		for (const state of ["running", "landing"] as const) assert.equal(after(state), 60_000);
+		for (const state of ["draft", "failed", "conflict", "changes", "approved", "open"] as const)
+			assert.equal(after(state), 300_000);
+		for (const state of ["merged", "closed"] as const) assert.equal(nextAsk(state, NOW), NO_TIME);
+		// Someone may open one by hand.
+		assert.equal(after(undefined), 1_800_000);
+	});
+});
+
+it("tells what keeps `gh` from answering, a missing or signed out one apart", () => {
+	assert.equal(troubleIn({ code: 0, out: "{}", err: "" }), "");
+	assert.equal(troubleIn({ code: 127, out: "", err: "spawn gh ENOENT" }), "missing");
+	assert.equal(troubleIn({ code: 4, out: "", err: "To get started with GitHub CLI, please run:  gh auth login" }), "signedOut");
+	assert.equal(troubleIn({ code: 1, out: "", err: "gh: Bad credentials (HTTP 401)\n" }), "signedOut");
+	assert.equal(troubleIn({ code: 1, out: "", err: "\ngh: Something went wrong\nmore\n" }), "gh: Something went wrong");
+	assert.equal(troubleIn({ code: -1, out: "", err: "" }), "gh did not answer");
+});
+
+it("has a thread open its pull request, as a draft where that is set, and merge none", () => {
+	assert.match(pullText(false), /`gh pr create`/);
+	assert.match(pullText(true), /`gh pr create --draft`/);
+	assert.match(pullText(false), /[Nn]ever merge/);
+});

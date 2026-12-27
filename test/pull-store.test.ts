@@ -1,0 +1,114 @@
+// The store of threads' pull requests (`pull-store.ts`): what is to be asked, what was answered and what is set, also
+// after a restart.
+
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, it } from "node:test";
+import { BACKGROUND_CONTEXT as context, epochOf, NO_TIME, type Reference } from "@earendil-works/pi-roam/v1";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
+import { CoordinatorKind } from "../contract.ts";
+import type { Pull } from "../github.ts";
+import { PullStore, servePullStore } from "../pull-store.ts";
+import { storeHost } from "./store-host.ts";
+
+const COORDINATOR = ids.thing("c1", CoordinatorKind);
+const OTHER = ids.thing("c2", CoordinatorKind);
+const T1 = ids.session("t1");
+const T2 = ids.session("t2");
+
+let folder: string;
+let store: Reference<typeof PullStore>;
+let close: () => Promise<void>;
+
+async function open() {
+	const opened = await storeHost(folder, servePullStore);
+	store = await opened.host.get(PullStore, {}, context);
+	({ close } = opened);
+}
+
+beforeEach(async () => {
+	folder = await mkdtemp(join(tmpdir(), "coordinator-pulls-"));
+	await open();
+});
+
+afterEach(async () => {
+	await close();
+	await rm(folder, { recursive: true, force: true });
+});
+
+const at = (n: number) => epochOf(n);
+const pull = (state: Pull["state"], number = 12): Pull => ({
+	number,
+	url: `https://github.com/ann/tea/pull/${number}`,
+	title: "Green tea",
+	state,
+	failed: 0,
+});
+const ask = (id: string, when: number, session = T1, coordinator = COORDINATOR) =>
+	store.ask({ id, coordinator, session, at: at(when) }, context);
+const due = async () => (await store.pulls.due.page({}, 100, context)).items.map(({ id, next }) => [id, next]);
+const shown = async (coordinator = COORDINATOR) =>
+	(await store.pulls.of.page({ coordinator }, 100, context)).items.map(({ id, number, state }) => [id, number, state]);
+
+it("keeps what is to be asked, the first due first, and what was answered", async () => {
+	await ask("f2", 20, T2);
+	await ask("f1", 10);
+	assert.deepEqual(await due(), [
+		["f1", 10],
+		["f2", 20],
+	]);
+	assert.deepEqual(await shown(), []);
+	assert.equal(await store.answered({ id: "f1", asked: at(10), pull: pull("running"), next: at(70) }, context), false);
+	assert.equal(await store.answered({ id: "f2", asked: at(20), pull: null, next: at(90) }, context), false);
+	await close();
+	await open();
+	assert.deepEqual(await due(), [
+		["f1", 70],
+		["f2", 90],
+	]);
+	assert.deepEqual(await shown(), [["f1", 12, "running"]]);
+});
+
+it("says once that one was merged, and asks no more of it", async () => {
+	await ask("f1", 10);
+	const merged = (asked: number, number = 12) =>
+		store.answered({ id: "f1", asked: at(asked), pull: pull("merged", number), next: NO_TIME }, context);
+	assert.equal(await merged(10), true);
+	assert.deepEqual(await due(), []);
+	// Told more, its thread ran again.
+	await ask("f1", 20);
+	assert.equal(await merged(20), false);
+	await ask("f1", 30);
+	assert.equal(await merged(30, 13), true);
+});
+
+it("asks again what was to be asked anew meanwhile, and later what got no answer, keeping what it knew", async () => {
+	await ask("f1", 10);
+	await store.answered({ id: "f1", asked: at(10), pull: pull("running"), next: at(70) }, context);
+	await ask("f1", 40);
+	await store.answered({ id: "f1", asked: at(70), pull: pull("open"), next: at(370) }, context);
+	assert.deepEqual(await due(), [["f1", 40]]);
+	await store.later({ id: "f1", asked: at(40), next: at(340) }, context);
+	assert.deepEqual([await due(), await shown()], [[["f1", 340]], [["f1", 12, "open"]]]);
+	assert.equal(await store.answered({ id: "gone", asked: at(1), pull: pull("merged"), next: NO_TIME }, context), false);
+});
+
+it("forgets a thread's with it and a Coordinator's with that, and keeps what is set apart", async () => {
+	const settings = async (coordinator = COORDINATOR) =>
+		(await store.settings.one.page({ coordinator }, 1, context)).items[0];
+	await ask("f1", 10);
+	await ask("f2", 20, T2);
+	await ask("f3", 30, T1, OTHER);
+	await store.forget({ session: T2 }, context);
+	assert.deepEqual(await due(), [
+		["f1", 10],
+		["f3", 30],
+	]);
+	await store.set({ coordinator: COORDINATOR, drafts: true }, context);
+	await store.set({ coordinator: COORDINATOR, trouble: "missing" }, context);
+	assert.deepEqual(await settings(), { coordinator: COORDINATOR, drafts: true, trouble: "missing" });
+	await store.clear({ coordinator: COORDINATOR }, context);
+	assert.deepEqual([await due(), await settings()], [[["f3", 30]], undefined]);
+});

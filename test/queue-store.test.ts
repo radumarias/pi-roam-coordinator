@@ -5,21 +5,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
-import {
-	BACKGROUND_CONTEXT as context,
-	createHost,
-	defineFacet,
-	type Host,
-	openStore,
-	type PiRoamPrincipal,
-	type Reference,
-	Server,
-	sqliteBackend,
-} from "@earendil-works/pi-roam/v1";
-import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
+import { BACKGROUND_CONTEXT as context, type Reference } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind } from "../contract.ts";
 import { QueueStore, serveQueueStore } from "../queue-store.ts";
+import { storeHost } from "./store-host.ts";
 
 const COORDINATOR = ids.thing("c1", CoordinatorKind);
 const OTHER = ids.thing("c2", CoordinatorKind);
@@ -29,20 +19,9 @@ let store: Reference<typeof QueueStore>;
 let close: () => Promise<void>;
 
 async function open() {
-	const kept = await openStore(sqliteBackend(await openNodeSqliteDatabase(join(folder, "store.db"))), context);
-	const host: Host<PiRoamPrincipal> = createHost<PiRoamPrincipal>({
-		address: Server(),
-		principal: { kind: "server" },
-		principalKey: callerKey,
-		store: kept,
-		onError: (error) => assert.fail(error.kind),
-	});
-	await host.load([{ name: "queue", facet: defineFacet((host) => serveQueueStore(host)) }], context);
-	store = await host.get(QueueStore, {}, context);
-	close = async () => {
-		await host.close(context);
-		await kept.close(context);
-	};
+	const opened = await storeHost(folder, serveQueueStore);
+	store = await opened.host.get(QueueStore, {}, context);
+	({ close } = opened);
 }
 
 beforeEach(async () => {

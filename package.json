@@ -34,7 +34,8 @@
 	"scripts": {
 		"format": "biome check --write .",
 		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
-		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\"",
-		"test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 test/shots.test.ts"
+		"test": "npm run test:files -- \"test/*.test.ts\"",
+		"test:files": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000",
+		"test:page": "npm run test:files -- test/shots.test.ts"
 	}
 }

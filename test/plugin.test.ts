@@ -1,20 +1,25 @@
-// The fork's own name (`plugin.ts`): the plugin stands beside the one it was forked from, so nothing it declares or
-// keeps may carry that one's name.
+// The fork's own name (`plugin.ts`): it stands beside the plugin it was forked from, so nothing here may carry that one's
+// name, also after its changes are merged in.
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { it } from "node:test";
-import { CoordinatedWorkspace, CoordinatorApp, CoordinatorKind, CoordinatorToolsKind } from "../contract.ts";
-import { coordinatorPlugin } from "../plugin.ts";
+import { fileURLToPath } from "node:url";
 import { toolName } from "../tool-names.ts";
 
-const NAME = "radumarias.coordinator";
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
-it("has one name of its own, in its manifest and in what it declares", async () => {
-	const manifest = JSON.parse(await readFile(new URL("../plugin.json", import.meta.url), "utf8"));
-	assert.equal(manifest.name, NAME);
-	assert.equal(coordinatorPlugin.name, NAME);
-	const names = [CoordinatedWorkspace.name, CoordinatorKind.name, CoordinatorToolsKind.name, CoordinatorApp];
-	for (const name of names) assert.ok(name.startsWith(`${NAME}.`), name);
+/** The other plugin's name, as an id or in a tool's name. */
+const THEIRS = /badlogic(\.|__)coordinator/;
+
+it("names its tools by its own name", () => {
 	assert.equal(toolName("start"), "radumarias__coordinator__coordinator__start");
+});
+
+it("never uses the name of the plugin it was forked from", async () => {
+	const files = [...(await readdir(ROOT)), ...(await readdir(`${ROOT}test`)).map((name) => `test/${name}`)];
+	const found: string[] = [];
+	for (const file of files)
+		if (/\.(ts|tsx|css|json|md)$/.test(file) && THEIRS.test(await readFile(ROOT + file, "utf8"))) found.push(file);
+	assert.deepEqual(found, []);
 });

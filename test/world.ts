@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	agentKind,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	idOf,
@@ -51,7 +52,7 @@ import { coordinatorPlugin } from "../plugin.ts";
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 /** The tools' names in a script, up to their verb. */
-export const TOOLS = "tools.radumarias__coordinator__coordinator__";
+export const TOOLS = `tools.${agentKind(CoordinatorKind.name)}__`;
 
 /**
  * The plugin's own files in a folder of their own: the repository can't be a test server's plugin, as Pi Roam's

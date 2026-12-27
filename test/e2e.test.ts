@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
+	agentTool,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	idOf,
@@ -24,7 +25,7 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { type CoordinatorId, CoordinatorKind, CoordinatorToolsKind } from "../contract.ts";
+import { CoordinatedWorkspace, type CoordinatorId, CoordinatorKind, CoordinatorToolsKind } from "../contract.ts";
 import {
 	as,
 	coordinating,
@@ -46,6 +47,9 @@ import {
 	type World,
 	worldOf,
 } from "./world.ts";
+
+/** The tool that makes a coordinator, in a script. */
+const MAKE = `tools.${agentTool(CoordinatedWorkspace.name, "make")}`;
 
 let world: World;
 let plugin: string;
@@ -363,7 +367,7 @@ describe("a coordinated workspace", () => {
 	});
 
 	it("is made by an agent asked to, where it may make places", async () => {
-		const make = `return await tools.radumarias__coordinator__workspace__make({ workspace: ${JSON.stringify(world.pi)}, name: 'Tea', goal: 'Good tea' });`;
+		const make = `return await ${MAKE}({ workspace: ${JSON.stringify(world.pi)}, name: 'Tea', goal: 'Good tea' });`;
 		await startOn(world, await modelAnswering(world, [script(make), "Made."]));
 		const session = await newSession(world, world.pi, "Setup");
 		await as(world, world.owner, async (ctx) => {
@@ -376,7 +380,7 @@ describe("a coordinated workspace", () => {
 	});
 
 	it("is not made by agents where the tool for it is switched off", async () => {
-		const typed = "return typeof tools.radumarias__coordinator__workspace__make;";
+		const typed = `return typeof ${MAKE};`;
 		await startOn(world, await modelAnswering(world, [script(typed), "Before.", script(typed), "After."]));
 		const session = await newSession(world, world.pi, "Setup");
 		await say(world, session, "Is there a tool?");

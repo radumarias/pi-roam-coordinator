@@ -21,6 +21,8 @@ import {
 	TEST_MODEL_PROVIDER,
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
+import { CoordinatorApp } from "../contract.ts";
+import { coordinatorPlugin } from "../plugin.ts";
 import {
 	as,
 	coordinating,
@@ -43,6 +45,9 @@ import {
 const SHOTS = process.env.COORDINATOR_SHOTS;
 
 const BROWSER = { timeout: 60_000, skip: process.env.CHROMIUM_BIN === undefined ? "no CHROMIUM_BIN" : false };
+
+/** The app's tile on Home. */
+const TILE = `[data-app-tile="${coordinatorPlugin.id("tile")}"]`;
 
 let plugin: string;
 let page: OpenedPage;
@@ -212,7 +217,7 @@ describe("the app", () => {
 		await b.click(`[data-coordinator-tab="context"]`);
 		await b.wait(shown("[data-coordinator-result]"));
 		await shot(b, "14-phone-context");
-		await page.open("/?app=radumarias.coordinator.app");
+		await page.open(`/?app=${CoordinatorApp}`);
 		await b.wait(shown("[data-coordinator-waits]"));
 		await shot(b, "15-phone-home");
 	});
@@ -222,10 +227,10 @@ describe("the app", () => {
 		const tea = await busy(world);
 		const b = page.browser;
 		await page.open("/");
-		await b.wait(shown(`[data-app-tile="radumarias.coordinator.tile"]`));
-		await b.settled(`[data-app-tile="radumarias.coordinator.tile"]`);
+		await b.wait(shown(TILE));
+		await b.settled(TILE);
 		await shot(b, "21-home-tile");
-		await b.click(`[data-app-tile="radumarias.coordinator.tile"]`);
+		await b.click(TILE);
 		await b.wait(shown(`[data-coordinator-place="${tea.place}"] [data-coordinator-waits="1"]`));
 		await b.wait(shown(`[data-coordinator-place="${tea.place}"] [data-coordinator-works="1"]`));
 		await b.settled("[data-coordinator-make-new]");

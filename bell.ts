@@ -14,8 +14,8 @@ export class Bell {
 		this.#wake?.();
 	}
 
-	/** Waits for a ring, at most `ms`; rejects once `ctx` is aborted. */
-	async wait(ms: number, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+	/** Waits for a ring, at most `ms`, and says whether it was rung; rejects once `ctx` is aborted. */
+	async wait(ms: number, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> {
 		const signal = ctx.abortSignal;
 		signal?.throwIfAborted();
 		if (!this.#rung) {
@@ -29,7 +29,9 @@ export class Bell {
 			clearTimeout(timer);
 			this.#wake = undefined;
 		}
+		const rung = this.#rung;
 		this.#rung = false;
 		signal?.throwIfAborted();
+		return rung;
 	}
 }

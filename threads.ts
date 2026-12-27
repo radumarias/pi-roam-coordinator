@@ -2,8 +2,8 @@
 // stopping, looking and reading; and what is said of one, a line or that it is resolved. Threads are made by the
 // plugin, never in a person's name, so a make gives nobody a role: who may use one is the workspace's.
 //
-// The limit is kept here, by counting before a thread is given work. Work refused is remembered, so the coordinator is
-// told once there is room (`reports.ts`).
+// The limit is kept here, by counting before a thread is given work. What there is no room for waits in the queue, which
+// gives it later (`queue.ts`).
 
 import {
 	BACKGROUND_CONTEXT,
@@ -19,28 +19,37 @@ import {
 	type SessionId,
 	type Static,
 	sessionOf,
-	sleep,
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import type { Started, ThreadLook } from "./contract.ts";
+import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
-import { isHome, type Known, type Own, ownOf, placed, rowsOf, sessionsAt, standing } from "./standing.ts";
+import type { StoredQueued, Task } from "./queue-store.ts";
+import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, wait, waiting } from "./room.ts";
+import {
+	isHome,
+	type Known,
+	type Own,
+	ownOf,
+	placed,
+	rowsOf,
+	type Standing,
+	sessionsAt,
+	standing,
+} from "./standing.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
+import { WorkStore } from "./work-store.ts";
 import { folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
 
 /** What acting for a Coordinator needs: it, the server's host and who calls. */
 export type Acting = Known &
-	Working & {
+	Working &
+	Queueing & {
 		readonly host: () => Pick<Host<PiRoamPrincipal>, "root">;
 		readonly caller: Caller;
 	};
-
-/** How long a start at the limit waits for a thread that just ended to be shown as done, and how often it looks. */
-const SETTLE_MS = 3_000;
-const SETTLE_STEP_MS = 250;
 
 /** Runs `act` as the server for the coordinator's own session, in its workspace; refused for any other caller. */
 function asCoordinator<T>(
@@ -61,10 +70,10 @@ function inTurn<T>(
 	act: (own: Own, root: Ctx<PiRoamPrincipal>) => Promise<T>,
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<T> {
-	return acting.turns.in(`give:${acting.coordinator}`, () => asCoordinator(acting, act, ctx));
+	return giving(acting, () => asCoordinator(acting, act, ctx));
 }
 
-/** Starts a thread (see `CoordinatorKind.start`). */
+/** Starts a thread (see `CoordinatorKind.start`), or has it wait where there is no room. */
 export function start(
 	acting: Acting,
 	args: {
@@ -76,86 +85,187 @@ export function start(
 	},
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<Static<typeof Started>> {
-	const { store, work, coordinator, bell } = acting;
 	return inTurn(
 		acting,
 		async (own, root) => {
-			await needRoom(acting, own, undefined, root);
-			// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
-			const plan = args.code === false ? undefined : await planned(acting, own, args.title, root);
-			const input = {
-				shared: true,
-				...(args.model === undefined ? {} : { model: args.model }),
-				...(plan === undefined ? {} : { location: plan.location }),
-			};
-			const make = { workspace: own.place, name: args.title, input, by: MAKER };
-			const { workspace } = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, make, root);
-			const thread = sessionOf(workspace);
-			// It rests until its folder is ready: what it did up to now, being made, was not missed.
-			const touchedAt = plan === undefined ? BEFORE_ALL : epochNow();
-			const row = { started: true, givenAt: epochNow(), line: lineOf(args.brief), touchedAt };
-			if (plan !== undefined) {
-				const text = briefText(args.brief, args.words);
-				// Whoever asked may be gone by now: a thread that is there has its task, or never gets one.
-				await acting.host().root(async (kept) => {
-					await store.setThread({ coordinator, session: thread, ...row }, kept);
-					await work.begin({ id: plan.id, session: thread, text }, kept);
-				}, BACKGROUND_CONTEXT);
-				bell.ring();
-				return { thread, branch: plan.branch };
-			}
-			await store.setThread({ coordinator, session: thread, ...row }, root);
+			const { title, brief, words, model = null, code = true } = args;
+			const task = { title, text: briefText(brief, words), line: lineOf(brief), model, code };
+			const found = await standing(acting, own, root);
+			if (!mayBegin(own, found, await waiting(acting, found, root))) return wait(acting, "", task, found, root);
+			const { thread, folder, branch } = await make(acting, own, task, undefined, root);
 			try {
-				const control = await root.get(SessionControl, { session: thread });
-				await stillHere(acting, thread, root);
-				await send(own, control, briefText(args.brief, args.words), `coordinator:start:${thread}`, false, root);
+				await handOver(
+					acting,
+					own,
+					{
+						thread,
+						folder,
+						text: task.text,
+						line: task.line,
+						requestId: `coordinator:start:${crypto.randomUUID()}`,
+					},
+					root,
+				);
 			} catch (error) {
-				await store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
-				const why = error instanceof Error ? error.message : String(error);
+				const why = formatThrownValue(error);
 				throw invalid(
 					"args",
 					`coordinator: thread ${thread} was made but did not take its brief (${why}): tell it.`,
 				);
 			}
-			return { thread };
+			return { thread, ...(branch === undefined ? {} : { branch }) };
 		},
 		ctx,
 	);
 }
 
-/** Gives a thread more (see `CoordinatorKind.tell`); one that doesn't work now begins to, so it needs room. */
+/** Whether what doesn't work yet may begin: there is room, and nothing else waits for it. */
+function mayBegin(own: Own, found: Standing, waits: readonly StoredQueued[]): boolean {
+	// What can't start for another reason holds nobody up.
+	return hasRoom(own, found) && waits.every(({ why }) => why !== "");
+}
+
+/**
+ * Makes a thread for `task`, with a folder where it gets one of its own (`folder` its id, else `""`); `made` records it
+ * as soon as it is there. The caller saw to it that there is room, and gives it the task next (see `handOver`).
+ */
+export async function make(
+	acting: Acting,
+	own: Own,
+	{ title, model, code }: Pick<Task, "title" | "model" | "code">,
+	made: ((thread: SessionId, folder: string, root: Ctx<PiRoamPrincipal>) => Promise<unknown>) | undefined,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<{ readonly thread: SessionId; readonly folder: string; readonly branch?: string }> {
+	const { work, bell } = acting;
+	const plan = code ? await planned(acting, own, title, root) : undefined;
+	const input = {
+		// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
+		shared: true,
+		...(model === null ? {} : { model }),
+		...(plan === undefined ? {} : { location: plan.location }),
+	};
+	const wanted = { workspace: own.place, name: title, input, by: MAKER };
+	const { workspace } = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, wanted, root).catch(
+		async (error: unknown) => {
+			// Its folder goes at once: tried again, each time would leave one more.
+			if (plan !== undefined) await work.change({ id: plan.id, at: BEFORE_ALL }, root);
+			bell.ring();
+			throw error;
+		},
+	);
+	const thread = sessionOf(workspace);
+	const folder = plan?.id ?? "";
+	// Whoever asked may be gone by now: a thread that is there is known.
+	await acting.host().root(async (kept) => {
+		if (folder !== "") await (await kept.get(WorkStore, {})).own({ id: folder, session: thread }, kept);
+		await made?.(thread, folder, kept);
+	}, BACKGROUND_CONTEXT);
+	return { thread, folder, ...(plan === undefined ? {} : { branch: plan.branch }) };
+}
+
+/** Gives a thread that was made its task, `text`, once its folder is ready where it has one. Asked again, it does it once. */
+export async function handOver(
+	acting: Acting,
+	own: Own,
+	{
+		thread,
+		folder,
+		text,
+		line,
+		requestId,
+	}: Pick<Task, "text" | "line"> & {
+		readonly thread: SessionId;
+		readonly folder: string;
+		readonly requestId: string;
+	},
+	root: Ctx<PiRoamPrincipal>,
+): Promise<void> {
+	const { store, work, coordinator, bell } = acting;
+	// It rests until its folder is ready: what it did up to now, being made, was not missed.
+	const touchedAt = folder === "" ? BEFORE_ALL : epochNow();
+	// Asked again, it is followed since, and may have done something.
+	const fresh = (await isFollowed(acting, thread, root)) ? {} : { line, touchedAt };
+	// Whoever asked may be gone by now: one with a folder has its task.
+	await acting.host().root(async (kept) => {
+		await store.setThread({ coordinator, session: thread, started: true, givenAt: epochNow(), ...fresh }, kept);
+		const task = { id: folder, text, name: requestId, coordinator, place: own.place };
+		if (folder !== "") await work.say(task, kept);
+	}, BACKGROUND_CONTEXT);
+	if (folder !== "") return bell.ring();
+	try {
+		const control = await root.get(SessionControl, { session: thread });
+		await stillHere(acting, thread, root);
+		await send(own, control, text, requestId, false, root);
+	} catch (error) {
+		await store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
+		throw error;
+	}
+}
+
+/** Gives a thread more (see `CoordinatorKind.tell`); one that doesn't work now begins to, so it may have to wait. */
 export function tell(
 	acting: Acting,
 	{ thread, message, steer }: { readonly thread: SessionId; readonly message: string; readonly steer?: boolean },
 	ctx: Ctx<PiRoamPrincipal>,
-): Promise<null> {
-	const { store, work, coordinator, bell } = acting;
+): Promise<Static<typeof Told>> {
 	return inTurn(
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
-			await needRoom(acting, own, thread, root);
-			const folder = await folderOf(work, thread, root);
-			if (folder !== undefined && mustPrepare(folder)) {
-				const row = { resolved: false, line: lineOf(message), ...(await seenFrom(acting, own, thread, root)) };
-				await store.setThread({ coordinator, session: thread, ...row }, root);
-				await work.say({ id: folder.id, text: message, coordinator, place: own.place }, root);
-				bell.ring();
-				return null;
+			const found = await standing(acting, own, root);
+			const works = found.working.has(thread);
+			const all = await waiting(acting, found, root);
+			const waits = all.some((item) => item.thread === thread);
+			// It hears what waits for it first, once it is done with what it does now; only what steers goes past that.
+			if (works ? waits && steer !== true : waits || !mayBegin(own, found, all)) {
+				const task = { title: "", text: message, line: lineOf(message), model: null, code: false };
+				return wait(acting, thread, task, found, root);
 			}
-			const control = await root.get(SessionControl, { session: thread });
-			// Again after both waits: neither may have left meanwhile.
-			await stillHere(acting, thread, root);
-			const row = { resolved: false, givenAt: epochNow(), line: lineOf(message) };
-			await store.setThread(
-				{ coordinator, session: thread, ...row, ...(await seenFrom(acting, own, thread, root)) },
-				root,
-			);
-			await send(own, control, message, `coordinator:tell:${crypto.randomUUID()}`, steer === true, root);
-			return null;
+			await give(acting, own, thread, message, `coordinator:tell:${crypto.randomUUID()}`, steer === true, root);
+			return {};
 		},
 		ctx,
 	);
+}
+
+/**
+ * Has a thread hear `message` once its folder is ready; asked again by the same `requestId`, it hears it once. The
+ * caller saw to it that there is room.
+ */
+export async function give(
+	acting: Acting,
+	own: Own,
+	thread: SessionId,
+	message: string,
+	requestId: string,
+	steer: boolean,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<void> {
+	const { store, work, coordinator, bell } = acting;
+	const folder = await folderOf(work, thread, root);
+	if (folder?.took === requestId) return;
+	if (folder !== undefined && mustPrepare(folder)) {
+		const row = { resolved: false, line: lineOf(message), ...(await seenFrom(acting, own, thread, root)) };
+		await store.setThread({ coordinator, session: thread, ...row }, root);
+		await work.say({ id: folder.id, text: message, name: requestId, coordinator, place: own.place }, root);
+		bell.ring();
+		return;
+	}
+	const control = await root.get(SessionControl, { session: thread });
+	// Again after both waits: neither may have left meanwhile.
+	await stillHere(acting, thread, root);
+	const row = { resolved: false, givenAt: epochNow(), line: lineOf(message) };
+	await store.setThread(
+		{ coordinator, session: thread, ...row, ...(await seenFrom(acting, own, thread, root)) },
+		root,
+	);
+	try {
+		await send(own, control, message, requestId, steer, root);
+	} catch (error) {
+		// It holds no place for work it didn't get.
+		await store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
+		throw error;
+	}
 }
 
 /**
@@ -163,10 +273,23 @@ export function tell(
  * should anything after be missed, that is noticed. Nothing for one followed already.
  */
 async function seenFrom(known: Known, own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>) {
-	const row = (await rowsOf(known, [thread], root)).get(thread);
-	if (row !== undefined && row.touchedAt !== NO_TIME) return {};
+	if (await isFollowed(known, thread, root)) return {};
 	const live = (await sessionsAt(own, root)).find(({ session }) => session === thread);
 	return { touchedAt: live?.touchedAt ?? BEFORE_ALL };
+}
+
+/** Whether what a thread does is noticed already: it had work or a mark before. */
+async function isFollowed(known: Known, thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+	const row = (await rowsOf(known, [thread], root)).get(thread);
+	return row !== undefined && row.touchedAt !== NO_TIME;
+}
+
+/** Takes out of the queue what waits for a thread, but not while it is being given; `false` for nothing. */
+async function unqueue(acting: Acting, thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+	const { queue, coordinator } = acting;
+	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
+	if (!items.some((item) => item.thread === thread)) return false;
+	return giving(acting, () => queue.forget({ thread, coordinator }, root));
 }
 
 /** Stops what a thread does now. */
@@ -175,12 +298,17 @@ export function stop(acting: Acting, thread: SessionId, ctx: Ctx<PiRoamPrincipal
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
-			const folder = await folderOf(acting.work, thread, root);
+			const { work, coordinator } = acting;
 			// Not begun: what it was to hear waits until it is told more.
-			const called = folder !== undefined && (await acting.work.callOff({ id: folder.id }, root));
-			if (called)
-				await acting.store.setThread({ coordinator: acting.coordinator, session: thread, givenAt: NO_TIME }, root);
+			const callOff = async () => {
+				const folder = await folderOf(work, thread, root);
+				return folder !== undefined && (await work.callOff({ id: folder.id }, root));
+			};
+			const waited = await unqueue(acting, thread, root);
+			const called = (await callOff()) || waited;
+			if (called) await acting.store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
 			const { stopped } = await (await root.get(SessionControl, { session: thread })).stop({}, root);
+			acting.next.ring();
 			return { stopped: stopped || called };
 		},
 		ctx,
@@ -229,11 +357,12 @@ export function read<T>(
 export function look(
 	acting: Acting,
 	ctx: Ctx<PiRoamPrincipal>,
-): Promise<{ limit: number; working: number; threads: ThreadLook[] }> {
+): Promise<{ limit: number; working: number; threads: ThreadLook[]; queue: QueuedWork[] }> {
 	return asCoordinator(
 		acting,
 		async (own, root) => {
-			const { threads, rows, folders, working } = await standing(acting, own, root);
+			const found = await standing(acting, own, root);
+			const { threads, rows, folders, working } = found;
 			const looks = threads
 				.map(({ session, name, summary, touchedAt }): ThreadLook => {
 					const row = rows.get(session);
@@ -253,7 +382,9 @@ export function look(
 					};
 				})
 				.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
-			return { limit: own.limit, working: working.size, threads: looks };
+			const names = new Map<string, string>(threads.map(({ session, name }) => [session, name]));
+			const queue = shownQueue(await waiting(acting, found, root), names);
+			return { limit: own.limit, working: working.size, threads: looks, queue };
 		},
 		ctx,
 	);
@@ -294,44 +425,11 @@ export function resolve(
 				throw forbidden("coordinator: only the workspace's coordinator resolves threads");
 			await threadAt(own, thread, root);
 		} else if (thread === own.session || (await placed(thread, root))?.parent !== own.place) throw notThread(thread);
+		// Done with, it isn't woken by what waited for it.
+		if (resolved) await unqueue(acting, thread, root);
 		const seen = await seenFrom(acting, own, thread, root);
 		return store.setThread({ coordinator, session: thread, resolved, ...seen }, root);
 	}, ctx);
-}
-
-/**
- * Refuses when giving `thread` (none: a new one) work now would have more threads work than the limit allows, and
- * remembers that it did.
- */
-async function needRoom(acting: Acting, own: Own, thread: SessionId | undefined, root: Ctx<PiRoamPrincipal>) {
-	const { store, coordinator } = acting;
-	// It goes on in its own place: that says nothing of what was refused.
-	if (thread !== undefined && (await standing(acting, own, root)).working.has(thread)) return;
-	if (await hasRoom(acting, own, root)) {
-		// New room is used: the coordinator is at what was refused, or past it.
-		await store.toldRoom({ coordinator, refusedAt: own.refusedAt }, root);
-		return;
-	}
-	await store.set({ coordinator, refusedAt: epochNow() }, root);
-	throw invalid(
-		"args",
-		`coordinator: as many threads work here as the workspace allows at once, ${own.limit} (a person changes it in ` +
-			"the Coordinator's settings). Keep this in mind and end your turn: a report or a note tells you when there is " +
-			"room, then try the same again.",
-	);
-}
-
-/**
- * Whether one more thread may work. At the limit it waits a moment first: a run's end is known here before its session
- * is shown as idle.
- */
-export async function hasRoom(known: Known, own: Own, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
-	const until = epochNow() + SETTLE_MS;
-	for (;;) {
-		if ((await standing(known, own, root)).working.size < own.limit) return true;
-		if (epochNow() >= until) return false;
-		await sleep(SETTLE_STEP_MS, root);
-	}
 }
 
 /** Refuses a session that is no thread of the Coordinator: elsewhere, archived, the coordinator's own, or Private. */
@@ -354,7 +452,7 @@ async function stillHere(acting: Acting, thread: SessionId, root: Ctx<PiRoamPrin
 }
 
 /** Refuses any caller but the coordinator, in its workspace. */
-async function isCoordinator({ caller }: Acting, own: Own, root: Ctx<PiRoamPrincipal>): Promise<void> {
+export async function isCoordinator({ caller }: Acting, own: Own, root: Ctx<PiRoamPrincipal>): Promise<void> {
 	if (caller.kind !== "agent" || caller.session !== own.session || !(await isHome(own, root)))
 		throw forbidden("coordinator: only the workspace's coordinator does this");
 }

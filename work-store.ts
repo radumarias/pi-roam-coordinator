@@ -8,6 +8,7 @@ import {
 	bool,
 	EpochMs,
 	eq,
+	evolveTable,
 	type FacetHost,
 	inArray,
 	int,
@@ -35,7 +36,8 @@ import { FIRST_WORK } from "./work.ts";
  * at (`""` until it did), `on` the branch it was on last: `branch`, or another it went on to. `added`: git made the
  * folder whole; `prepared`: the set-up command had its turn. `archived` and `private`: how the thread was when last
  * looked at, `deleted`: it is for good. `texts` is what the thread is still to hear, to be said once it can be where it
- * is `due`, else once there is more; `saying` how much of it is being said (0: none), `sent` how much it heard before, `news` what it is to know of its folder; `why`
+ * is `due`, else once there is more; `saying` how much of it is being said (0: none), `sent` how much it heard before, `took` the
+ * name of the last it was given to hear, `news` what it is to know of its folder; `why`
  * the reason in state `kept` or `failed`, `at` when the state last changed.
  */
 export const StoredFolder = obj({
@@ -63,6 +65,7 @@ export const StoredFolder = obj({
 	saying: int(),
 	texts: arr(str()),
 	sent: int(),
+	took: str(),
 	at: EpochMs,
 });
 
@@ -116,13 +119,16 @@ export const WorkStore = coordinatorPlugin.local("work", {
 		}),
 		settings: queries(StoredWork, { one: Of }),
 		add: method(StoredFolder, nul()),
-		/** Its session was made: what that is to hear, once the folder is ready. */
-		begin: method(obj({ id: str(), session: str(), text: str() }), nul()),
+		/** Its session was made. */
+		own: method(obj({ id: str(), session: str() }), nul()),
 		change: method(obj({ id: str(), ...FOLDER_CHANGES }), nul()),
 		/** Changes the state from the one seen, with what goes with it; `false` where it is another by now. */
 		move: method(obj({ id: str(), from: FolderState, to: FolderState, ...FOLDER_CHANGES }), bool()),
-		/** Adds what the thread is to hear, from the coordinator it is under now, and has its folder seen to first. */
-		say: method(obj({ id: str(), text: str(), coordinator: CoordinatorId, place: WorkspaceId }), nul()),
+		/**
+		 * Adds what the thread is to hear, from the coordinator it is under now, and has its folder seen to first. Once: it
+		 * may be asked again after a stop, by the same `name`.
+		 */
+		say: method(obj({ id: str(), text: str(), name: str(), coordinator: CoordinatorId, place: WorkspaceId }), nul()),
 		/** The first `count` were said, with `news` if any were; `true` when nothing more is due: the thread is ready. */
 		said: method(obj({ id: str(), count: int() }), bool()),
 		/** What waits is not to be said until there is more; `true` where something was. */
@@ -146,7 +152,7 @@ export const WorkStore = coordinatorPlugin.local("work", {
 	},
 });
 
-const Folders = coordinatorPlugin.table("work-folders", {
+const FoldersV1 = coordinatorPlugin.table("work-folders", {
 	version: 1,
 	columns: {
 		id: str(),
@@ -178,6 +184,9 @@ const Folders = coordinatorPlugin.table("work-folders", {
 	key: ["id"],
 	indexes: { by_session: ["session"], by_coordinator: ["coordinator", "id"], by_state: ["state", "id"] },
 });
+
+/** Version 2: the name of what it was given to hear last. */
+const Folders = evolveTable(FoldersV1, (table) => table.add("took", str({ default: "" })));
 
 const Settings = coordinatorPlugin.table("work-settings", {
 	version: 1,
@@ -234,9 +243,9 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(folders, row);
 					return null;
 				}, ctx),
-			begin: ({ id, session, text }, ctx) =>
+			own: ({ id, session }, ctx) =>
 				self.tx(async (tx) => {
-					tx.update(folders, { id }, { session, texts: [text], due: true, state: "preparing" });
+					tx.update(folders, { id }, { session });
 					return null;
 				}, ctx),
 			change: ({ id, ...changes }, ctx) =>
@@ -250,15 +259,13 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.update(folders, { id }, { state: to, ...changes });
 					return true;
 				}, ctx),
-			say: ({ id, text, ...at }, ctx) =>
+			say: ({ id, text, name, ...at }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(folders, { id });
-					if (row !== undefined)
-						tx.update(
-							folders,
-							{ id },
-							{ ...at, texts: [...row.texts, text], due: true, state: "preparing", why: "" },
-						);
+					if (row !== undefined && row.took !== name) {
+						const texts = [...row.texts, text];
+						tx.update(folders, { id }, { ...at, texts, took: name, due: true, state: "preparing", why: "" });
+					}
 					return null;
 				}, ctx),
 			said: ({ id, count }, ctx) =>

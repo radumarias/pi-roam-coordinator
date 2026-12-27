@@ -14,10 +14,10 @@ it("wakes who waits, keeps a ring for the next who does, and ends with its time"
 	const ctx = until(new AbortController().signal);
 	const waits = bell.wait(60_000, ctx);
 	bell.ring();
-	await waits;
+	assert.equal(await waits, true);
 	bell.ring();
-	await bell.wait(60_000, ctx);
-	await bell.wait(1, ctx);
+	assert.equal(await bell.wait(60_000, ctx), true);
+	assert.equal(await bell.wait(1, ctx), false);
 });
 
 it("leaves nothing on the context it waited with, and ends with that", async () => {

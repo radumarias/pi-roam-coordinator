@@ -51,6 +51,7 @@ import {
 	CoordinatedWorkspace,
 	type CoordinatorId,
 	CoordinatorKind,
+	type QueuedWork,
 	type ThreadFolder,
 	type ThreadNote,
 } from "../contract.ts";
@@ -191,6 +192,41 @@ export function coordinating<T>(
 /** Coordinator `thing` held at `workspace`. */
 function heldAt(workspace: WorkspaceId, thing: CoordinatorId, ctx: Ctx<PiRoamPrincipal>) {
 	return ctx.get(CoordinatorKind.contract, { workspace, thing });
+}
+
+/** Runs `fn` on the Coordinator of `tea` as the coordinator's agent. */
+export async function coordinatingAs<T>(
+	{ t }: World,
+	{ session, coordinator }: Tea,
+	fn: (ref: Awaited<ReturnType<typeof coordinateAt>>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
+): Promise<T> {
+	const client = await t.client({ kind: "worker", session }, context);
+	return client.root(async (ctx) => fn(await coordinateAt(session, coordinator, ctx), ctx), context);
+}
+
+async function coordinateAt(workspace: SessionId, thing: Tea["coordinator"], ctx: Ctx<PiRoamPrincipal>) {
+	return withTicks(await ctx.get(CoordinatorKind.contract, { workspace, thing }), "coordinate")!;
+}
+
+/** Has only `limit` threads of `tea` work at once. */
+export const limitTo = (world: World, tea: Tea, limit: number) =>
+	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setLimit({ limit }, ctx));
+
+/** What waits at `tea` as `who` reads it, once `test` holds. */
+export function queueOf(
+	world: World,
+	who: PagePerson,
+	tea: Tea,
+	test: (queue: readonly QueuedWork[]) => boolean,
+	what: string,
+): Promise<readonly QueuedWork[]> {
+	return coordinating(
+		world,
+		who,
+		tea,
+		async (ref, ctx) =>
+			(await until(withTicks(ref, "read")!.queue, ({ rows }) => test(rows), within(what, ctx))).rows,
+	);
 }
 
 /** The notes on `tea`'s threads as `who` reads them, once `test` holds. */

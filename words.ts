@@ -165,17 +165,28 @@ export function cut(text: string, max: number): string {
 		.trimEnd()}…`;
 }
 
-/** A thread that stopped working without a report, and why. */
-export type Quiet = { readonly name: string; readonly why: "stopped" | "asking" };
-
 /**
- * What the coordinator reads when there is room for work it was refused, and no report came to say so; `quiet`: the
- * threads that stopped working since without a report, and why.
+ * Queued work that couldn't start, and `why`: a new thread called `title`, once it was made `thread`, called `name`, or
+ * what was told that (`title` is `""`).
  */
-export function roomText(quiet: readonly Quiet[]): string {
-	const why = quiet.map(
-		({ name, why: how }) => `"${name}" ${how === "stopped" ? "was stopped" : "waits for a person's answer"}`,
+export type Held = {
+	readonly id: string;
+	readonly title: string;
+	readonly thread: string;
+	readonly name: string;
+	readonly why: string;
+};
+
+/** What the coordinator reads of it. */
+export function heldText(all: readonly Held[]): string {
+	const lines = all.map(({ id, title, thread, name, why }) => {
+		if (title !== "" && thread !== "")
+			return `- Thread "${name}" (${thread}) was made but could not take its brief yet (queue id ${id}): ${why}`;
+		const what = title === "" ? `What you told thread "${name}" (${thread})` : `"${title}"`;
+		return `- ${what} could not start, though there is room (queue id ${id}): ${why}`;
+	});
+	return (
+		`${lines.join("\n")}\n\nIt stays in the queue and is tried again by itself: don't start or tell it again. Tell people ` +
+		"what they must see to. What can't work as you asked for it, take out of the queue and start as it can, or tell the thread that was made."
 	);
-	const first = why.length === 0 ? "" : `${why.join(", ")}. `;
-	return `${first}There is room for another thread now: start or tell what you were refused before, right away.`;
 }

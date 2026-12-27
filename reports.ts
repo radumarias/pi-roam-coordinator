@@ -31,22 +31,10 @@ import { madeIn } from "./made.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import type { Question, Run, Said } from "./run.ts";
-import {
-	isBusy,
-	isHome,
-	type Known,
-	type Live,
-	type Own,
-	ownOf,
-	placed,
-	rowsOf,
-	sessionsAt,
-	standing,
-} from "./standing.ts";
+import { isBusy, isHome, type Known, type Live, type Own, ownOf, placed, rowsOf, sessionsAt } from "./standing.ts";
 import { CoordinatorStore, type StoredReport, type StoredThread, UNKNOWN } from "./store.ts";
-import { hasRoom } from "./threads.ts";
 import type { Turns } from "./turns.ts";
-import { lineOf, missedText, type Quiet, reportText, roomText, saidText, settledLine, wroteLine } from "./words.ts";
+import { lineOf, missedText, reportText, saidText, settledLine, wroteLine } from "./words.ts";
 
 /** Runs code as the server, each time in a scope of its own: what it reached is let go of when it is done. */
 type Root = Pick<Host<PiRoamPrincipal>, "root">;
@@ -321,7 +309,7 @@ async function lineSaid(one: Said, questions: readonly Question[], ctx: Ctx<PiRo
 }
 
 /**
- * Delivers the reports kept, each thread's in order, or, with none to go, tells of room for work that was refused. Before each one it
+ * Delivers the reports kept, each thread's in order. Before each one it
  * looks where both are now: the coordinator's session, which gets nothing outside its workspace, and the thread, of
  * which nothing is told while it is Private, archived or elsewhere. What can't go now stays for a later sweep.
  */
@@ -329,7 +317,6 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise
 	const { store, coordinator, turns } = known;
 	await turns.in(`deliver:${coordinator}`, async () => {
 		let after: string | undefined;
-		let told = false;
 		do {
 			const from = after === undefined ? {} : { after };
 			const page = await store.reports.ofCoordinator.page({ coordinator }, 20, root, from);
@@ -338,11 +325,9 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise
 				if (!(await send(known, report, root))) continue;
 				const { session, run } = report;
 				await store.delivered({ coordinator, session, run }, root);
-				told = true;
 			}
 			after = page.next;
 		} while (after !== undefined);
-		if (!told) await tellRoom(known, root);
 	});
 }
 
@@ -350,7 +335,7 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise
  * The plugin as who speaks, under the name its card shows: a report's thread, else the coordinator. Roam keeps a
  * plugin's messages through a Stop, unlike another session's, which it drops on the way.
  */
-function authorNamed(name: string) {
+export function authorNamed(name: string) {
 	return { kind: "plugin", plugin: coordinatorPlugin.name, name } as const;
 }
 
@@ -388,33 +373,4 @@ async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipa
 		root,
 	);
 	return true;
-}
-
-/** The threads whose last run ended since work was refused and that said nothing to the coordinator, and why. */
-async function quietSince(known: Known, own: Own, root: Ctx<PiRoamPrincipal>): Promise<readonly Quiet[]> {
-	const { threads, rows, working } = await standing(known, own, root);
-	return threads.flatMap(({ session, name, summary }): Quiet[] => {
-		const row = rows.get(session);
-		if (row === undefined || working.has(session) || row.touchedAt < own.refusedAt) return [];
-		if (row.asking) return [{ name, why: "asking" }];
-		return summary?.run === "stopped" ? [{ name, why: "stopped" }] : [];
-	});
-}
-
-/**
- * Tells the coordinator once that there is room, when it was refused some and started nothing since. Not right behind a
- * report, which makes it look at what is left: should it not, the next sweep tells it.
- */
-async function tellRoom(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void> {
-	const own = await ownOf(known, root);
-	if (own.refusedAt === NO_TIME || !(await isHome(own, root)) || !(await hasRoom(known, own, root))) return;
-	const requestId = `coordinator:room:${own.refusedAt}`;
-	const message = {
-		text: roomText(await quietSince(known, own, root)),
-		author: authorNamed("Coordinator"),
-		requestId,
-		whenBusy: "followUp",
-	} as const;
-	await (await root.get(SessionControl, { session: own.session })).send(message, root);
-	await known.store.toldRoom({ coordinator: known.coordinator, refusedAt: own.refusedAt }, root);
 }

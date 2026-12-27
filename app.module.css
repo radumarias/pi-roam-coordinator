@@ -479,6 +479,15 @@ a.goal:hover {
 	user-select: all;
 }
 
+.queued {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	font: var(--semantic-typography-ui-primary);
+}
+
 .kept {
 	display: flex;
 	flex-direction: column;

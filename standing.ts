@@ -120,6 +120,9 @@ async function foldersOf(
 /** How long work given counts as under way before the thread's session says it works. */
 const GIVEN_MS = 60_000;
 
+/** How a workspace's threads stand (see `standing`). */
+export type Standing = Awaited<ReturnType<typeof standing>>;
+
 /**
  * The threads now, the rows on them, their own folders and which sessions count as working: a run under way, a
  * subagent's too, work just given, or work that waits for its folder. A Private session is no thread; one counts only if

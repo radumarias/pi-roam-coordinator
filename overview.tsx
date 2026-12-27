@@ -18,13 +18,14 @@ import {
 	usePageSlot,
 } from "@earendil-works/pi-roam/v1/web";
 import { reasonOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import styles from "./app.module.css";
-import type { CoordinatorKind, ThreadFolder } from "./contract.ts";
+import type { CoordinatorKind, QueuedWork, ThreadFolder } from "./contract.ts";
 import { KeptFolders } from "./folders.tsx";
 import { GROUPS, type Group, type Thread } from "./groups.ts";
 import { HoldState } from "./hold-state.tsx";
 import { messages } from "./messages.ts";
+import { QueueList } from "./queue-list.tsx";
 import { ClosedThread, ResolvedOpen } from "./slots.ts";
 import { StatusMark } from "./status-mark.tsx";
 import type { ThreadsHeld } from "./threads-held.ts";
@@ -36,19 +37,22 @@ export type Resolve = Access<typeof CoordinatorKind.contract, "mark">;
 export function Overview({
 	threads,
 	folders,
+	queue,
 	workspace,
 	resolve,
 }: {
 	readonly threads: ThreadsHeld;
 	/** The threads' own folders: the ones kept show under the threads. */
 	readonly folders: readonly ThreadFolder[];
+	/** What waits for room: shown under the threads at work. */
+	readonly queue: readonly QueuedWork[];
 	readonly workspace: WorkspaceId;
 	/** What a reader who may resolve does it with. */
 	readonly resolve: Resolve | undefined;
 }) {
 	const { t } = useMessages(messages);
 	if (threads.kind !== "ready") return <HoldState hold={threads} />;
-	if (threads.count === 0 && !folders.some(({ state }) => state === "kept"))
+	if (threads.count === 0 && queue.length === 0 && !folders.some(({ state }) => state === "kept"))
 		return (
 			<EmptyState.Root data-coordinator-no-threads="">
 				<EmptyState.Body>
@@ -63,27 +67,30 @@ export function Overview({
 		<div className={styles.groups} data-coordinator-overview="">
 			{GROUPS.map((group) => {
 				const rows = threads.groups.get(group)!;
-				if (rows.length === 0) return null;
 				const list = rows.map((thread) => (
 					<Row key={thread.session} resolve={resolve} thread={thread} workspace={workspace} />
 				));
-				return group === "resolved" ? (
-					<Folded
-						count={rows.length}
-						group={group}
-						key={group}
-						unread={rows.some(({ mark }) => mark === "unread")}
-						workspace={workspace}
-					>
-						{list}
-					</Folded>
-				) : (
-					<section className={styles.group} data-coordinator-group={group} key={group}>
-						<h3 className={styles.heading}>
-							{t(group)} <span className={styles.count}>{rows.length}</span>
-						</h3>
-						{list}
-					</section>
+				return (
+					<Fragment key={group}>
+						{rows.length === 0 ? null : group === "resolved" ? (
+							<Folded
+								count={rows.length}
+								group={group}
+								unread={rows.some(({ mark }) => mark === "unread")}
+								workspace={workspace}
+							>
+								{list}
+							</Folded>
+						) : (
+							<section className={styles.group} data-coordinator-group={group}>
+								<h3 className={styles.heading}>
+									{t(group)} <span className={styles.count}>{rows.length}</span>
+								</h3>
+								{list}
+							</section>
+						)}
+						{group === "working" ? <QueueList arrange={resolve} queue={queue} /> : null}
+					</Fragment>
 				);
 			})}
 			<KeptFolders folders={folders} />

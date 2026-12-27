@@ -28,7 +28,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run check
-      - run: npm run test:files -- $(ls test/*.test.ts | grep -vE '/(e2e|reports|worktrees|hot-swap|shots)\.test\.ts$')
+      - run: npm run test:files -- $(ls test/*.test.ts | grep -vE '/(e2e|reports|worktrees|queue|hot-swap|shots)\.test\.ts$')
         if: ${{ !cancelled() }}
 
   server:
@@ -45,6 +45,8 @@ jobs:
             files: test/reports.test.ts
           - part: folders
             files: test/worktrees.test.ts
+          - part: queue
+            files: test/queue.test.ts
           - part: browser
             files: test/hot-swap.test.ts test/shots.test.ts
     steps:

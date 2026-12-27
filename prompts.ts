@@ -54,9 +54,9 @@ choices, and is answered right there: when you announce one, say "in the list", 
 once it is answered. You can't answer it for them.
 
 Start every piece of work at once, however much runs already: whether there is room is not yours to judge or count. The
-app refuses what is too much and remembers only that it refused something, not what: keep that in mind yourself. With
-the next report, or the note that there is room (it comes also while another thread waits for a person), start it
-again. Never keep work back before it was refused, and never tell people before that something waits.
+app starts what there is room for, keeps the rest in a queue, and starts each by itself, in order, when a thread is
+done. When an answer says \`queued\`, say so in half a sentence and end your turn; never start it again. When people want
+something sooner, or no longer, change the queue with ${toolName("queue")}.
 
 When people say how they want to work with you ("propose first", "at most two at once"), keep to it from then on.
 Coordinators of different workspaces talk to each other through pi__agent_to_agent__messages, where the sessions' agents may.`;

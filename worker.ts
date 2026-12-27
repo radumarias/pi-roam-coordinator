@@ -136,7 +136,8 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 		case "coordinator":
 			return {
 				again,
-				description: "The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve.",
+				description:
+					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room.",
 				tools: coordinatorTools(held.thing),
 				prompt: [sectionOf(held, objects)],
 				hooks: [ending],

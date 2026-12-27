@@ -1,4 +1,4 @@
-// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, resolve) and a thread's one
+// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, resolve) and a thread's one
 // (note). Each is behind code mode in the Coordinator's namespace, only in the main conversation, and opens the
 // Coordinator for its call as the agents; the server decides who may do what.
 
@@ -7,6 +7,7 @@ import { ControlAnswer } from "@earendil-works/pi-roam/v1/sessions";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool, getThingWith, type HarnessTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
+	Arrange,
 	Brief,
 	type CoordinatorId,
 	CoordinatorKind,
@@ -17,6 +18,7 @@ import {
 	TextFrom,
 	Threads,
 	ThreadWords,
+	Told,
 } from "./contract.ts";
 import { toolName } from "./tool-names.ts";
 
@@ -29,7 +31,14 @@ const coordinating = (coordinator: CoordinatorId, ctx: Ctx<PiRoamPrincipal>) =>
 
 /** The coordinator's tools over `coordinator`'s threads. */
 export function coordinatorTools(coordinator: CoordinatorId): readonly HarnessTool[] {
-	return [start(coordinator), tell(coordinator), ...reading(coordinator), stop(coordinator), resolve(coordinator)];
+	return [
+		start(coordinator),
+		tell(coordinator),
+		...reading(coordinator),
+		stop(coordinator),
+		resolve(coordinator),
+		queue(coordinator),
+	];
 }
 
 function start(coordinator: CoordinatorId) {
@@ -40,7 +49,7 @@ function start(coordinator: CoordinatorId) {
 			"short name people recognize the work by; `brief` what to do, what it needs to know and what the result should " +
 			"be (it sees none of this conversation); `words` the person's own words, unchanged, only when all of what they wrote is this one thread's; leave it out when you split a message; `model` only " +
 			"when a person asked for one (ids from pi__providers__model_provider__models). Its report comes to you by " +
-			"itself when its run ends. Refused while as many threads work as the workspace allows, and remembered: you hear when there is room. Answers `{ thread, branch }`, `branch` its own where it gets one.",
+			"itself when its run ends. While as many threads work as the workspace allows, it waits in the queue and starts by itself: then the answer is `{ queued: { id, before } }`, `before` how much goes first. Else `{ thread, branch }`, `branch` its own where it gets one.",
 		parameters: obj(Brief),
 		structuredOutputSchema: Started,
 		scope: "main",
@@ -55,16 +64,13 @@ function tell(coordinator: CoordinatorId) {
 		description:
 			`Gives a thread more to do or to know (${THREAD_FROM}), also an idle or resolved one, which goes on with what ` +
 			"it knows. While it works, the message waits for the run's end; `steer: true` puts it into the run under way. " +
-			"Waking an idle one is refused while as many threads work as the workspace allows; then tell it again later, " +
-			"never start another for the same work. " +
-			"Answers `{}`.",
+			"Waking an idle one while as many threads work as the workspace allows waits in the queue and goes by itself: " +
+			"then the answer is `{ queued: { id, before } }`, else `{}`.",
 		parameters: obj({ thread: SessionId, message: str({ min: 1, max: 100_000 }), steer: opt(bool()) }),
-		structuredOutputSchema: obj({}),
+		structuredOutputSchema: Told,
 		scope: "main",
-		execute: async (args, _api, context) => {
-			await chord(async (ctx) => (await coordinating(coordinator, ctx)).tell(args, ctx), context);
-			return answered({});
-		},
+		execute: async (args, _api, context) =>
+			answered(await chord(async (ctx) => (await coordinating(coordinator, ctx)).tell(args, ctx), context)),
 	});
 }
 
@@ -76,7 +82,7 @@ function reading(coordinator: CoordinatorId): readonly HarnessTool[] {
 			description:
 				"The workspace's threads as they stand, the last active first: `state` preparing (its folder is being made ready), working, asking (it waits for a person's answer), idle, failed or stopped, " +
 				"`line` where each says it stands, `branch` its own git branch, `resolved`, who started it (people start threads too); and `limit`, how " +
-				"many may work at once, with `working`, how many do. Sessions people made Private are not among them.",
+				"many may work at once, with `working`, how many do; `queue` what waits for room, the next one first, `why` what keeps one from starting. Sessions people made Private are not among them.",
 			parameters: obj({}),
 			structuredOutputSchema: Threads,
 			scope: "main",
@@ -131,7 +137,9 @@ function stop(coordinator: CoordinatorId) {
 		name: toolName("stop"),
 		description:
 			`Stops what a thread does now (${THREAD_FROM}); it keeps what it has and takes more with ${toolName("tell")}. ` +
-			"Answers `{ stopped }`: false when it did nothing.",
+			"What it was told and hasn't heard yet is off: what waited for room is gone, so say it again if it still " +
+			"counts; what waited for its folder it hears with what you tell it next. " +
+			"Answers `{ stopped }`: false when there was nothing to stop.",
 		parameters: obj({ thread: SessionId }),
 		structuredOutputSchema: obj({ stopped: bool() }),
 		scope: "main",
@@ -152,6 +160,23 @@ function resolve(coordinator: CoordinatorId) {
 		execute: async ({ thread, resolved }, _api, context) => {
 			const args = { thread, resolved: resolved ?? true };
 			await chord(async (ctx) => (await coordinating(coordinator, ctx)).setResolved(args, ctx), context);
+			return answered({});
+		},
+	});
+}
+
+function queue(coordinator: CoordinatorId) {
+	return defineTool({
+		name: toolName("queue"),
+		description:
+			`Changes what waits for room (\`id\` from ${toolName("start")}'s or ${toolName("tell")}'s answer, or ` +
+			`${toolName("look")}): \`to\` "first" has it go next, "out" takes it out, to start again as something else, say. ` +
+			"Answers `{}`.",
+		parameters: obj(Arrange),
+		structuredOutputSchema: obj({}),
+		scope: "main",
+		execute: async (args, _api, context) => {
+			await chord(async (ctx) => (await coordinating(coordinator, ctx)).arrange(args, ctx), context);
 			return answered({});
 		},
 	});

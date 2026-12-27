@@ -2,7 +2,7 @@
 // Coordinator and session defaults), the Coordinator (its session made right after it) and the list of what a workspace
 // and its threads made.
 
-import { defineFacet, forbidden, type SessionId, Workspace } from "@earendil-works/pi-roam/v1";
+import { ArchivedList, defineFacet, forbidden, type SessionId, Workspace } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import {
 	checkMachine,
+	MachineConnections,
 	machineAnswer,
 	machineTick,
 	placedLocation,
@@ -30,6 +31,7 @@ import {
 	type SessionDefaults,
 	SessionDefaultsKind,
 } from "@earendil-works/pi-roam/v1/sessions";
+import { Bell } from "./bell.ts";
 import {
 	COORDINATOR_SWITCHES,
 	CoordinatedWorkspace,
@@ -44,10 +46,12 @@ import { messages } from "./messages.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
-import type { Known } from "./standing.ts";
+import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
-import { answers, look, note, read, resolve, start, stop, tell } from "./threads.ts";
+import { answers, look, note, read, resolve, send, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
+import { serveWorkStore, WorkStore } from "./work-store.ts";
+import { ready, serveWork, setWork, shownFolders, shownWork } from "./worktrees.ts";
 
 /** Which of the agents' tools are switched off, per thing. */
 const CoordinatorSwitches = coordinatorPlugin.thingValue(
@@ -59,12 +63,22 @@ const CoordinatorSwitches = coordinatorPlugin.thingValue(
 /** The most threads a list shows notes on: its live ones, the newest. */
 const NOTES_MAX = 5_000;
 
+/** The most threads' folders a list shows. */
+const FOLDERS_MAX = 1_000;
+
 export default defineFacet((host, self) => {
 	const turns = new Turns();
+	const bell = new Bell();
 	serveStore(host);
+	serveWorkStore(host);
 	serveSelections(host, [Results]);
-	self.contribute(SessionRemoved, ownSessionRemoved(turns));
+	const removed = ownSessionRemoved(turns);
+	self.contribute(SessionRemoved, async (session, ctx) => {
+		await removed(session, ctx);
+		await (await ctx.get(WorkStore, {})).forget({ session }, ctx);
+	});
 	serveReports(host, turns);
+	serveWork(host, { turns, bell, deliver, send });
 	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 
 	workspaceServer(host, CoordinatedWorkspace, {
@@ -110,9 +124,11 @@ export default defineFacet((host, self) => {
 		implement: ({ thing: coordinator, workspace, caller, self }) => {
 			const store = self.get(CoordinatorStore, {});
 			const runtime = self.registry(ServerRuntime);
+			const work = self.get(WorkStore, {});
+			const connections = self.registry(MachineConnections);
 			const known: Known = { store, coordinator, turns };
 			const host = () => runtime.value.host;
-			const acting = { ...known, host, caller };
+			const acting = { ...known, host, caller, work, bell, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
 				if (caller.kind !== "person") return self.derive([row], ([{ rows }]) => rows[0] ?? null);
@@ -131,6 +147,11 @@ export default defineFacet((host, self) => {
 				row ??= readRow();
 				return row;
 			};
+			/** The sessions here that the caller sees, as one text: a turn in a thread, which changes its row, changes nothing. */
+			const seenSessions = () =>
+				self.derive([self.get(Workspace, { workspace }).children], ([{ rows }]) =>
+					rows.flatMap((row) => (row.presence.kind === "present" ? [row.workspace] : [])).join(" "),
+				);
 			return {
 				goal: () => self.derive([theRow()], ([own]) => own?.goal ?? null),
 				// Cast: `""` until made, else the id the store was given.
@@ -138,14 +159,8 @@ export default defineFacet((host, self) => {
 				limit: () => self.derive([theRow()], ([own]) => own?.limit ?? null),
 				threads: () => {
 					// The caller's own children list: nobody reads a note on a session they don't see (one made Private).
-					const seen = self.derive([self.get(Workspace, { workspace }).children], ([{ rows }]) =>
-						// One text, so a turn in a thread, which changes its row, changes nothing here.
-						rows
-							.flatMap((row) => (row.presence.kind === "present" ? [row.workspace] : []))
-							.join(" "),
-					);
 					const list = self.list("threads", [[store.threads.here, { coordinator }]], { first: NOTES_MAX });
-					return self.derive([list.value, seen], ([{ rows, moreAfter }, sessions]) => {
+					return self.derive([list.value, seenSessions()], ([{ rows, moreAfter }, sessions]) => {
 						const visible = new Set(sessions.split(" "));
 						return {
 							rows: rows
@@ -157,6 +172,41 @@ export default defineFacet((host, self) => {
 						};
 					});
 				},
+				work: () => {
+					const kept = self.liveQuery(work.settings.one, { coordinator }, { first: 1 });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? null : shownWork(rows[0])));
+				},
+				folders: () => {
+					const kept = self.list("folders", [[work.folders.shown, { coordinator }]], {
+						first: FOLDERS_MAX,
+					});
+					// The caller's own archive list: one made Private stays hidden there.
+					const away = self.get(ArchivedList, { workspace, screen: "coordinator-folders" });
+					// It comes in pages: more while a folder's thread isn't among them.
+					const missing = self.derive([kept.value, away.list], ([{ rows }, { rows: some, moreAfter }]) => {
+						const known = new Set<string>(some.map((row) => row.workspace));
+						const lacks = rows.some((row) => row.archived && !row.deleted && !known.has(row.session));
+						return moreAfter && lacks ? some.length : 0;
+					});
+					self.on(missing, async ({ value }, ctx) => {
+						if (value > 0) await away.more(ctx);
+					});
+					return self.derive(
+						[theRow(), kept.value, seenSessions(), away.list],
+						([own, { rows, moreAfter }, here, archived]) => {
+							const back = new Set<string>(archived.rows.map((row) => row.workspace));
+							return {
+								rows: own === null ? [] : shownFolders(rows, new Set(here.split(" ")), back),
+								moreAfter,
+							};
+						},
+					);
+				},
+				setWork: (changes, ctx) =>
+					host().root(
+						async (root) => setWork({ coordinator, work, caller }, await ownOf(known, root), changes, root),
+						ctx,
+					),
 				setGoal: ({ goal }, ctx) => store.set({ coordinator, goal }, ctx),
 				setLimit: async ({ limit }, ctx) => {
 					await store.set({ coordinator, limit }, ctx);
@@ -175,6 +225,8 @@ export default defineFacet((host, self) => {
 				message: ({ thread, ...from }, ctx) =>
 					read(acting, thread, (messages, root) => messages.text(from, root), ctx),
 				note: ({ line }, ctx) => note(acting, line, ctx),
+				ready: async ({ at }, ctx) =>
+					caller.kind === "agent" ? host().root((root) => ready(acting, caller.session, at, root), ctx) : "",
 				ended: async (run) => (caller.kind === "agent" ? ended(host(), known, caller.session, run) : null),
 			};
 		},
@@ -189,6 +241,9 @@ export default defineFacet((host, self) => {
 			keepOwnSession({ store: await ctx.get(CoordinatorStore, {}), coordinator, turns }, ctx),
 		deleted: async (coordinator, ctx) => {
 			await (await ctx.get(CoordinatorStore, {})).clear({ coordinator }, ctx);
+			// The folders of its threads stay known until they are seen to.
+			await (await ctx.get(WorkStore, {})).clear({ coordinator }, ctx);
+			bell.ring();
 		},
 	});
 });

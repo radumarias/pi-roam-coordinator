@@ -45,8 +45,33 @@ Project coordinator. An agent makes one when asked to, where it may make places.
   a busy subagent too, but only what the coordinator starts or wakes is held back; what people start or write to always
   runs. Refused for want of room, the coordinator is told once there is some. The line under the name opens the limit
   and the goal, which every thread reads.
+- **A branch and folder per thread:** where the place's folder is in a git repository, each thread the coordinator starts
+  works on a branch of its own, in a folder of its own. See [Threads that change code](#threads-that-change-code).
 - **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own. With a plugin
   installed that draws places and their settings, it may open there instead.
+
+## Threads that change code
+
+Threads at work at once don't get into each other's changes, and none touches your own copy of the code. This needs a
+place whose folder is kept in a git repository, and git 2.31 or newer on that computer. In any other place threads
+share the place's folder.
+
+- A thread's folder is a git worktree in `~/.pi-coordinator/<repository>/`, on a new branch (`thread/<title>-<id>`).
+  It begins at the remote's newest default branch; without a remote, at what your copy has checked out. The list shows
+  the branch, and "Getting its folder ready" until it is there. The thread's work waits for it.
+- Under the limit and the goal an Editor sets the branch threads begin at, what their branches' names begin with, and
+  a **set-up command** that runs in each new folder, such as `npm ci`. It is any command, run as the person Pi runs
+  as, so only people may set it, never an agent. It finds your own copy's path in `PI_MAIN_FOLDER`, to copy a `.env`
+  from, say. When it fails, or takes over 30 minutes, the thread starts all the same and is told.
+- When a thread is resolved and has been quiet for an hour, or was archived or deleted, its folder is removed. One
+  with changes not committed, or with commits that are on no branch, is kept and listed under **Kept folders** with
+  why, or, when its thread was Private, not listed. The branch stays, unless all of it is in the branch it began at.
+- A thread moved to a place without a coordinator keeps its folder, also when it is archived there: nothing would make
+  it again.
+- **Files git ignores go with the folder**, such as a `.env` or build output: nothing counts them as changes.
+- A thread told something after its folder was removed gets it back, on its branch. While someone has that checked out,
+  it goes on from it on a new one.
+- Threads you start yourself, and those the coordinator says need no code, work in the place's own folder.
 
 ## Who sees and does what
 
@@ -57,7 +82,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 | --- | --- |
 | Viewer | read the chat, the threads and the list |
 | Participant | also write in the chat and the threads, answer questions, resolve threads |
-| Editor | also change the goal and the limit, start threads, change models and machines |
+| Editor | also change the goal, the limit and how threads work on code, start threads, change models and machines |
 
 - **Waiting for you** is each person's own: the questions they may answer. Someone who joins after a question was asked
   isn't asked that one.
@@ -72,8 +97,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 
 ## Limits
 
-- Threads share the place's folder. A thread that changes code is told to work in a git worktree of its own; the plugin
-  makes none and cleans none up.
+- A thread's own folder is no sandbox: it keeps threads apart, but an agent can still change files elsewhere.
 - It knows nothing of pull requests, and it sends no notifications.
 - Work beyond the limit waits in the coordinator's head, not in the list.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to.

@@ -13,6 +13,7 @@ import {
 	EntryText,
 	Line,
 	MessagesFrom,
+	Started,
 	TextFrom,
 	Threads,
 	ThreadWords,
@@ -39,9 +40,9 @@ function start(coordinator: CoordinatorId) {
 			"short name people recognize the work by; `brief` what to do, what it needs to know and what the result should " +
 			"be (it sees none of this conversation); `words` the person's own words, unchanged, only when all of what they wrote is this one thread's; leave it out when you split a message; `model` only " +
 			"when a person asked for one (ids from pi__providers__model_provider__models). Its report comes to you by " +
-			"itself when its run ends. Refused while as many threads work as the workspace allows, and remembered: you hear when there is room. Answers `{ thread }`.",
+			"itself when its run ends. Refused while as many threads work as the workspace allows, and remembered: you hear when there is room. Answers `{ thread, branch }`, `branch` its own where it gets one.",
 		parameters: obj(Brief),
-		structuredOutputSchema: obj({ thread: SessionId }),
+		structuredOutputSchema: Started,
 		scope: "main",
 		execute: async (args, _api, context) =>
 			answered(await chord(async (ctx) => (await coordinating(coordinator, ctx)).start(args, ctx), context)),
@@ -73,8 +74,8 @@ function reading(coordinator: CoordinatorId): readonly HarnessTool[] {
 		defineTool({
 			name: toolName("look"),
 			description:
-				"The workspace's threads as they stand, the last active first: `state` working, asking (it waits for a person's answer), idle, failed or stopped, " +
-				"`line` where each says it stands, `resolved`, who started it (people start threads too); and `limit`, how " +
+				"The workspace's threads as they stand, the last active first: `state` preparing (its folder is being made ready), working, asking (it waits for a person's answer), idle, failed or stopped, " +
+				"`line` where each says it stands, `branch` its own git branch, `resolved`, who started it (people start threads too); and `limit`, how " +
 				"many may work at once, with `working`, how many do. Sessions people made Private are not among them.",
 			parameters: obj({}),
 			structuredOutputSchema: Threads,

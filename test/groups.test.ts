@@ -6,6 +6,7 @@ import { epochOf, sessionOf } from "@earendil-works/pi-roam/v1";
 import { ReadAt } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { markOf } from "@earendil-works/pi-roam/v1/web/sessions";
+import type { FolderState } from "../contract.ts";
 import { groupThreads, QUIET_MS, type ThreadRow } from "../groups.ts";
 
 const NOW = 100 * QUIET_MS;
@@ -23,7 +24,10 @@ function row(name: string, over: Partial<ThreadRow["status"]> & { readonly age?:
 }
 
 /** The names in each group that has any, `resolved` and `asking` naming the threads marked so or with a request. */
-function grouped(rows: readonly ThreadRow[], { resolved = [] as string[], asking = [] as string[] } = {}) {
+function grouped(
+	rows: readonly ThreadRow[],
+	{ resolved = [] as string[], asking = [] as string[], folders = {} as Record<string, FolderState> } = {},
+) {
 	const of = (names: readonly string[]) =>
 		rows.filter(({ name }) => names.includes(name)).map(({ session }) => session);
 	const notes = of(resolved).map(
@@ -32,6 +36,7 @@ function grouped(rows: readonly ThreadRow[], { resolved = [] as string[], asking
 	const groups = groupThreads(rows, {
 		notes: new Map(notes),
 		requests: new Map(of(asking).map((session) => [session, ["a request"]])),
+		folders: new Map(rows.flatMap(({ name, session }) => (folders[name] ? [[session, folders[name]]] : []))),
 		markOf,
 		// The marks are an open map: this one is a number.
 		readAt: (status) => status.marks[ReadAt.name] as number | undefined,
@@ -45,6 +50,27 @@ function grouped(rows: readonly ThreadRow[], { resolved = [] as string[], asking
 }
 
 describe("the overview's groups", () => {
+	it("counts one whose folder is being made ready as at work", () => {
+		const rows = [row("idle"), row("ready soon"), row("went on", { attention: "working" })];
+		assert.deepEqual(
+			grouped(rows, { folders: { "ready soon": "preparing", idle: "ready" }, resolved: ["ready soon"] }),
+			{
+				working: ["ready soon", "went on"],
+				idle: ["idle"],
+			},
+		);
+	});
+
+	it("puts one whose folder could not be made where someone sees to it, unless it works or is resolved", () => {
+		const rows = [row("broken"), row("goes on", { attention: "working" }), row("done")];
+		const failed = { broken: "failed", "goes on": "failed", done: "failed" } as const;
+		assert.deepEqual(grouped(rows, { folders: failed, resolved: ["done"] }), {
+			waiting: ["broken"],
+			working: ["goes on"],
+			resolved: ["done"],
+		});
+	});
+
 	it("puts each thread where it says what it needs", () => {
 		const rows = [
 			row("asks", { attention: "working" }),
@@ -96,6 +122,7 @@ describe("the overview's groups", () => {
 				threads.map(({ session }) => [session, { session, line: "I asked", resolved: false, asking: true }]),
 			),
 			requests: new Map(),
+			folders: new Map(),
 			markOf,
 			readAt: () => 5,
 			now: NOW,

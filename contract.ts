@@ -29,7 +29,7 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
-import { ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { Location, ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { WidgetKind } from "@earendil-works/pi-roam/v1/html-widgets";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { ControlAnswer, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
@@ -72,12 +72,61 @@ export const ThreadNote = obj({ session: SessionId, line: str(), resolved: bool(
 /** What the Coordinator keeps of a thread (see `ThreadNote`). */
 export type ThreadNote = Static<typeof ThreadNote>;
 
+/**
+ * How a thread's own folder stands: `making` before its session is, `preparing` while git and the set-up command run,
+ * `ready`, `failed` (it couldn't be made), `removing`, `kept` (its thread is done, but it holds what is nowhere else)
+ * and `gone` (made again when the thread goes on).
+ */
+export const FolderState = oneOf("making", "preparing", "ready", "failed", "removing", "kept", "gone");
+
+/** How a thread's own folder stands (see `FolderState`). */
+export type FolderState = Static<typeof FolderState>;
+
+/**
+ * A thread's own branch and folder: the thread as it was named (`session` `""` for one its reader can't open: archived
+ * or deleted), what the branch began at, and `why` a folder was kept (`changed`, `commits`, or git's words) or failed.
+ */
+export const ThreadFolder = obj({
+	session: str(),
+	name: str(),
+	branch: str(),
+	base: str(),
+	folder: str(),
+	state: FolderState,
+	why: str(),
+});
+
+/** A thread's own branch and folder (see `ThreadFolder`). */
+export type ThreadFolder = Static<typeof ThreadFolder>;
+
+const RefText = str({ max: 200 });
+
+/** The longest command that sets a thread's folder up. */
+export const SETUP_MAX = 2_000;
+
+/**
+ * How threads work on code: the branch theirs begin at (`""`: the remote's default one), how their branches' names
+ * begin, and the command that sets a new folder up before the thread begins (`""`: none).
+ */
+export const WorkSettings = obj({ base: RefText, prefix: RefText, setup: str({ max: SETUP_MAX }) });
+
+/** How threads work on code (see `WorkSettings`). */
+export type WorkSettings = Static<typeof WorkSettings>;
+
+/** What the settings show; `setupOff`: the set-up command was set for another machine, and runs once saved again. */
+export const WorkShown = obj({ base: str(), prefix: str(), setup: str(), setupOff: bool() });
+
+/** How threads work on code as the settings show it (see `WorkShown`). */
+export type WorkShown = Static<typeof WorkShown>;
+
 /** A thread as the coordinator's agent sees it. */
 export const ThreadLook = obj({
 	thread: SessionId,
 	name: str(),
-	state: oneOf("working", "asking", "idle", "failed", "stopped"),
+	state: oneOf("preparing", "working", "asking", "idle", "failed", "stopped"),
 	line: str(),
+	/** Its own branch, where it has one. */
+	branch: opt(str()),
 	resolved: bool(),
 	startedBy: oneOf("coordinator", "person"),
 	lastActivityAt: EpochMs,
@@ -113,7 +162,12 @@ export const Brief = {
 	brief: Text,
 	words: opt(str({ max: TEXT_MAX })),
 	model: opt(ModelChoice),
+	/** Whether it changes code: then it gets a branch and a folder of its own where the workspace's is a repository. */
+	code: opt(bool()),
 };
+
+/** A started thread, and its own branch where it gets one. */
+export const Started = obj({ thread: SessionId, branch: opt(str()) });
 
 /** What a report is of: a run and how it ended, or (`missed`) something that happened unseen. */
 export const Outcome = union([RunOutcome, lit("missed")]);
@@ -141,14 +195,20 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		session: union([SessionId, nul()]),
 		limit: union([int({ min: 1, max: LIMIT_MAX }), nul()]),
 		threads: listOf(ThreadNote),
+		/** How threads work on code. */
+		work: union([WorkShown, nul()]),
+		/** The threads' own folders: those of threads the caller sees, and of ones archived since. */
+		folders: listOf(ThreadFolder),
 	},
 	methods: {
 		setGoal: method(obj({ goal: Goal }), nul()),
 		setLimit: method(obj({ limit: int({ min: 1, max: LIMIT_MAX }) }), nul()),
+		/** Changes how threads work on code, a person's alone: the set-up command runs on the machine. */
+		setWork: method(obj({ base: opt(RefText), prefix: opt(RefText), setup: opt(str({ max: SETUP_MAX })) }), nul()),
 		/** Marks a thread resolved, or opens it again. */
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
 		/** Starts a thread: a new session in the workspace with `brief` as its first input, `words` the person's own. */
-		start: method(obj(Brief), obj({ thread: SessionId })),
+		start: method(obj(Brief), Started),
 		/** Gives a thread more to do or to know; `steer`: into the run under way. */
 		tell: method(obj({ thread: SessionId, message: Text, steer: opt(bool()) }), nul()),
 		/** Stops what a thread does now. */
@@ -163,13 +223,18 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		message: method(obj({ thread: SessionId, ...TextFrom }), EntryText),
 		/** The calling thread's own line. */
 		note: method(obj({ line: Line }), nul()),
+		/**
+		 * Waits until the calling thread's own folder is ready, made again where it was taken away; gives what the thread
+		 * should know of that before it goes on (`""`: nothing). `at`: where the thread works now, elsewhere maybe.
+		 */
+		ready: method(obj({ at: opt(union([Location, nul()])) }), str()),
 		/** A run of the calling session ended. */
 		ended: method(Run, nul()),
 	},
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["goal", "session", "limit", "threads"],
+			gives: ["goal", "session", "limit", "threads", "work", "folders"],
 			atLeast: viewer,
 		},
 		mark: { label: messages.message("tickMark"), gives: ["read", "setResolved"], atLeast: participant },
@@ -182,12 +247,12 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		report: {
 			label: messages.message("tickReport"),
 			for: "agents",
-			gives: ["read", "note", "ended"],
+			gives: ["read", "note", "ready", "ended"],
 			atLeast: participant,
 		},
 		configure: {
 			label: messages.message("tickConfigure"),
-			gives: ["mark", "setGoal", "setLimit"],
+			gives: ["mark", "setGoal", "setLimit", "setWork"],
 			atLeast: { people: editor, agents: admin },
 		},
 	},

@@ -1,7 +1,8 @@
-// The Coordinator's Settings part: its goal, saved with Save, and how many threads may work at once, saved at the pick;
+// The Coordinator's Settings part: its goal and how threads work on code, each saved with its Save, and how many threads
+// may work at once, saved at the pick;
 // read only for a reader who doesn't configure it.
 
-import { Button, Field, Stack, TextArea } from "@earendil-works/elanor-react";
+import { Button, Field, Input, Stack, TextArea } from "@earendil-works/elanor-react";
 import {
 	type Access,
 	ErrorLine,
@@ -16,11 +17,11 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
 import styles from "./app.module.css";
-import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX } from "./contract.ts";
+import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, SETUP_MAX, type WorkShown } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** What the part reads. */
-export const SETTINGS_READ = ["goal", "limit"] as const;
+export const SETTINGS_READ = ["goal", "limit", "work"] as const;
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -34,8 +35,8 @@ export function CoordinatorSettings({
 	readOnly,
 }: ThingSettingsProps<typeof CoordinatorKind, typeof SETTINGS_READ>) {
 	const { t } = useMessages(messages);
-	const { goal, limit } = held.data;
-	if (goal === null || limit === null)
+	const { goal, limit, work } = held.data;
+	if (goal === null || limit === null || work === null)
 		return <RowNote data={{ "data-coordinator-settings": "" }}>{t("guestNote")}</RowNote>;
 	const configure = readOnly ? undefined : held.can.configure;
 	if (configure === undefined)
@@ -43,12 +44,16 @@ export function CoordinatorSettings({
 			<RowList data={{ "data-coordinator-settings": "" }}>
 				<TextRow empty={t("goalNone")} text={goal} whole />
 				<ValueRow label={t("limit")} value={`${limit}`} />
+				<ValueRow label={t("workBase")} value={work.base === "" ? t("workBaseNone") : work.base} />
+				<ValueRow label={t("workPrefix")} value={work.prefix} />
+				<TextRow empty={t("workSetupNone")} text={work.setup} whole />
 			</RowList>
 		);
 	return (
 		<Stack align="stretch" data-coordinator-settings="" gap="medium">
 			<GoalField configure={configure} goal={goal} />
 			<LimitPick configure={configure} limit={limit} />
+			<WorkFields configure={configure} work={work} />
 		</Stack>
 	);
 }
@@ -85,6 +90,54 @@ function GoalField({ goal, configure }: { readonly goal: string; readonly config
 		</div>
 	);
 }
+
+/** How threads work on code, saved together; what is typed stays until then, also when a save is refused. */
+function WorkFields({ work, configure }: { readonly work: WorkShown; readonly configure: Configure }) {
+	const { t } = useMessages(messages);
+	const action = useAction(configure);
+	const [draft, setDraft] = useState<Partial<Record<WorkField, string>>>({});
+	const now = { ...work, ...draft };
+	const changed = WORK_FIELDS.some((field) => now[field].trim() !== work[field]);
+	const save = async () => {
+		// Nothing typed: the command is saved again for the machine threads work on now.
+		const all = changed ? draft : { setup: work.setup };
+		const typed = Object.fromEntries(Object.entries(all).map(([field, text]) => [field, text.trim()]));
+		const saved = await action.run((ctx) => configure.setWork(typed, ctx));
+		if (saved.kind === "done") setDraft((later) => (later === draft ? {} : later));
+	};
+	const typing = (field: WorkField) => ({
+		"data-coordinator-work": field,
+		onValueChange: (text: string) => setDraft((before) => ({ ...before, [field]: text })),
+		value: now[field],
+	});
+	return (
+		<div className={styles.goalField}>
+			<Field.Root>
+				<Field.Label>{t("workBase")}</Field.Label>
+				<Input {...typing("base")} placeholder={t("workBaseNone")} />
+				<Field.Description>{t("workBaseUse")}</Field.Description>
+			</Field.Root>
+			<Field.Root>
+				<Field.Label>{t("workPrefix")}</Field.Label>
+				<Input {...typing("prefix")} />
+			</Field.Root>
+			<Field.Root>
+				<Field.Label>{t("workSetup")}</Field.Label>
+				<TextArea {...typing("setup")} maxLength={SETUP_MAX} placeholder="npm ci" rows={2} />
+				<Field.Description>{t(work.setupOff ? "workSetupOff" : "workSetupUse")}</Field.Description>
+			</Field.Root>
+			<ErrorLine text={action.error} />
+			{changed || work.setupOff ? (
+				<Button data-coordinator-work-save="" onClick={() => void save()} pending={action.pending}>
+					{t("save")}
+				</Button>
+			) : null}
+		</div>
+	);
+}
+
+const WORK_FIELDS = ["base", "prefix", "setup"] as const;
+type WorkField = (typeof WORK_FIELDS)[number];
 
 /** How many threads may work at once. */
 function LimitPick({ limit, configure }: { readonly limit: number; readonly configure: Configure }) {

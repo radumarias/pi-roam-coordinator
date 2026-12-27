@@ -20,7 +20,8 @@ import {
 import { reasonOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useRef } from "react";
 import styles from "./app.module.css";
-import type { CoordinatorKind } from "./contract.ts";
+import type { CoordinatorKind, ThreadFolder } from "./contract.ts";
+import { KeptFolders } from "./folders.tsx";
 import { GROUPS, type Group, type Thread } from "./groups.ts";
 import { HoldState } from "./hold-state.tsx";
 import { messages } from "./messages.ts";
@@ -34,17 +35,20 @@ export type Resolve = Access<typeof CoordinatorKind.contract, "mark">;
 /** The overview of `workspace`'s `threads` (see the file's head). */
 export function Overview({
 	threads,
+	folders,
 	workspace,
 	resolve,
 }: {
 	readonly threads: ThreadsHeld;
+	/** The threads' own folders: the ones kept show under the threads. */
+	readonly folders: readonly ThreadFolder[];
 	readonly workspace: WorkspaceId;
 	/** What a reader who may resolve does it with. */
 	readonly resolve: Resolve | undefined;
 }) {
 	const { t } = useMessages(messages);
 	if (threads.kind !== "ready") return <HoldState hold={threads} />;
-	if (threads.count === 0)
+	if (threads.count === 0 && !folders.some(({ state }) => state === "kept"))
 		return (
 			<EmptyState.Root data-coordinator-no-threads="">
 				<EmptyState.Body>
@@ -82,6 +86,7 @@ export function Overview({
 					</section>
 				);
 			})}
+			<KeptFolders folders={folders} />
 		</div>
 	);
 }
@@ -146,7 +151,8 @@ function Row({
 	// A person's Stop: its mark says nothing of it. The summary is an open map, so its run is compared as a value.
 	const stopped = thread.status.summary?.run === "stopped";
 	// A question someone else is to answer: the reader's own stands under the row.
-	const state = thread.asking && thread.requests.length === 0 ? "waitsForAnswer" : stopped ? "stopped" : undefined;
+	const waits = thread.asking && thread.requests.length === 0;
+	const state = thread.preparing ? "preparing" : waits ? "waitsForAnswer" : stopped ? "stopped" : undefined;
 	return (
 		<div className={styles.thread} data-coordinator-thread-row={thread.session}>
 			<a
@@ -174,7 +180,11 @@ function Row({
 					</span>
 					{state !== undefined || thread.line !== "" ? (
 						<span className={styles.line}>
-							{state === undefined ? null : <span data-coordinator-state={state}>{t(state)}</span>}
+							{state === undefined ? null : (
+								<span data-coordinator-state={state}>
+									{t(state === "preparing" ? "preparingFolder" : state)}
+								</span>
+							)}
 							{thread.line === "" ? null : <span>{thread.line}</span>}
 						</span>
 					) : null}

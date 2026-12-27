@@ -7,8 +7,19 @@
 // work for their session's main agent. One someone made Private is told where it is; its reports wait until it is shared. Every
 // session whose place allows it gets the tool that makes a coordinator (`make-tool.ts`).
 
-import { agentKind, agentTool, defineFacet, sessionOf, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
-import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import {
+	agentKind,
+	agentTool,
+	type Ctx,
+	defineFacet,
+	isChordError,
+	type PiRoamPrincipal,
+	sessionOf,
+	until,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { type ConversationKey, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { chord, GenerationTask, hook, type PromptSection, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
 	againAll,
@@ -24,10 +35,11 @@ import {
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
-import { runEnded } from "./run-end.ts";
+import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, noteTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
+import { needsFolder } from "./work.ts";
 
 type HeldCoordinator = HeldThing<typeof CoordinatorKind>;
 
@@ -46,18 +58,26 @@ const QUESTIONS_MAX = 50;
 export default defineFacet((host, self) => {
 	/** Runs are told in the order they ended. */
 	const turns = new Turns();
-	/** The whole arguments of the calls that asked a person something, by the call: the history cuts long ones. */
-	const questions = new Map<string, string>();
-	const whole = (call: string) => questions.get(call);
-	serveThreadMessages(host, whole);
+	/** The calls that asked a person something, by their ids: the history cuts long ones, and may have them late. */
+	const questions = new Map<string, AskCall>();
+	serveThreadMessages(host, (call) => questions.get(call)?.args);
 	const asked = hook(ToolTask, {
 		beforeTool: (call) => {
 			if (call.name !== ASK) return undefined;
-			questions.set(call.id, JSON.stringify(call.arguments));
+			questions.set(call.id, { args: JSON.stringify(call.arguments) });
 			for (const oldest of questions.keys()) if (questions.size > QUESTIONS_MAX) questions.delete(oldest);
 			return undefined;
 		},
+		afterTool: (call, { structuredOutput }) => {
+			const asked = questions.get(call.id);
+			// Cast: the ask tool answers with the request it raised; a refused call with nothing.
+			const { request } = (structuredOutput ?? {}) as { readonly request?: string };
+			if (asked !== undefined && request !== undefined) questions.set(call.id, { ...asked, request });
+			return undefined;
+		},
 	});
+	/** The conversations that have the folder in the run under way: asked once each, before the first tool. */
+	const folder: Ready = new Map();
 	let here: SessionObjects["here"] | undefined;
 	switchedTools(self, CoordinatorToolsKind, [makeTool(() => here)], COORDINATORS);
 	switchesTools(self, CoordinatorToolsKind, {
@@ -75,17 +95,29 @@ export default defineFacet((host, self) => {
 		const held = things.at(-1);
 		return held === undefined || held.depth !== 1
 			? {}
-			: partOf(held, objects, asked, ending(held, objects, whole, turns));
+			: partOf(
+					held,
+					objects,
+					[asked, readying(held, objects, folder)],
+					ending(held, objects, questions, turns, folder),
+				);
 	});
 });
+
+/** Where a conversation works: where it was moved, else its session's main one, else where the session began. */
+async function workedIn(conversation: ConversationKey, { agent }: SessionObjects, ctx: Ctx<PiRoamPrincipal>) {
+	const { rows } = await until(agent.settings, () => true, ctx);
+	const own = (key: ConversationKey | null) => rows.find((row) => row.conversation === key)?.location;
+	return own(conversation) ?? own(agent.main.value) ?? agent.location.value;
+}
 
 type Hook = NonNullable<HarnessPart["hooks"]>[number];
 
 /**
- * What a session right below the Coordinator `held` gets, by its role there; `asked` remembers a thread's questions,
- * `ending` tells of its runs.
+ * What a session right below the Coordinator `held` gets, by its role there; `before` are a thread's hooks on its tools
+ * (its questions remembered, its folder seen to), `ending` tells of its runs.
  */
-function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Hook, ending: Hook): HarnessPart {
+function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], ending: Hook): HarnessPart {
 	const session = withTicks(held.ref, "read")?.session;
 	// Not read yet, or taken away: nothing until the grant gives it.
 	if (session === undefined) return {};
@@ -100,7 +132,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Hook, end
 			return { again };
 		case "private":
 			// Its runs too: the coordinator hears of them once the session is shared again.
-			return { again, prompt: [sectionOf(held, objects)], hooks: [asked, ending] };
+			return { again, prompt: [sectionOf(held, objects)], hooks: [...before, ending] };
 		case "coordinator":
 			return {
 				again,
@@ -115,7 +147,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Hook, end
 				description: "The workspace's coordinator: note in one line where your work stands.",
 				tools: [noteTool(held.thing)],
 				prompt: [sectionOf(held, objects)],
-				hooks: [asked, ending],
+				hooks: [...before, ending],
 			};
 	}
 }
@@ -154,17 +186,52 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 	};
 }
 
+/** What is known of the folder, by conversation: a subagent may go on after the main one's run. */
+type Ready = Map<string, Promise<string>>;
+
+/**
+ * Has a thread's own folder there before a tool works in it: it may have been taken away since the last run. A tool that
+ * can't have it is refused with why; those that need none aren't, so its thread can still say so and ask.
+ */
+function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready): Hook {
+	return hook(ToolTask, {
+		beforeTool: async ({ name }, api, context) => {
+			if (!needsFolder(name)) return undefined;
+			const conversation = String(api.conversationId);
+			const asked =
+				folder.get(conversation) ??
+				chord(async (ctx) => {
+					const coordinator = await getThingWith(CoordinatorKind, held.thing, "report", ctx);
+					return coordinator.ready({ at: await workedIn(conversationKey(api.conversationId), objects, ctx) }, ctx);
+				}, context);
+			folder.set(conversation, asked);
+			try {
+				const news = await asked;
+				if (news === "") return undefined;
+				folder.set(conversation, Promise.resolve(""));
+				return { block: `${news}\n\nNothing was run yet: call it again.` };
+			} catch (error) {
+				folder.delete(conversation);
+				if (isChordError(error, "forbidden")) return undefined;
+				throw error;
+			}
+		},
+	});
+}
+
 /** Tells the server of each run of the session's main conversation as it ends. */
 function ending(
 	held: HeldCoordinator,
 	objects: SessionObjects,
-	whole: (call: string) => string | undefined,
+	questions: ReadonlyMap<string, AskCall>,
 	turns: Turns,
+	folder: Ready,
 ): Hook {
 	return hook(GenerationTask, {
 		onRunEnd: async (end, api, context) => {
 			if (!isMain(api.conversationId, objects)) return;
-			const reading = runEnded(end, api, whole, context);
+			folder.clear();
+			const reading = runEnded(end, api, questions, context);
 			await turns.in("ended", async () => {
 				const run = await reading;
 				if (run === undefined) return;

@@ -25,6 +25,7 @@ import { type ReactNode, useMemo } from "react";
 import styles from "./app.module.css";
 import { ContextTab } from "./context.tsx";
 import type { CoordinatorKind } from "./contract.ts";
+import { Branch } from "./folders.tsx";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
 import { Overview } from "./overview.tsx";
@@ -34,7 +35,7 @@ import { type ThreadActs, ThreadHead } from "./thread-head.tsx";
 import type { ThreadsHeld } from "./threads-held.ts";
 
 /** What the app reads of the Coordinator. */
-export const COORDINATOR_READ = ["goal", "session", "threads"] as const;
+export const COORDINATOR_READ = ["goal", "session", "threads", "folders"] as const;
 
 /** The Coordinator as the app holds it. */
 export type CoordinatorHeld = Held<typeof CoordinatorKind.contract, typeof COORDINATOR_READ>;
@@ -96,7 +97,7 @@ function Lists({ workspace, held, threads, shown }: PanelProps) {
 	const list = context ? (
 		<ContextTab workspace={workspace} />
 	) : (
-		<Overview resolve={held.can.mark} threads={threads} workspace={workspace} />
+		<Overview folders={held.data.folders.rows} resolve={held.can.mark} threads={threads} workspace={workspace} />
 	);
 	if (narrow) return list;
 	const tab = context ? "context" : "threads";
@@ -239,6 +240,7 @@ function OpenedThread({ workspace, held, session }: PanelProps & { readonly sess
 		<ThreadHead.Provider value={acts}>
 			<div className={styles.frame} data-coordinator-thread={session}>
 				<ErrorLine text={action.error} />
+				<Branch folder={held.data.folders.rows.find((folder) => folder.session === session)} />
 				<SessionFrame session={session} />
 			</div>
 		</ThreadHead.Provider>

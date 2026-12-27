@@ -23,11 +23,13 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorApp } from "../contract.ts";
 import { coordinatorPlugin } from "../plugin.ts";
+import { testRepo } from "./repo.ts";
 import {
 	as,
 	coordinating,
 	coordinatorAnswering,
 	modelAnswering,
+	moving,
 	newSession,
 	notesOf,
 	pluginCopy,
@@ -249,6 +251,41 @@ describe("the app", () => {
 		await b.wait(shown("[data-coordinator-request]"));
 		await b.settled("[data-coordinator-request]");
 		await shot(b, "25-desktop-dark");
+	});
+
+	it("sets how threads work on code, and shows one made ready, its branch and a folder kept", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const repo = await testRepo(world.t.home);
+		const model = await modelAnswering(world, [callAnswer("bash", { command: "echo green > green.md" }), "Written."]);
+		const start = `return await ${TOOLS}start({ title: 'Green tea', brief: 'Write it', model: ${JSON.stringify(model)} });`;
+		const tea = await coordinatorAnswering(world, [script(start), "Started.", "Done."], { folder: repo.root });
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.click("[data-coordinator-goal-link]");
+		await b.wait(shown(`[data-coordinator-work="setup"]`));
+		await b.type(`[data-coordinator-work="setup"]`, "sleep 5");
+		await b.click("[data-coordinator-work-save]");
+		await b.wait(`document.querySelector("[data-coordinator-work-save]") === null`);
+		await b.settled("[data-coordinator-settings-screen]");
+		await shot(b, "51-work-settings");
+		await b.back();
+		await say(world, tea.session, "Write it");
+		await b.wait(shown(`[data-coordinator-group="working"] [data-coordinator-state="preparing"]`));
+		await shot(b, "52-preparing");
+		await b.wait(shown(`[data-coordinator-group="unread"] [data-coordinator-thread-row]`));
+		await b.click("[data-coordinator-thread-row] a");
+		await b.wait(shown("[data-coordinator-branch]"));
+		assert.match(await b.text("[data-coordinator-branch]"), /thread\/green-tea-/);
+		await b.settled("[data-composer]");
+		await shot(b, "53-branch");
+		const thread = (await sessionsIn(world, world.owner, tea.place, (names) => names.length === 2, "it")).get(
+			"Green tea",
+		)!;
+		await b.click("[data-coordinator-close]");
+		await moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: thread, archived: true }, ctx));
+		await b.wait(shown("[data-coordinator-kept]"));
+		assert.match(await b.text("[data-coordinator-kept]"), /Green tea[\s\S]*\.pi-coordinator/);
+		await shot(b, "54-kept");
 	});
 
 	const map = process.env.MAP_PLUGIN;

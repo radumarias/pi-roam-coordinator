@@ -131,7 +131,7 @@ function argsIn(details: unknown, toolCall: string): string | undefined {
  * A question's words with its choices from the arguments `args` of the call that asked it; of arguments the history
  * cut, as much of the question as there is.
  */
-function questionOf(args: string): Pick<Question, "text" | "cut"> {
+export function questionOf(args: string): Pick<Question, "text" | "cut"> {
 	try {
 		// Cast: checked by the ask tool before the call was made.
 		const { question, choices } = JSON.parse(args) as { readonly question: string; readonly choices?: string[] };

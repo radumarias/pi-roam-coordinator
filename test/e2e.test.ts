@@ -4,7 +4,9 @@
 // session coordinates, a Private session is nobody's business, and each role does what it may. One server per case.
 
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	agentTool,
@@ -26,6 +28,7 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace, type CoordinatorId, CoordinatorKind, CoordinatorToolsKind } from "../contract.ts";
+import { toolName } from "../tool-names.ts";
 import {
 	as,
 	coordinating,
@@ -113,6 +116,25 @@ describe("a coordinated workspace", () => {
 			rows.filter(({ rowHere }) => rowHere).map(({ party }) => party.kind),
 			["agent"],
 		);
+	});
+
+	it("hands work on: it may not write a file itself, a thread it calls for directly may", async () => {
+		const folder = await mkdtemp(join(tmpdir(), "coordinator-tea-"));
+		const path = join(folder, "green.md");
+		const write = (content: string) => callAnswer("write", { path, content });
+		const model = await modelAnswering(world, [write("By a thread"), "Written."]);
+		const brief = { title: "Green tea", brief: "Write the note.", model };
+		const tea = await coordinatorAnswering(
+			world,
+			// No script: the model is offered the tool itself, as it is those that write files.
+			[write("By itself"), callAnswer(toolName("start"), brief), "Started.", "Heard."],
+			{ folder },
+		);
+		await say(world, tea.session, "Write a note on green tea");
+		const said = await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
+		assert.match(said, /you change no files/i);
+		assert.equal(await readFile(path, "utf8"), "By a thread");
+		await rm(folder, { recursive: true });
 	});
 
 	it("keeps what people write in a thread there, and hears of a question answered", async () => {

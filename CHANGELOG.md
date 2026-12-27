@@ -19,6 +19,8 @@
 
 ### Changed
 
+- The coordinator hands work on more surely, also on a small model: it is offered the tools that start and tell threads
+  as directly as those that read files, it may not change files itself, and is told so once it looks things up for long.
 - A fork of [badlogic's Coordinator](https://github.com/badlogic/pi-roam-coordinator) 0.2.0 under its own name,
   `radumarias.coordinator`, shown as **Project coordinator**, so both can be installed in one Pi. Its
   coordinators are its own: it doesn't take over those of the other plugin, and the agents' tools begin with

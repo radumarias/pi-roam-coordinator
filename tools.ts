@@ -1,6 +1,8 @@
 // The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, resolve) and a thread's one
-// (note). Each is behind code mode in the Coordinator's namespace, only in the main conversation, and opens the
-// Coordinator for its call as the agents; the server decides who may do what.
+// (note). Each is only in the main conversation and opens the Coordinator for its call as the agents; the server decides
+// who may do what. Those that hand work out (start, tell) are offered to the model itself, as the tools that read and
+// write files are: what it had to look up first was passed over for those. The rest is behind code mode in the
+// Coordinator's namespace.
 
 import { bool, type Ctx, int, obj, opt, type PiRoamPrincipal, SessionId, str } from "@earendil-works/pi-roam/v1";
 import { ControlAnswer } from "@earendil-works/pi-roam/v1/sessions";
@@ -52,6 +54,7 @@ function start(coordinator: CoordinatorId) {
 			"itself when its run ends. While as many threads work as the workspace allows, it waits in the queue and starts by itself: then the answer is `{ queued: { id, before } }`, `before` how much goes first. Else `{ thread, branch }`, `branch` its own where it gets one.",
 		parameters: obj(Brief),
 		structuredOutputSchema: Started,
+		direct: true,
 		scope: "main",
 		execute: async (args, _api, context) =>
 			answered(await chord(async (ctx) => (await coordinating(coordinator, ctx)).start(args, ctx), context)),
@@ -68,6 +71,7 @@ function tell(coordinator: CoordinatorId) {
 			"then the answer is `{ queued: { id, before } }`, else `{}`.",
 		parameters: obj({ thread: SessionId, message: str({ min: 1, max: 100_000 }), steer: opt(bool()) }),
 		structuredOutputSchema: Told,
+		direct: true,
 		scope: "main",
 		execute: async (args, _api, context) =>
 			answered(await chord(async (ctx) => (await coordinating(coordinator, ctx)).tell(args, ctx), context)),

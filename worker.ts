@@ -34,6 +34,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
+import { OwnWork } from "./own-work.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
@@ -78,6 +79,8 @@ export default defineFacet((host, self) => {
 	});
 	/** The conversations that have the folder in the run under way: asked once each, before the first tool. */
 	const folder: Ready = new Map();
+	/** What the coordinator did itself in the run under way. */
+	const own = new OwnWork();
 	let here: SessionObjects["here"] | undefined;
 	switchedTools(self, CoordinatorToolsKind, [makeTool(() => here)], COORDINATORS);
 	switchesTools(self, CoordinatorToolsKind, {
@@ -98,8 +101,11 @@ export default defineFacet((host, self) => {
 			: partOf(
 					held,
 					objects,
-					[asked, readying(held, objects, folder)],
-					ending(held, objects, questions, turns, folder),
+					{ coordinator: [handingOn(objects, own)], thread: [asked, readying(held, objects, folder)] },
+					ending(held, objects, questions, turns, () => {
+						folder.clear();
+						own.ended();
+					}),
 				);
 	});
 });
@@ -112,12 +118,14 @@ async function workedIn(conversation: ConversationKey, { agent }: SessionObjects
 }
 
 type Hook = NonNullable<HarnessPart["hooks"]>[number];
+type Before = { readonly coordinator: Hook[]; readonly thread: Hook[] };
 
 /**
- * What a session right below the Coordinator `held` gets, by its role there; `before` are a thread's hooks on its tools
- * (its questions remembered, its folder seen to), `ending` tells of its runs.
+ * What a session right below the Coordinator `held` gets, by its role there; `before` are the hooks on its tools: a
+ * thread's (its questions remembered, its folder seen to) and the coordinator's (work is handed on). `ending` tells of
+ * its runs.
  */
-function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], ending: Hook): HarnessPart {
+function partOf(held: HeldCoordinator, objects: SessionObjects, before: Before, ending: Hook): HarnessPart {
 	const session = withTicks(held.ref, "read")?.session;
 	// Not read yet, or taken away: nothing until the grant gives it.
 	if (session === undefined) return {};
@@ -132,7 +140,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 			return { again };
 		case "private":
 			// Its runs too: the coordinator hears of them once the session is shared again.
-			return { again, prompt: [sectionOf(held, objects)], hooks: [...before, ending] };
+			return { again, prompt: [sectionOf(held, objects)], hooks: [...before.thread, ending] };
 		case "coordinator":
 			return {
 				again,
@@ -140,7 +148,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room.",
 				tools: coordinatorTools(held.thing),
 				prompt: [sectionOf(held, objects)],
-				hooks: [ending],
+				hooks: [...before.coordinator, ending],
 			};
 		case "thread":
 			return {
@@ -148,7 +156,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 				description: "The workspace's coordinator: note in one line where your work stands.",
 				tools: [noteTool(held.thing)],
 				prompt: [sectionOf(held, objects)],
-				hooks: [...before, ending],
+				hooks: [...before.thread, ending],
 			};
 	}
 }
@@ -220,18 +228,28 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 	});
 }
 
-/** Tells the server of each run of the session's main conversation as it ends. */
+/** Has the coordinator hand work on instead of doing it (see `own-work.ts`). */
+function handingOn(objects: SessionObjects, own: OwnWork): Hook {
+	return hook(ToolTask, {
+		beforeTool: ({ id, name }, api) => {
+			const why = own.held({ call: id, name, isMain: isMain(api.conversationId, objects) });
+			return why === undefined ? undefined : { block: why };
+		},
+	});
+}
+
+/** Tells the server of each run of the session's main conversation as it ends; `ended` before that. */
 function ending(
 	held: HeldCoordinator,
 	objects: SessionObjects,
 	questions: ReadonlyMap<string, AskCall>,
 	turns: Turns,
-	folder: Ready,
+	ended: () => void,
 ): Hook {
 	return hook(GenerationTask, {
 		onRunEnd: async (end, api, context) => {
 			if (!isMain(api.conversationId, objects)) return;
-			folder.clear();
+			ended();
 			const reading = runEnded(end, api, questions, context);
 			await turns.in("ended", async () => {
 				const run = await reading;

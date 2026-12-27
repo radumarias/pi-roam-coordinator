@@ -6,7 +6,7 @@ import { epochOf, sessionOf } from "@earendil-works/pi-roam/v1";
 import { ReadAt } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { markOf } from "@earendil-works/pi-roam/v1/web/sessions";
-import type { FolderState } from "../contract.ts";
+import type { FolderState, PullState } from "../contract.ts";
 import { groupThreads, QUIET_MS, type ThreadRow } from "../groups.ts";
 
 const NOW = 100 * QUIET_MS;
@@ -26,7 +26,12 @@ function row(name: string, over: Partial<ThreadRow["status"]> & { readonly age?:
 /** The names in each group that has any, `resolved` and `asking` naming the threads marked so or with a request. */
 function grouped(
 	rows: readonly ThreadRow[],
-	{ resolved = [] as string[], asking = [] as string[], folders = {} as Record<string, FolderState> } = {},
+	{
+		resolved = [] as string[],
+		asking = [] as string[],
+		folders = {} as Record<string, FolderState>,
+		pulls = {} as Record<string, PullState>,
+	} = {},
 ) {
 	const of = (names: readonly string[]) =>
 		rows.filter(({ name }) => names.includes(name)).map(({ session }) => session);
@@ -37,6 +42,19 @@ function grouped(
 		notes: new Map(notes),
 		requests: new Map(of(asking).map((session) => [session, ["a request"]])),
 		folders: new Map(rows.flatMap(({ name, session }) => (folders[name] ? [[session, folders[name]]] : []))),
+		pulls: new Map(
+			rows.flatMap(({ name, session }) => {
+				const state = pulls[name];
+				return state === undefined
+					? []
+					: [
+							[
+								session,
+								{ session, number: 1, url: "https://github.com/ann/tea/pull/1", title: "", state, failed: 0 },
+							],
+						];
+			}),
+		),
 		markOf,
 		// The marks are an open map: this one is a number.
 		readAt: (status) => status.marks[ReadAt.name] as number | undefined,
@@ -68,6 +86,49 @@ describe("the overview's groups", () => {
 			waiting: ["broken"],
 			working: ["goes on"],
 			resolved: ["done"],
+		});
+	});
+
+	it("puts one with an open pull request where it is read, or lands, a draft where it would be without", () => {
+		const open = ["running", "failed", "conflict", "changes", "approved", "open"] as const;
+		const pulls = { ...Object.fromEntries(open.map((state) => [state, state])), landing: "landing" } as const;
+		const rows = [...open, "landing"].map((name) => row(name));
+		assert.deepEqual(grouped(rows, { pulls }), { ready: open, landing: ["landing"] });
+		const others = { draft: "draft", merged: "merged", closed: "closed" } as const;
+		assert.deepEqual(
+			grouped(
+				Object.keys(others).map((name) => row(name)),
+				{ pulls: others },
+			),
+			{
+				idle: ["draft", "merged", "closed"],
+			},
+		);
+	});
+
+	it("puts a question, work, being resolved and a failure before a pull request", () => {
+		const rows = [
+			row("asks"),
+			row("works", { attention: "working" }),
+			row("done"),
+			row("failed", { attention: "failed" }),
+		];
+		const pulls = { asks: "open", works: "open", done: "landing", failed: "approved" } as const;
+		assert.deepEqual(grouped(rows, { asking: ["asks"], resolved: ["done"], pulls }), {
+			waiting: ["asks", "failed"],
+			working: ["works"],
+			resolved: ["done"],
+		});
+	});
+
+	it("never resolves one with an open pull request for being quiet", () => {
+		const names = ["open", "draft", "landing", "merged", "closed"] as const;
+		const rows = names.map((name) => row(name, { age: QUIET_MS + 1 }));
+		assert.deepEqual(grouped(rows, { pulls: Object.fromEntries(names.map((name) => [name, name])) }), {
+			ready: ["open"],
+			landing: ["landing"],
+			idle: ["draft"],
+			resolved: ["merged", "closed"],
 		});
 	});
 
@@ -123,6 +184,7 @@ describe("the overview's groups", () => {
 			),
 			requests: new Map(),
 			folders: new Map(),
+			pulls: new Map(),
 			markOf,
 			readAt: () => 5,
 			now: NOW,

@@ -8,10 +8,16 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	addFolder,
+	addressesOf,
+	atRemote,
 	baseOf,
+	beganAt,
 	branchAt,
 	fetched,
+	goesOn,
 	isFolderOf,
+	isTaken,
+	pushedAs,
 	type Run,
 	remoteOf,
 	removeFolder,
@@ -175,6 +181,174 @@ describe("the branch a thread starts from", () => {
 		assert.equal(await fetched(run, run, repo.root, "origin", ""), "away");
 		assert.equal(await baseOf(run, repo.root, ""), "origin/main");
 	});
+});
+
+describe("where a branch is pushed", () => {
+	const at = async (name: string) => {
+		const [{ remote }] = await pushedAs(run, repo.root, [name]);
+		return addressesOf(run, repo.root, remote);
+	};
+
+	it("is the remote set for it, else the one work goes to, by the address people wrote and what git makes of it", async () => {
+		await git(repo.root, "branch", "--no-track", "green");
+		assert.deepEqual(await at("green"), [repo.origin, repo.origin]);
+		await git(repo.root, "remote", "add", "mine", "short:ann/tea.git");
+		await git(repo.root, "config", "url.https://github.com/.insteadOf", "short:");
+		await git(repo.root, "config", "branch.green.pushRemote", "mine");
+		assert.deepEqual(await at("green"), ["https://github.com/ann/tea.git", "short:ann/tea.git"]);
+		// Where someone's copy is no remote here, `gh pr checkout` sets its address itself.
+		await git(repo.root, "config", "branch.green.pushRemote", "short:bob/tea.git");
+		assert.deepEqual(await at("green"), ["https://github.com/bob/tea.git", "short:bob/tea.git"]);
+		await git(repo.root, "config", "branch.green.pushRemote", ".");
+		assert.equal((await pushedAs(run, repo.root, ["green"]))[0]!.remote, "");
+		assert.deepEqual(await at("green"), [repo.origin, repo.origin]);
+		await git(repo.root, "remote", "remove", "mine");
+		await git(repo.root, "remote", "remove", "origin");
+		assert.deepEqual(await at("green"), []);
+	});
+
+	it("has the name it was pushed as beside its own, also for one that isn't here any more", async () => {
+		await git(repo.root, "branch", "--no-track", "green");
+		await git(repo.root, "branch", "--no-track", "gone/tea");
+		await git(repo.root, "push", "-q", "-u", "origin", "green:feature/tea");
+		assert.deepEqual(await pushedAs(run, repo.root, ["green", "gone"]), [
+			{ name: "green", remote: "origin", heads: ["green", "feature/tea"] },
+			{ name: "gone", remote: "", heads: ["gone"] },
+		]);
+	});
+
+	it("is also where it was pushed beside the remote it follows, as to a copy of one's own", async () => {
+		await git(repo.root, "remote", "add", "fork", repo.origin);
+		await git(repo.root, "checkout", "-q", "-b", "green", "origin/main");
+		await git(repo.root, "push", "-q", "fork", "HEAD");
+		// One got from there wasn't pushed from here.
+		await git(repo.origin, "branch", "theirs", "main");
+		await git(repo.root, "fetch", "-q", "fork");
+		assert.deepEqual(await pushedAs(run, repo.root, ["green", "theirs"]), [
+			{ name: "green", remote: "origin", heads: ["green", "main"] },
+			{ name: "green", remote: "fork", heads: ["green"] },
+			{ name: "theirs", remote: "", heads: ["theirs"] },
+		]);
+	});
+
+	it("is someone else's where it was taken over from a remote, not where it was begun here", async () => {
+		const theirs = (name: string, head = name) => isTaken(run, repo.root, { name, remote: "", since: 0 }, head);
+		for (const name of ["ann/other", "ann/more"]) await git(repo.origin, "branch", name, "main");
+		await git(repo.root, "fetch", "-q");
+		await git(repo.root, "checkout", "-q", "-b", "green");
+		await git(repo.root, "checkout", "-q", "ann/other");
+		await git(repo.root, "checkout", "-q", "-b", "next");
+		await git(repo.root, "checkout", "-q", "-b", "mine", "origin/ann/more");
+		await git(repo.root, "fetch", "-q", "origin", "refs/heads/ann/more:refs/heads/fetched");
+		assert.deepEqual(await Promise.all([theirs("green"), theirs("next"), theirs("mine")]), [false, false, false]);
+		// One here may end in the same words.
+		await git(repo.root, "branch", "--no-track", "thread/tea", "main");
+		await git(repo.root, "branch", "tea", "thread/tea");
+		assert.equal(await theirs("tea"), false);
+		// `mine` goes on from someone's work under a name of its own; what it follows is theirs still.
+		assert.deepEqual(
+			await Promise.all([theirs("ann/other"), theirs("fetched"), theirs("mine", "ann/more"), theirs("gone")]),
+			[true, true, true, true],
+		);
+		await git(repo.root, "fetch", "-q", "origin", "ann/more");
+		await git(repo.root, "checkout", "-q", "-b", "looked", "FETCH_HEAD");
+		assert.equal(await theirs("looked"), true);
+	});
+
+	it("is its own under another name only where it was first pushed from here", async () => {
+		const theirs = (head: string) => isTaken(run, repo.root, { name: "green", remote: "origin", since: 0 }, head);
+		await git(repo.origin, "branch", "develop", "main");
+		await git(repo.root, "fetch", "-q");
+		await git(repo.root, "checkout", "-q", "-b", "green");
+		await git(repo.root, "push", "-q", "origin", "HEAD:feature/tea");
+		// What a branch merely follows, also once it was pushed to from here.
+		await git(repo.root, "branch", "-q", "-u", "origin/develop");
+		await commit(repo.root, "more.md", "More\n");
+		await git(repo.root, "push", "-q", "origin", "HEAD:develop");
+		assert.deepEqual(await Promise.all([theirs("feature/tea"), theirs("develop"), theirs("nowhere")]), [
+			false,
+			true,
+			true,
+		]);
+	});
+});
+
+it("is someone else's where it was begun, or pushed, before the thread's own branch was", async () => {
+	await git(repo.root, "branch", "--no-track", "feature", "main");
+	await git(repo.root, "push", "-q", "origin", "main:shared");
+	// Git's log counts in seconds.
+	await new Promise((done) => setTimeout(done, 1_100));
+	await git(repo.root, "checkout", "-q", "--no-track", "-b", "thread/green", "main");
+	await git(repo.root, "branch", "--no-track", "better");
+	await git(repo.root, "push", "-q", "origin", "main:mine");
+	const taken = async (name: string, head = name) => {
+		const since = await beganAt(run, repo.root, "thread/green");
+		return isTaken(run, repo.root, { name, remote: "origin", since }, head);
+	};
+	assert.deepEqual(
+		await Promise.all([taken("feature"), taken("better", "shared"), taken("better"), taken("better", "mine")]),
+		[true, true, false, false],
+	);
+	// Its own branch gone, there is nothing to go by but how each began.
+	await git(repo.root, "checkout", "-q", "better");
+	await git(repo.root, "branch", "-q", "-D", "thread/green");
+	assert.equal(await taken("feature"), false);
+});
+
+it("goes on from a merged pull request with commits that neither that nor what it began at has", async () => {
+	await git(repo.root, "checkout", "-q", "--no-track", "-b", "green", "origin/main");
+	await commit(repo.root, "green.md", "Green\n");
+	const merged = await git(repo.root, "rev-parse", "HEAD");
+	const goes = (name = "green", commit = merged, base = "origin/main") =>
+		goesOn(run, repo.root, name, { commit, remote: "", head: "green", base });
+	assert.equal(await goes(), false);
+	// The same work, brought up to what is new at the base.
+	await git(repo.root, "branch", "-q", "behind", "green~1");
+	assert.equal(await goes("behind"), false);
+	await commit(repo.root, "more.md", "More\n");
+	assert.equal(await goes(), true);
+	assert.equal(await goes("gone"), false);
+	// Someone added to it at GitHub: what was pushed of it from here is in it. Without that, nobody can tell.
+	const elsewhere = "0123456789012345678901234567890123456789";
+	assert.equal(await goes("green", elsewhere), true);
+	await git(repo.root, "push", "-q", "origin", "green");
+	assert.equal(await goes("green", elsewhere), false);
+	await commit(repo.root, "still.md", "Still more\n");
+	assert.equal(await goes("green", elsewhere), true);
+	// What it began at was deleted there.
+	assert.deepEqual(
+		[await goes("green", elsewhere, "origin/gone"), await goes("green", "green", "origin/gone")],
+		[true, false],
+	);
+	await git(repo.root, "push", "-q", "origin", "green:main");
+	assert.equal(await goes(), false);
+	const slow: Run = async (argv, cwd) =>
+		argv.includes("rev-list") ? { code: -1, out: "", err: "took too long" } : run(argv, cwd);
+	const pull = { commit: merged, remote: "", head: "green", base: "origin/main" };
+	await assert.rejects(goesOn(slow, repo.root, "green", pull), /took too long/);
+});
+
+it("says no word of where branches are pushed when git was cut off: that is no answer", async () => {
+	const slow =
+		(what: string): Run =>
+		async (argv, cwd) =>
+			argv.includes(what) ? { code: -1, out: "", err: "took too long" } : run(argv, cwd);
+	await assert.rejects(addressesOf(slow("get-url"), repo.root, "origin"), /took too long/);
+	await assert.rejects(addressesOf(slow("--get"), repo.root, "origin"), /took too long/);
+	await assert.rejects(pushedAs(slow("for-each-ref"), repo.root, ["main"]), /took too long/);
+	await assert.rejects(
+		isTaken(slow("reflog"), repo.root, { name: "main", remote: "", since: 0 }, "main"),
+		/took too long/,
+	);
+	await assert.rejects(branchAt(slow("symbolic-ref"), repo.root, repo.root), /took too long/);
+});
+
+it("names what a branch began at as its remote does, and nothing for one that is only here", async () => {
+	assert.equal(await atRemote(run, repo.root, "origin/main"), "main");
+	assert.equal(await atRemote(run, repo.root, "main"), "");
+	// By hand: git 2.56 makes no remote whose name begins as another's does, but works with one there is.
+	await git(repo.root, "config", "remote.origin/more.url", repo.origin);
+	assert.equal(await atRemote(run, repo.root, "origin/more/feature/tea"), "feature/tea");
 });
 
 describe("a thread's folder", () => {

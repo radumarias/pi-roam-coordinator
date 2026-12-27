@@ -27,6 +27,7 @@ import {
 	type ThingId,
 	union,
 	viewer,
+	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
 import { Location, ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
@@ -99,6 +100,36 @@ export const ThreadFolder = obj({
 /** A thread's own branch and folder (see `ThreadFolder`). */
 export type ThreadFolder = Static<typeof ThreadFolder>;
 
+/**
+ * How a thread's pull request stands, the one thing that matters most: `merged` or `closed`; `landing` (in the merge
+ * queue, or merged by itself once its checks pass); a `draft`; what someone has to see to (`conflict`, checks that
+ * `failed`, `changes` a reviewer wants); checks `running`; `approved`; else `open`.
+ */
+export const PullState = oneOf(
+	"merged",
+	"closed",
+	"landing",
+	"draft",
+	"conflict",
+	"failed",
+	"changes",
+	"running",
+	"approved",
+	"open",
+);
+
+/** How a thread's pull request stands (see `PullState`). */
+export type PullState = Static<typeof PullState>;
+
+/** What is known of a pull request, `failed` how many of its checks did. */
+export const PullFacts = { number: int(), url: str(), title: str(), state: PullState, failed: int() };
+
+/** The pull request of a thread's own branch (see `PullFacts`). */
+export const ThreadPull = obj({ session: SessionId, ...PullFacts });
+
+/** The pull request of a thread's own branch (see `ThreadPull`). */
+export type ThreadPull = Static<typeof ThreadPull>;
+
 const RefText = str({ max: 200 });
 
 /** The longest command that sets a thread's folder up. */
@@ -113,8 +144,17 @@ export const WorkSettings = obj({ base: RefText, prefix: RefText, setup: str({ m
 /** How threads work on code (see `WorkSettings`). */
 export type WorkSettings = Static<typeof WorkSettings>;
 
-/** What the settings show; `setupOff`: the set-up command was set for another machine, and runs once saved again. */
-export const WorkShown = obj({ base: str(), prefix: str(), setup: str(), setupOff: bool() });
+/**
+ * What the settings show; `setupOff`: the set-up command was set for another machine, and runs once saved again.
+ * `drafts`: threads open their pull requests as drafts.
+ */
+export const WorkShown = obj({
+	base: str(),
+	prefix: str(),
+	setup: str(),
+	setupOff: bool(),
+	drafts: bool(),
+});
 
 /** How threads work on code as the settings show it (see `WorkShown`). */
 export type WorkShown = Static<typeof WorkShown>;
@@ -127,6 +167,8 @@ export const ThreadLook = obj({
 	line: str(),
 	/** Its own branch, where it has one. */
 	branch: opt(str()),
+	/** The pull request of that. */
+	pull: opt(obj({ number: int(), url: str(), state: PullState })),
 	resolved: bool(),
 	startedBy: oneOf("coordinator", "person"),
 	lastActivityAt: EpochMs,
@@ -220,6 +262,13 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		work: union([WorkShown, nul()]),
 		/** The threads' own folders: those of threads the caller sees, and of ones archived since. */
 		folders: listOf(ThreadFolder),
+		/** The pull requests of threads the caller sees. */
+		pulls: listOf(ThreadPull),
+		/**
+		 * What keeps GitHub's command `gh` from telling of the pull requests of threads the caller sees: `missing` or
+		 * `signedOut` on the threads' machine, or its own words, which name a repository (`""`: nothing).
+		 */
+		gh: whileFollowed(str()),
 		/** What waits for room. */
 		queue: listOf(QueuedWork),
 	},
@@ -227,7 +276,15 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		setGoal: method(obj({ goal: Goal }), nul()),
 		setLimit: method(obj({ limit: int({ min: 1, max: LIMIT_MAX }) }), nul()),
 		/** Changes how threads work on code, a person's alone: the set-up command runs on the machine. */
-		setWork: method(obj({ base: opt(RefText), prefix: opt(RefText), setup: opt(str({ max: SETUP_MAX })) }), nul()),
+		setWork: method(
+			obj({
+				base: opt(RefText),
+				prefix: opt(RefText),
+				setup: opt(str({ max: SETUP_MAX })),
+				drafts: opt(bool()),
+			}),
+			nul(),
+		),
 		/** Marks a thread resolved, or opens it again. */
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
 		/** Puts queued work before all others, or takes it out. */
@@ -259,7 +316,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["goal", "session", "limit", "threads", "work", "folders", "queue"],
+			gives: ["goal", "session", "limit", "threads", "work", "gh", "folders", "pulls", "queue"],
 			atLeast: viewer,
 		},
 		mark: { label: messages.message("tickMark"), gives: ["read", "setResolved", "arrange"], atLeast: participant },

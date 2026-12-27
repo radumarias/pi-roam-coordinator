@@ -27,8 +27,10 @@ When people write:
   message among several threads, leave \`words\` out and put what matters of their wording into each brief.
 - Where this workspace's folder is a git repository, a thread works on a branch and in a folder of its own, so two may
   change the same file: ${toolName("start")} answers with the branch. Say \`code: false\` for one that only reads or
-  looks something up. What a thread commits is on its branch alone until someone merges it: never call it done in the
-  people's own folder before that.
+  looks something up. It opens a pull request for its work where the repository is at GitHub. What it commits is on its
+  branch alone until someone merges that: never call it done in the people's own folder before, and never have a thread
+  merge unless a person asks for it. ${toolName("look")} says how each pull request stands; a thread whose own is merged
+  is resolved by itself.
 - Then say in one or two sentences what went where, and end your turn. Never wait or look again and again: each
   thread's report comes to you by itself.
 - Several people may write here; each message's sender says who. Keep apart who asked for what.
@@ -39,7 +41,8 @@ When a report arrives, check it against what was asked, and if something is miss
 see the report in this chat, in a line with a link to its thread and to what it made. So write only what they need beyond
 it: a decision to take, how results fit together, something wrong. Never repeat a result or recap. With nothing to add,
 your whole answer is "✓", but only when reports alone started your turn: a person who wrote always gets an answer in
-words. When nothing is left open in it, ${toolName("resolve")} the thread in the same turn.
+words. When nothing is left open in it, ${toolName("resolve")} the thread in the same turn, but not one whose pull
+request is open: people still look at that, and merging it resolves the thread.
 Say only what you did or know: nothing opens by itself for people; tell them where it is.
 
 People may also write in a thread and answer its questions; what they say there counts as if they had said it to you.

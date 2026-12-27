@@ -23,6 +23,7 @@ import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore, type StoredQueued } from "./queue-store.ts";
 import { authorNamed } from "./reports.ts";
 import { giving, hasRoom, nextOf, waiting } from "./room.ts";
+import { Beside, scoped } from "./scope.ts";
 import { isHome, type Own, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, give, handOver, isCoordinator, make } from "./threads.ts";
@@ -54,12 +55,10 @@ export function serveQueue(
 		const runtime = self.registry(ServerRuntime);
 		const connections = self.registry(MachineConnections);
 		self.onLive(async (ctx) => {
-			// Side by side, so a machine that takes its time holds up its own Coordinator alone. `again`: it was rung meanwhile.
-			const under = new Map<CoordinatorId, { again: boolean; readonly done: Promise<void> }>();
+			const beside = new Beside(next);
 			const rests: Rests = new Map();
-			const givenBy = async (coordinator: CoordinatorId) => {
+			const givenBy = (coordinator: CoordinatorId) => {
 				const { host } = runtime.value;
-				let running: Promise<void> | undefined;
 				const gives = async (root: Root) => {
 					const known = { store: await root.get(CoordinatorStore, {}), coordinator, turns };
 					const work = await root.get(WorkStore, {});
@@ -67,20 +66,7 @@ export function serveQueue(
 					const keep = () => connections.value;
 					await given({ ...known, work, queue, bell, next, keep, host: () => host }, rests, root);
 				};
-				try {
-					// In a scope of its own: what it reaches would keep sessions' workers up.
-					await host.root((root) => {
-						running = gives(root);
-						return running;
-					}, ctx);
-				} catch (error) {
-					if (ctx.abortSignal?.aborted !== true) reportError("coordinator: giving what waited", error, ctx);
-				}
-				// The scope ends at once with the plugin's version, what runs in it a little later.
-				await running?.catch(() => {});
-				const again = under.get(coordinator)?.again;
-				under.delete(coordinator);
-				if (again === true) next.ring();
+				return scoped(host, gives, "giving what waited", ctx);
 			};
 			let rung = false;
 			try {
@@ -90,11 +76,7 @@ export function serveQueue(
 							async (root) => (await root.get(QueueStore, {})).waiting({}, root),
 							ctx,
 						);
-						for (const coordinator of found) {
-							const one = under.get(coordinator);
-							if (one === undefined) under.set(coordinator, { again: false, done: givenBy(coordinator) });
-							else one.again ||= rung;
-						}
+						for (const coordinator of found) beside.start(coordinator, rung, () => givenBy(coordinator));
 					} catch (error) {
 						ctx.abortSignal?.throwIfAborted();
 						reportError("coordinator: looking for what waits", error, ctx);
@@ -103,8 +85,7 @@ export function serveQueue(
 					at = rung ? 0 : Math.min(at + 1, WAITS_MS.length - 1);
 				}
 			} finally {
-				// The plugin's next version begins once this ends: beside it, it would start the same again.
-				await Promise.allSettled([...under.values()].map(({ done }) => done));
+				await beside.ended();
 			}
 		});
 		return {};

@@ -31,10 +31,12 @@ import { madeIn } from "./made.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import type { Question, Run, Said } from "./run.ts";
+import { scoped } from "./scope.ts";
 import { isBusy, isHome, type Known, type Live, type Own, ownOf, placed, rowsOf, sessionsAt } from "./standing.ts";
 import { CoordinatorStore, type StoredReport, type StoredThread, UNKNOWN } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { lineOf, missedText, reportText, saidText, settledLine, wroteLine } from "./words.ts";
+import { askSoon } from "./worktrees.ts";
 
 /** Runs code as the server, each time in a scope of its own: what it reached is let go of when it is done. */
 type Root = Pick<Host<PiRoamPrincipal>, "root">;
@@ -153,6 +155,8 @@ async function missed({ store, coordinator, turns }: Known, live: Live, root: Ct
 		const report = missedReport(row, touchedAt, touchedAt);
 		const line = await newestLine(session, root);
 		await store.record({ ...seen, line, resolved: false, said: "", reports: [report] }, root);
+		// It may have opened a pull request.
+		await askSoon(session, root);
 	});
 }
 
@@ -208,8 +212,9 @@ async function markAbsent(
 }
 
 /**
- * Run `run` of session `session` ended: what is worth a report is kept, then what waits is delivered. Nothing for a
- * session elsewhere; one of the coordinator's own only says that something happened.
+ * Run `run` of session `session` ended: what is worth a report is kept, then what waits goes out, which nobody waits for:
+ * the coordinator's worker may have to start first, and the thread's would stop before it told of its next run. Nothing
+ * for a session elsewhere; one of the coordinator's own only says that something happened.
  *
  * It takes no context of its caller's: a worker with nothing left to do stops by itself, which may be while the
  * coordinator's is still starting, and must not take this with it.
@@ -225,7 +230,10 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 			const row = await wholeOf(store, { coordinator, session }, root);
 			await store.record({ coordinator, session, ...(await told(run, row, root)) }, root);
 		});
-		await deliver(known, root);
+		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
+		const goes = async (own: Ctx<PiRoamPrincipal>) =>
+			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own);
+		void scoped(host, goes, "delivering reports", BACKGROUND_CONTEXT);
 		return null;
 	}, BACKGROUND_CONTEXT);
 }

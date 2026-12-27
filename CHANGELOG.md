@@ -7,10 +7,15 @@
   removed, but never one with work that is nowhere else.
 - Work beyond the limit waits in a queue the server keeps, shown in the list, and starts by itself once there is room.
   Before, it was refused and left to the coordinator to remember.
+- Threads open pull requests for their work, and the list shows how each stands: its checks, its review, whether it
+  merges by itself. New groups **Ready for review** and **Landing**. A merged pull request resolves its thread and
+  removes its folder. It needs GitHub's command `gh`, signed in on the computer threads work on.
 
 ### Fixed
 
 - A thread waiting for a person's answer was at times reported as done, when Pi recorded its question a moment late.
+- The end of a thread's run was at times missed while the coordinator's session was starting, so the thread counted as
+  working for minutes.
 
 ### Changed
 

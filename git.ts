@@ -33,6 +33,13 @@ async function said(run: Run, cwd: string, args: readonly string[]): Promise<str
 	return ran.out.trim();
 }
 
+/** What git answers to `args`, also with a no; throws where it was cut off, which is no answer. */
+async function answered(run: Run, cwd: string, args: readonly string[], at = cwd): Promise<Ran> {
+	const ran = await git(run, cwd, args, at);
+	if (ran.code === -1) throw new Error(`git ${args[0]}: ${wordsOf(ran)}`);
+	return ran;
+}
+
 /** Why a command failed: its last line that says so, or the last there is. */
 function wordsOf({ code, out, err }: Ran): string {
 	const lines = `${err.trim()}\n${out.trim()}`.split("\n").filter((line) => line.trim() !== "");
@@ -71,11 +78,142 @@ async function commitOf(run: Run, root: string, name: string): Promise<string | 
 	return code === 0 ? out.trim() : undefined;
 }
 
+async function remotesOf(run: Run, root: string): Promise<readonly string[]> {
+	return (await said(run, root, ["remote"])).split("\n").filter((name) => name !== "");
+}
+
+/** What `name`, a remote's branch as git names it here, is called there; `""` for one that is only here. */
+export async function atRemote(run: Run, root: string, name: string): Promise<string> {
+	const short = name.replace(/^refs\/remotes\//, "");
+	// The longest that fits: a remote's name may begin as another's does.
+	const remotes = (await remotesOf(run, root)).filter((remote) => short.startsWith(`${remote}/`));
+	const remote = remotes.toSorted((a, b) => b.length - a.length)[0];
+	return remote === undefined ? "" : short.slice(remote.length + 1);
+}
+
 /** The remote work goes to: the one branch `wanted` names, else `origin`, else the first; none without one. */
 export async function remoteOf(run: Run, root: string, wanted: string): Promise<string | undefined> {
-	const remotes = (await said(run, root, ["remote"])).split("\n").filter((name) => name !== "");
-	const named = remotes.find((name) => wanted.startsWith(`${name}/`));
-	return named ?? (remotes.includes("origin") ? "origin" : remotes[0]);
+	const remotes = await remotesOf(run, root);
+	return remotes.find((name) => wanted.startsWith(`${name}/`)) ?? mainOf(remotes);
+}
+
+const mainOf = (remotes: readonly string[]) => (remotes.includes("origin") ? "origin" : remotes[0]);
+
+/** A branch and where it is pushed: `remote` as set for it (`""`: none is), and its names there, its own first. */
+export type Pushed = { readonly name: string; readonly remote: string; readonly heads: readonly string[] };
+
+/**
+ * Where branches `names` are pushed, in their order, also ones that aren't here any more. One that was pushed from here
+ * to more remotes than the one set for it, as to a copy of one's own, comes again for each.
+ */
+export async function pushedAs(run: Run, root: string, names: readonly string[]): Promise<readonly Pushed[]> {
+	const fields = ["refname", "push:remotename", "push:remoteref", "upstream:remoteref"];
+	const format = `--format=${fields.map((field) => `%(${field})`).join("%09")}`;
+	const remotes = await remotesOf(run, root);
+	const refs = names.flatMap((name) => [`refs/heads/${name}`, ...remotes.map((remote) => trackedAs(remote, name))]);
+	const out = await said(run, root, ["for-each-ref", format, ...refs]);
+	const known = new Map(out.split("\n").map((line) => [line.split("\t")[0], line.split("\t").slice(1)]));
+	const pushed = names.map(async (name): Promise<readonly Pushed[]> => {
+		const [remote = "", ...refs] = known.get(`refs/heads/${name}`) ?? [];
+		// A pull request's own, `refs/pull/…`, is no branch.
+		const there = refs.flatMap((ref) => (ref.startsWith("refs/heads/") ? [ref.slice("refs/heads/".length)] : []));
+		// `.` is the repository itself: it follows another one here.
+		const set = { name, remote: remote === "." ? "" : remote, heads: [...new Set([name, ...there])] };
+		const others = remotes.filter((other) => other !== (set.remote || mainOf(remotes)));
+		const alsoAt = await Promise.all(
+			others.map(async (other) => {
+				const ref = trackedAs(other, name);
+				return known.has(ref) && (await beganBy(run, root, ref)).how === PUSHED;
+			}),
+		);
+		return [set, ...others.filter((_, at) => alsoAt[at]).map((other) => ({ name, remote: other, heads: [name] }))];
+	});
+	return (await Promise.all(pushed)).flat();
+}
+
+/** What git keeps here of `remote`'s branch `head`. */
+const trackedAs = (remote: string, head: string) => `refs/remotes/${remote}/${head}`;
+
+/** How git's log of a remote's branch says that it was pushed from here. */
+const PUSHED = "update by push";
+
+/** How `ref` came to be, and when in seconds, as git's log of it says; none for one that isn't here or has no log. */
+async function beganBy(run: Run, root: string, ref: string): Promise<{ readonly how: string; readonly at: number }> {
+	const { out } = await answered(run, root, ["reflog", "show", "--date=unix", "--format=%gd%x09%gs", ref]);
+	const [, at, how] = /@\{(\d+)\}\t(.*)$/.exec(out.trim().split("\n").at(-1)!) ?? [];
+	return { how: how ?? "", at: Number(at ?? 0) };
+}
+
+/** When branch `name` began, in seconds; 0 where git doesn't tell. */
+export async function beganAt(run: Run, root: string, name: string): Promise<number> {
+	return (await beganBy(run, root, `refs/heads/${name}`)).at;
+}
+
+/**
+ * Whether what a branch is pushed as, `head`, is someone else's: the branch was taken over from there, or merely follows
+ * one that wasn't first pushed from here. All here share one repository: what began before `since`, when the branch its
+ * thread was given did (`beganAt`), isn't that thread's either. So it says also where git doesn't tell.
+ */
+export async function isTaken(
+	run: Run,
+	root: string,
+	{ name, remote, since }: Pick<Pushed, "name" | "remote"> & { readonly since: number },
+	head: string,
+): Promise<boolean> {
+	if (head !== name) {
+		const { how, at } = await beganBy(run, root, trackedAs(remote || (await remoteOf(run, root, ""))!, head));
+		return how !== PUSHED || at < since;
+	}
+	const { how, at } = await beganBy(run, root, `refs/heads/${name}`);
+	const from = /^branch: Created from (.+)$/.exec(how)?.[1];
+	if (from === undefined || from === "FETCH_HEAD" || at < since) return true;
+	return (await atRemote(run, root, from)) === head;
+}
+
+/** A pull request's last commit, the branch it is of (`head`, at `remote`: `""` is the one work goes to), and where that began. */
+export type Merged = Pick<Pushed, "remote"> & {
+	readonly commit: string;
+	readonly head: string;
+	readonly base: string;
+};
+
+/**
+ * Whether branch `name` goes on from a pull request: with commits that neither its last one nor `base` has. Where that
+ * one isn't here, as someone added to it at GitHub, what was last pushed of it counts. So it says also where git can't
+ * tell: nobody's work is taken for merged.
+ */
+export async function goesOn(
+	run: Run,
+	root: string,
+	name: string,
+	{ commit, remote, head, base }: Merged,
+): Promise<boolean> {
+	const isHere = async (ref: string) => (await answered(run, root, ["cat-file", "-e", `${ref}^{commit}`])).code === 0;
+	const own = `refs/heads/${name}`;
+	if (!(await isHere(own))) return false;
+	const last =
+		commit !== "" && (await isHere(commit)) ? commit : trackedAs(remote || (await remoteOf(run, root, ""))!, head);
+	const done = [...((await isHere(last)) ? [last] : []), ...((await isHere(base)) ? [base] : [])];
+	const range = [own, ...done.map((ref) => `^${ref}`), "--"];
+	const { code, out } = await answered(run, root, ["rev-list", "--max-count=1", ...range]);
+	return code !== 0 || out.trim() !== "";
+}
+
+/**
+ * The addresses of `remote`, as git reaches it and as people wrote it: they may have git take one address for another,
+ * and give a branch an address in place of a remote. Where none is set, those of the one work goes to.
+ */
+export async function addressesOf(run: Run, root: string, wanted: string): Promise<readonly string[]> {
+	const remote = wanted === "" ? await remoteOf(run, root, "") : wanted;
+	if (remote === undefined) return [];
+	const asked = [
+		["remote", "get-url", "--push", remote],
+		["config", "--get", `remote.${remote}.url`],
+	];
+	const answers = await Promise.all(asked.map((args) => answered(run, root, args)));
+	const found = answers.flatMap(({ code, out }) => (code === 0 ? [out.trim()] : []));
+	if (found.length > 0 || !remote.includes(":")) return found;
+	return [await said(run, root, ["ls-remote", "--get-url", remote]), remote];
 }
 
 /** Whether a remote has the branch wanted: `there` (also with none wanted), `gone`, or `away`: it can't be reached now. */
@@ -155,7 +293,7 @@ export async function hasBranch(run: Run, root: string, name: string): Promise<b
 
 /** The branch checked out in `folder`; `""` for none, or where that isn't there. */
 export async function branchAt(run: Run, root: string, folder: string): Promise<string> {
-	const { code, out } = await git(run, root, ["symbolic-ref", "--quiet", "--short", "HEAD"], folder);
+	const { code, out } = await answered(run, root, ["symbolic-ref", "--quiet", "--short", "HEAD"], folder);
 	return code === 0 ? out.trim() : "";
 }
 

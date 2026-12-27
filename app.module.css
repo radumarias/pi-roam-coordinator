@@ -479,6 +479,27 @@ a.goal:hover {
 	user-select: all;
 }
 
+/* A thread's pull request: under its row, in line with its words, or beside its branch. */
+.pullLine {
+	margin-block: 0 var(--semantic-dimension-space-gap-small);
+	margin-inline: calc(
+		var(--semantic-dimension-space-padding-small) +
+		var(--semantic-dimension-size-icon) +
+		var(--semantic-dimension-space-gap-small)
+	);
+}
+
+.pull a {
+	color: var(--semantic-color-text-primary);
+}
+
+.pull {
+	display: inline-flex;
+	gap: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
 .queued {
 	display: flex;
 	flex-wrap: wrap;

@@ -7,7 +7,14 @@ import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, MyMarks, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	epochNow,
+	MyMarks,
+	NO_TIME,
+	type SessionId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { ReadAt } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type Browser,
@@ -23,6 +30,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorApp } from "../contract.ts";
 import { coordinatorPlugin } from "../plugin.ts";
+import { PullStore } from "../pull-store.ts";
 import { testRepo } from "./repo.ts";
 import {
 	as,
@@ -287,6 +295,57 @@ describe("the app", () => {
 		await b.wait(shown("[data-coordinator-kept]"));
 		assert.match(await b.text("[data-coordinator-kept]"), /Green tea[\s\S]*\.pi-coordinator/);
 		await shot(b, "54-kept");
+	});
+
+	it("shows threads' pull requests with how they stand, and what keeps them from showing", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const model = await modelAnswering(world, ["Written."]);
+		const states = {
+			"Fix the price list": { state: "failed", failed: 2 },
+			"Add a green tea page": { state: "approved", failed: 0 },
+			"Speed up the search": { state: "landing", failed: 0 },
+			"Try a darker theme": { state: "draft", failed: 0 },
+		} as const;
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const names = Object.keys(states) as (keyof typeof states)[];
+		for (const [at, name] of names.entries()) {
+			const session = await newSession(world, tea.place, name, { model });
+			await say(world, session, name);
+			await saidIn(world, session, (text) => text.includes("Written."), "its answer");
+			await world.t.host.root(async (ctx) => {
+				const store = await ctx.get(PullStore, {});
+				const { coordinator } = tea;
+				const [id, asked, number] = [`f${at}`, epochNow(), 12 + at];
+				await store.ask({ id, coordinator, session, at: asked, opened: false }, ctx);
+				const pull = { number, url: `https://github.com/ann/tea/pull/${number}`, title: name, ...states[name] };
+				await store.answered({ id, asked, pull, head: "", remote: "", next: NO_TIME }, ctx);
+				await store.later({ id, asked, next: NO_TIME, trouble: "signedOut" }, ctx);
+			}, context);
+		}
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.wait(shown(`[data-coordinator-group="ready"] [data-coordinator-pull="failed"]`));
+		assert.match(await b.text(`[data-coordinator-group="ready"]`), /Ready for review[\s\S]*PR #13[\s\S]*Approved/);
+		assert.match(await b.text(`[data-coordinator-group="ready"]`), /PR #12[\s\S]*2 checks failed/);
+		assert.match(await b.text(`[data-coordinator-group="landing"]`), /PR #14/);
+		assert.match(await b.text(`[data-coordinator-group="unread"]`), /PR #15[\s\S]*Draft/);
+		await b.wait(
+			`document.querySelector("[data-coordinator-pull=approved] a").href === "https://github.com/ann/tea/pull/13"`,
+		);
+		await b.settled("[data-coordinator-overview]");
+		// In line with the thread's name.
+		const start = (of: string) =>
+			`document.querySelector("[data-coordinator-group=ready] " + ${JSON.stringify(of)}).getBoundingClientRect().left`;
+		await b.wait(`Math.abs(${start("[data-coordinator-pull] a")} - ${start("a[href] span + span")}) < 1`);
+		await shot(b, "56-pulls");
+		await b.click("[data-coordinator-goal-link]");
+		await b.wait(shown("[data-coordinator-gh]"));
+		assert.match(await b.text("[data-coordinator-gh]"), /gh auth login/);
+		await b.click("[data-coordinator-drafts]");
+		await b.wait(`document.querySelector("[data-coordinator-drafts]").getAttribute("aria-checked") === "true"`);
+		await b.evaluate(`document.querySelector("[data-coordinator-gh]").scrollIntoView({ block: "end" })`);
+		await b.settled("[data-coordinator-settings-screen]");
+		await shot(b, "57-pull-settings");
 	});
 
 	it("lists what waits for room, and has who may put it first or take it out", BROWSER, async () => {

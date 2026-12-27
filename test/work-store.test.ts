@@ -6,24 +6,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
-import {
-	BACKGROUND_CONTEXT as context,
-	createHost,
-	defineFacet,
-	epochOf,
-	type Host,
-	openStore,
-	type PiRoamPrincipal,
-	type Reference,
-	Server,
-	sqliteBackend,
-} from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, epochOf, type Reference } from "@earendil-works/pi-roam/v1";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind } from "../contract.ts";
 import { FIRST_WORK } from "../work.ts";
 import { type StoredFolder, serveWorkStore, toSay, WorkStore } from "../work-store.ts";
+import { storeHost } from "./store-host.ts";
 
 const COORDINATOR = ids.thing("c1", CoordinatorKind);
 const FOLDER: StoredFolder = {
@@ -56,26 +45,14 @@ const FOLDER: StoredFolder = {
 };
 
 let folder: string;
-let host: Host<PiRoamPrincipal>;
 let store: Reference<typeof WorkStore>;
 let close: () => Promise<void>;
 
 beforeEach(async () => {
 	folder = await mkdtemp(join(tmpdir(), "coordinator-work-"));
-	const kept = await openStore(sqliteBackend(await openNodeSqliteDatabase(join(folder, "store.db"))), context);
-	host = createHost<PiRoamPrincipal>({
-		address: Server(),
-		principal: { kind: "server" },
-		principalKey: callerKey,
-		store: kept,
-		onError: (error) => assert.fail(error.kind),
-	});
-	await host.load([{ name: "work", facet: defineFacet((host) => serveWorkStore(host)) }], context);
-	store = await host.get(WorkStore, {}, context);
-	close = async () => {
-		await host.close(context);
-		await kept.close(context);
-	};
+	const opened = await storeHost(folder, serveWorkStore);
+	store = await opened.host.get(WorkStore, {}, context);
+	({ close } = opened);
 });
 
 afterEach(async () => {

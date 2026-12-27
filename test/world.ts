@@ -310,11 +310,16 @@ export async function installedServer(): Promise<{ readonly t: TestServer; reado
 	return { t: await testServer({ dataDir, plugins: [TEST_MODEL_PROVIDER] }, context), plugin };
 }
 
-/** Switches this plugin on or off, as someone does while people and agents work. */
+/**
+ * Switches this plugin on or off, as someone does while people and agents work. A worker that ends at that moment leaves
+ * the switch owed ("write EPIPE"); the same switch asked for again delivers it.
+ */
 export async function switchPlugin({ t }: World, on: boolean): Promise<void> {
 	const runtime = await t.host.registry(ServerRuntime, context);
 	const request = { plugins: [coordinatorPlugin.name], on };
-	const answer = await runtime.value!.plugins.change({ kind: "switch", request }, context);
+	const change = () => runtime.value!.plugins.change({ kind: "switch", request }, context);
+	let answer = await change();
+	if (answer.kind === "owed") answer = await change();
 	if (answer.kind !== "delivered") throw new Error(`could not switch the plugin: ${JSON.stringify(answer)}`);
 }
 

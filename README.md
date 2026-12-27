@@ -23,9 +23,9 @@ terminal on the Pi's machine:
 pi-roam plugin install https://github.com/radumarias/pi-roam-coordinator
 ```
 
-It makes no coordinator by itself, only the **Project coordinator tools** in the Global settings: the switch for the tool with
-which agents make one. Press its tile on Home, then **New coordinator**; or **+ New** in any place, then Project coordinator. An
-agent makes one when asked to, where it may make places.
+It makes no coordinator by itself, only the **Project coordinator tools** in the Global settings: the switch for the
+tool with which agents make one. Press its tile on Home, then **New coordinator**; or **+ New** in any place, then
+Project coordinator. An agent makes one when asked to, where it may make places.
 
 ## How it works
 
@@ -90,9 +90,9 @@ someone the chat's session alone was shared with. Their role in the place decide
 ## For agents
 
 `radumarias__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
-session; a place's **Project coordinator tools** switch it off for the agents there. A coordinator's own session has `start`,
-`tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `radumarias__coordinator__coordinator`, a thread
-has `note`; `api("radumarias__coordinator__coordinator")` describes them.
+session; a place's **Project coordinator tools** switch it off for the agents there. A coordinator's own session has
+`start`, `tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `radumarias__coordinator__coordinator`, a
+thread has `note`; `api("radumarias__coordinator__coordinator")` describes them.
 
 ## Develop
 

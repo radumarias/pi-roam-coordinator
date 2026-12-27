@@ -73,8 +73,8 @@ export default defineFacet((host, self) => {
 			return undefined;
 		},
 	});
-	/** The run under way has its folder: asked once per run, before its first tool. */
-	const folder: { ready?: Promise<string> } = {};
+	/** The conversations that have the folder in the run under way: asked once each, before the first tool. */
+	const folder: Ready = new Map();
 	let here: SessionObjects["here"] | undefined;
 	switchedTools(self, CoordinatorToolsKind, [makeTool(() => here)], COORDINATORS);
 	switchesTools(self, CoordinatorToolsKind, {
@@ -171,25 +171,32 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 	};
 }
 
+/** What is known of the folder, by conversation: a subagent may go on after the main one's run. */
+type Ready = Map<string, Promise<string>>;
+
 /**
  * Has a thread's own folder there before a tool works in it: it may have been taken away since the last run. A tool that
  * can't have it is refused with why; those that need none aren't, so its thread can still say so and ask.
  */
-function readying(held: HeldCoordinator, folder: { ready?: Promise<string> }): Hook {
+function readying(held: HeldCoordinator, folder: Ready): Hook {
 	return hook(ToolTask, {
-		beforeTool: async ({ name }, _api, context) => {
+		beforeTool: async ({ name }, api, context) => {
 			if (!needsFolder(name)) return undefined;
-			folder.ready ??= chord(
-				async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ready({}, ctx),
-				context,
-			);
+			const conversation = String(api.conversationId);
+			const asked =
+				folder.get(conversation) ??
+				chord(
+					async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ready({}, ctx),
+					context,
+				);
+			folder.set(conversation, asked);
 			try {
-				const news = await folder.ready;
+				const news = await asked;
 				if (news === "") return undefined;
-				folder.ready = Promise.resolve("");
+				folder.set(conversation, Promise.resolve(""));
 				return { block: `${news}\n\nNothing was run yet: call it again.` };
 			} catch (error) {
-				folder.ready = undefined;
+				folder.delete(conversation);
 				if (isChordError(error, "forbidden")) return undefined;
 				throw error;
 			}
@@ -203,12 +210,12 @@ function ending(
 	objects: SessionObjects,
 	questions: ReadonlyMap<string, AskCall>,
 	turns: Turns,
-	folder: { ready?: Promise<string> },
+	folder: Ready,
 ): Hook {
 	return hook(GenerationTask, {
 		onRunEnd: async (end, api, context) => {
 			if (!isMain(api.conversationId, objects)) return;
-			folder.ready = undefined;
+			folder.clear();
 			const reading = runEnded(end, api, questions, context);
 			await turns.in("ended", async () => {
 				const run = await reading;

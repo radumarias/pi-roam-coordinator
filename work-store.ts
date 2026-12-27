@@ -35,7 +35,7 @@ import { FIRST_WORK } from "./work.ts";
  * at (`""` until it did), `on` the branch it was on last: `branch`, or another it went on to. `added`: git made the
  * folder whole; `prepared`: the set-up command had its turn. `archived` and `private`: how the thread was when last
  * looked at, `deleted`: it is for good. `texts` is what the thread is still to hear, to be said once it can be where it
- * is `due`, else once there is more; `sent` how much it heard before, `news` what it is to know of its folder; `why`
+ * is `due`, else once there is more; `saying` how much of it is being said (0: none), `sent` how much it heard before, `news` what it is to know of its folder; `why`
  * the reason in state `kept` or `failed`, `at` when the state last changed.
  */
 export const StoredFolder = obj({
@@ -60,6 +60,7 @@ export const StoredFolder = obj({
 	on: str(),
 	news: str(),
 	due: bool(),
+	saying: int(),
 	texts: arr(str()),
 	sent: int(),
 	at: EpochMs,
@@ -67,6 +68,14 @@ export const StoredFolder = obj({
 
 /** A thread's folder as stored (see `StoredFolder`). */
 export type StoredFolder = Static<typeof StoredFolder>;
+
+/**
+ * What a thread is to be told now: all that waits, but where telling was cut off, the same again. The thread may have
+ * heard it, and knows it by how much was sent with it.
+ */
+export function toSay({ texts, saying }: StoredFolder): readonly string[] {
+	return saying === 0 ? texts : texts.slice(0, saying);
+}
 
 /** How a Coordinator's threads work on code (see `WorkSettings`); `setupMachine`: where its set-up command may run. */
 const StoredWork = obj({ coordinator: CoordinatorId, base: str(), prefix: str(), setup: str(), setupMachine: str() });
@@ -86,6 +95,9 @@ const FOLDER_CHANGES = {
 	on: opt(str()),
 	news: opt(str()),
 	due: opt(bool()),
+	saying: opt(int()),
+	coordinator: opt(CoordinatorId),
+	place: opt(WorkspaceId),
 	at: opt(EpochMs),
 };
 
@@ -158,6 +170,7 @@ const Folders = coordinatorPlugin.table("work-folders", {
 		on: str(),
 		news: str(),
 		due: bool(),
+		saying: int(),
 		texts: json(arr(str()), { version: 1 }),
 		sent: int(),
 		at: EpochMs,
@@ -256,7 +269,7 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					const due = row.due && texts.length > 0;
 					const state = !due && row.state === "preparing" ? "ready" : row.state;
 					const news = count === 0 ? row.news : "";
-					tx.update(folders, { id }, { texts, due, news, sent: row.sent + count, state });
+					tx.update(folders, { id }, { texts, due, news, saying: 0, sent: row.sent + count, state });
 					return !due;
 				}, ctx),
 			callOff: ({ id }, ctx) =>

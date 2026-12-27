@@ -23,7 +23,7 @@ import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/se
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind } from "../contract.ts";
 import { FIRST_WORK } from "../work.ts";
-import { type StoredFolder, serveWorkStore, WorkStore } from "../work-store.ts";
+import { type StoredFolder, serveWorkStore, toSay, WorkStore } from "../work-store.ts";
 
 const COORDINATOR = ids.thing("c1", CoordinatorKind);
 const FOLDER: StoredFolder = {
@@ -48,6 +48,7 @@ const FOLDER: StoredFolder = {
 	on: "thread/green-tea-1a2b3c4d",
 	news: "",
 	due: false,
+	saying: 0,
 	texts: [],
 	sent: 0,
 	at: epochOf(1),
@@ -91,9 +92,13 @@ it("keeps what a thread is to hear until all of it was said, also what came mean
 		[ids.session("t1"), ["Write it."], "preparing"],
 	);
 	await store.say({ id: FOLDER.id, text: "In blue.", coordinator: COORDINATOR, place: FOLDER.place }, context);
+	// Cut off while it said the first: what is said again is that alone, or it wouldn't be known as the same.
+	await store.change({ id: FOLDER.id, saying: 1 }, context);
+	assert.deepEqual(toSay((await row())!), ["Write it."]);
 	// Only one was said when it looked: the other came later, so it isn't done.
 	assert.equal(await store.said({ id: FOLDER.id, count: 1 }, context), false);
 	assert.deepEqual([(await row())!.texts, (await row())!.sent], [["In blue."], 1]);
+	assert.deepEqual(toSay((await row())!), ["In blue."]);
 	assert.equal(await store.said({ id: FOLDER.id, count: 1 }, context), true);
 	assert.deepEqual([(await row())!.texts, (await row())!.sent, (await row())!.state], [[], 2, "ready"]);
 	// Nothing to say: ready, as for a person who writes there themselves; what it is to know of its folder waits.

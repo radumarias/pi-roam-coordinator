@@ -274,7 +274,7 @@ describe("threads that work on code", () => {
 		// A person does something else there meanwhile: that is no word to begin.
 		await say(world, session as SessionId, "What is here?");
 		const other = await saidIn(world, session as SessionId, (text) => text.includes("A file."), "what is there");
-		assert.match(other, /set-up command ran without an error[\s\S]*toolResult: [^\n]*ready\.txt|ready\.txt/);
+		assert.match(other, /set-up command ran without an error[\s\S]*toolResult: [\s\S]*ready\.txt/);
 		assert.doesNotMatch(other, /Write the note\./);
 		await say(world, tea.session, "Go on after all");
 		const said = await saidIn(world, session as SessionId, (text) => text.includes("Written."), "the thread");
@@ -311,11 +311,13 @@ describe("threads that work on code", () => {
 
 	it("hear what another workspace's coordinator tells them once they moved there", async () => {
 		const { tea, thread, folder } = await oneThread([], ["In blue now."]);
-		await archive(tea, thread);
-		await allGone();
-		await archive(tea, thread, false);
 		const next = await coordinatorAnswering(world, [script(retell("'In blue.'")), "Told.", "Heard there."]);
 		await moving(world, tea.place, (at, ctx) => at.moveWorkspace({ workspace: thread, to: next.place }, ctx));
+		assert.equal((await folderIn(next, "ready")).folder, folder.folder);
+		await foldersOf(world, world.owner, tea, (all) => all.length === 0, "it listed there alone");
+		await archive(next, thread);
+		await allGone();
+		await archive(next, thread, false);
 		await say(world, next.session, "Go on");
 		const said = await saidIn(world, thread, (text) => text.includes("In blue now."), "the thread");
 		assert.match(said, /In blue\./);
@@ -426,6 +428,48 @@ describe("a thread's folder once it is archived", () => {
 		await moving(world, world.pi, (at, ctx) => at.archiveWorkspace({ workspace: tea.place, archived: true }, ctx));
 		await allGone();
 		assert.equal(await there(folder.folder), false);
+	});
+
+	it("is made again where someone deleted it by hand", async () => {
+		const { thread, folder } = await oneThread(
+			[`echo green > green.md && ${COMMIT} green`],
+			[bash("cat green.md"), bash("cat green.md"), "Read."],
+		);
+		await rm(folder.folder, { recursive: true });
+		await say(world, thread, "Read it again");
+		const said = await saidIn(world, thread, (text) => text.includes("Read."), "it");
+		assert.match(said, /made anew on your branch[\s\S]*toolResult: green/);
+	});
+
+	it("stays listed with what is in it where its repository was made anew", async () => {
+		const { tea, thread, folder } = await oneThread(["echo half > half.md"]);
+		await rm(join(repo.root, ".git", "worktrees"), { recursive: true });
+		await archive(tea, thread);
+		assert.match((await folderIn(tea, "kept")).why, /no longer/);
+		assert.equal(await there(join(folder.folder, "half.md")), true);
+	});
+
+	it("keeps its own branch where it was never made, in a home that is a repository itself", async () => {
+		await git(world.t.home, "init", "-q", "-b", "main");
+		await writeFile(join(world.t.home, ".gitignore"), "*\n!.gitignore\n");
+		await git(world.t.home, "add", ".gitignore");
+		await git(world.t.home, "commit", "-qm", "Home");
+		const model = await modelAnswering(world, ["Written."]);
+		const tea = await coordinatorAnswering(
+			world,
+			[script(`return await ${start("Green", model)};`), "Started.", "Broken.", script(retell("'Now.'")), "Told."],
+			{ folder: repo.root },
+		);
+		await setWork(tea, { base: "release" });
+		await say(world, tea.session, "Write it");
+		const { session, branch } = await folderIn(tea, "failed");
+		await saidIn(world, tea.session, (text) => text.includes("Broken."), "the failure");
+		await archive(tea, session as SessionId);
+		await allGone();
+		await archive(tea, session as SessionId, false);
+		await setWork(tea, { base: "" });
+		await say(world, tea.session, "Go on");
+		assert.equal((await folderIn(tea, "ready")).branch, branch);
 	});
 
 	it("goes with a workspace deleted while it is made ready", async () => {

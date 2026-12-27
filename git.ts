@@ -74,11 +74,20 @@ export async function remoteOf(run: Run, root: string, wanted: string): Promise<
 	return named ?? (remotes.includes("origin") ? "origin" : remotes[0]);
 }
 
-/** Gets what is new on `remote`, also which branch is its default one now; `false` where it can't be reached. */
-export async function fetched(run: Run, root: string, remote: string): Promise<boolean> {
+/**
+ * Gets what is new on `remote`, also which branch is its default one now; `false` where it can't be reached. A clone of
+ * one branch follows no other by itself: it gets the default one and the one `wanted` too.
+ */
+export async function fetched(run: Run, root: string, remote: string, wanted: string): Promise<boolean> {
 	if ((await git(run, root, ["fetch", "--quiet", remote])).code !== 0) return false;
-	// One that names none keeps the mark it had.
-	await git(run, root, ["remote", "set-head", remote, "--auto"]);
+	const { out } = await git(run, root, ["ls-remote", "--symref", remote, "HEAD"]);
+	const main = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1];
+	for (const name of new Set([main, wanted.startsWith(`${remote}/`) ? wanted.slice(remote.length + 1) : wanted])) {
+		if (!name || (await commitOf(run, root, `refs/remotes/${remote}/${name}`)) !== undefined) continue;
+		// One that isn't there is found missing by `baseOf`.
+		await git(run, root, ["fetch", "--quiet", remote, `+refs/heads/${name}:refs/remotes/${remote}/${name}`]);
+	}
+	if (main !== undefined) await git(run, root, ["remote", "set-head", remote, main]);
 	return true;
 }
 

@@ -74,7 +74,7 @@ export type ThreadNote = Static<typeof ThreadNote>;
 
 /**
  * How a thread's own folder stands: `making` before its session is, `preparing` while git and the set-up command run,
- * `ready`, `failed` (it couldn't be made), `stopped` (called off before it was ready), `removing`, `kept` (its thread is done, but it holds what is nowhere else)
+ * `ready`, `failed` (it couldn't be made), `removing`, `kept` (its thread is done, but it holds what is nowhere else)
  * and `gone` (made again when the thread goes on).
  */
 export const FolderState = oneOf("making", "preparing", "ready", "failed", "removing", "kept", "gone");

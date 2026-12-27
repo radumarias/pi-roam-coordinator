@@ -137,7 +137,8 @@ export function tell(
 			await needRoom(acting, own, thread, root);
 			const folder = await folderOf(work, thread, root);
 			if (folder !== undefined && mustPrepare(folder)) {
-				await store.setThread({ coordinator, session: thread, resolved: false, line: lineOf(message) }, root);
+				const row = { resolved: false, line: lineOf(message), ...(await seenFrom(acting, own, thread, root)) };
+				await store.setThread({ coordinator, session: thread, ...row }, root);
 				await work.say({ id: folder.id, text: message, coordinator, place: own.place }, root);
 				bell.ring();
 				return null;

@@ -63,7 +63,7 @@ export type SetUp = { readonly code: number; readonly out: string };
 
 /**
  * What a thread reads of its folder after its task; `stale`: the remote couldn't be reached;
- * `back`: it had one before, taken away meanwhile.
+ * `back`: it had one before, taken away meanwhile; `instead`: its branch, where someone has that checked out.
  */
 export function folderText(
 	{
@@ -72,19 +72,34 @@ export function folderText(
 		branch,
 		base,
 	}: { readonly folder: string; readonly root: string; readonly branch: string; readonly base: string },
-	{ stale, setup, back }: { readonly stale: boolean; readonly setup: SetUp | undefined; readonly back: boolean },
+	{
+		stale,
+		setup,
+		back,
+		instead,
+	}: {
+		readonly stale: boolean;
+		readonly setup: SetUp | undefined;
+		readonly back: boolean;
+		readonly instead: string;
+	},
 ): string {
 	const made = back
 		? `Your folder was made anew on your branch ${branch}, with all that was committed there:`
 		: `You have a folder and a git branch of your own for this. The branch is ${branch}, begun at ${base}. The folder:`;
 	const old = stale ? `\n- The remote could not be reached, so ${base} may be out of date.` : "";
+	const taken =
+		instead === ""
+			? ""
+			: `\n- Your branch ${instead} is checked out in another folder, so yours is a new one that goes on from it. To add ` +
+				`to that one on the remote, push HEAD:${instead}.`;
 	return `${made}
 
     ${folder}
 
 - You are in it already. Work there and commit to that branch; other threads have folders of their own.
 - The people's own copy is ${root}: read there what you need, change nothing in it.
-- Commit before you finish: the folder is removed once this thread is resolved or archived, the branch stays.${old}${setupText(setup)}`;
+- Commit before you finish: the folder is removed once this thread is resolved or archived, the branch stays.${taken}${old}${setupText(setup)}`;
 }
 
 /** How the set-up command went, for the thread. */

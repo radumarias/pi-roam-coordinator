@@ -11,7 +11,8 @@ export const run: Run = (argv, cwd) =>
 	new Promise<Ran>((done) => {
 		const env = { ...process.env, ...ALONE };
 		execFile(argv[0]!, argv.slice(1), { cwd, env }, (error, out, err) => {
-			const code = error === null ? 0 : typeof error.code === "number" ? error.code : -1;
+			const failed = error?.code === "ENOENT" ? 127 : -1;
+			const code = error === null ? 0 : typeof error.code === "number" ? error.code : failed;
 			done({ code, out, err });
 		});
 	});

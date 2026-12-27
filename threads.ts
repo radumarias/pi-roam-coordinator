@@ -28,7 +28,7 @@ import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
 import { isHome, type Known, type Own, ownOf, placed, rowsOf, sessionsAt, standing } from "./standing.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
-import { folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
+import { branchOf, folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
 
 /** What acting for a Coordinator needs: it, the server's host and who calls. */
 export type Acting = Known &
@@ -90,7 +90,9 @@ export function start(
 			const make = { workspace: own.place, name: args.title, input, by: MAKER };
 			const { workspace } = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, make, root);
 			const thread = sessionOf(workspace);
-			const row = { started: true, givenAt: epochNow(), line: lineOf(args.brief), touchedAt: BEFORE_ALL };
+			// It rests until its folder is ready: what it did up to now, being made, was not missed.
+			const touchedAt = plan === undefined ? BEFORE_ALL : epochNow();
+			const row = { started: true, givenAt: epochNow(), line: lineOf(args.brief), touchedAt };
 			await store.setThread({ coordinator, session: thread, ...row }, root);
 			if (plan !== undefined) {
 				await work.begin({ id: plan.id, session: thread, text: briefText(args.brief, args.words) }, root);
@@ -238,7 +240,7 @@ export function look(
 						name,
 						state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
 						line: row?.line ?? "",
-						...(folder === undefined ? {} : { branch: folder.branch }),
+						...(folder === undefined ? {} : { branch: branchOf(folder) }),
 						resolved: row?.resolved ?? false,
 						startedBy: row?.started === true ? "coordinator" : "person",
 						lastActivityAt: touchedAt,

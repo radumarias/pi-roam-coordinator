@@ -9,6 +9,9 @@ import { BACKGROUND_CONTEXT as context, type SessionId, until, Workspace, withTi
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind, type ThreadFolder } from "../contract.ts";
+import { ownOf, sessionsAt } from "../standing.ts";
+import { CoordinatorStore } from "../store.ts";
+import { Turns } from "../turns.ts";
 import { WorkStore } from "../work-store.ts";
 import { commit, git, type TestRepo, testRepo } from "./repo.ts";
 import {
@@ -83,15 +86,14 @@ const folderIn = async (tea: Tea, state: ThreadFolder["state"]): Promise<ThreadF
 	(await foldersOf(world, world.owner, tea, ([one]) => one?.state === state, `the folder ${state}`))[0]!;
 
 /** Waits until there is nothing left to do about any folder: all are gone, which the list doesn't show of threads away. */
-const allGone = () =>
-	eventually(
-		() =>
-			world.t.host.root(async (ctx) => {
-				const { folders } = await ctx.get(WorkStore, {});
-				return (await folders.standing.page({}, 1, ctx)).items.length === 0;
-			}, context),
-		"the folders gone",
-	);
+const allGone = () => eventually(async () => (await stored()) === undefined, "the folders gone");
+
+/** The first folder there may be something to do about, as the store has it. */
+const stored = () =>
+	world.t.host.root(async (ctx) => {
+		const { folders } = await ctx.get(WorkStore, {});
+		return (await folders.standing.page({}, 1, ctx)).items[0];
+	}, context);
 
 /** Archives or brings back a thread. */
 const archive = (tea: Tea, thread: SessionId, archived = true) =>
@@ -217,6 +219,26 @@ describe("threads that work on code", () => {
 		assert.equal(said.split("Write the note.").length, 2, said);
 	});
 
+	it("are not taken for missed while their folder is made ready", async () => {
+		const model = await modelAnswering(world, ["Written."]);
+		const tea = await coordinatorAnswering(world, [script(`return await ${start("Green", model)};`), "Started."], {
+			folder: repo.root,
+		});
+		await setWork(tea, { setup: "sleep 30" });
+		await say(world, tea.session, "Write it");
+		await folderIn(tea, "preparing");
+		await saidIn(world, tea.session, (text) => text.includes("Started."), "the start");
+		const waiting = await world.t.host.root(async (ctx) => {
+			const { coordinator } = tea;
+			const { threads } = await ctx.get(CoordinatorStore, {});
+			const known = { store: await ctx.get(CoordinatorStore, {}), coordinator, turns: new Turns() };
+			const [live] = await sessionsAt(await ownOf(known, ctx), ctx);
+			const [row] = (await threads.here.page({ coordinator }, 1, ctx)).items;
+			return { live: live!.touchedAt, seen: row!.touchedAt };
+		}, context);
+		assert.ok(waiting.live <= waiting.seen, JSON.stringify(waiting));
+	});
+
 	it("wait for a stop's end: told more, they go on with their task and that", async () => {
 		const model = await modelAnswering(world, [bash("cat ready.txt"), "Written."]);
 		const tea = await coordinatorAnswering(
@@ -288,11 +310,25 @@ describe("threads that work on code", () => {
 	});
 });
 
+describe("a session with no folder of its own", () => {
+	it("runs its commands also where its agents may not report to the coordinator", async () => {
+		const model = await modelAnswering(world, [bash("cat tea.md"), "Read."]);
+		const tea = await coordinatorAnswering(world, ["Hi."], { folder: repo.root });
+		const own = await newSession(world, tea.place, "Mine", { model });
+		await as(world, world.owner, async (ctx) => {
+			const place = withTicks(await ctx.get(Workspace, { workspace: own }), "share")!;
+			await place.setRole({ party: { kind: "agent", session: own }, role: "viewer" }, ctx);
+		});
+		await say(world, own, "Read it");
+		assert.match(await saidIn(world, own, (text) => text.includes("Read."), "it"), /toolResult: Tea/);
+	});
+});
+
 describe("a thread's folder once it is archived", () => {
 	it("goes, its commits staying on the branch, and is back when a person writes there again", async () => {
 		const { tea, thread, folder } = await oneThread(
 			[`echo green > green.md && ${COMMIT} green`],
-			[bash("cat green.md && echo more > more.md"), "More."],
+			[bash("cat green.md"), bash("cat green.md && echo more > more.md"), "More."],
 		);
 		await archive(tea, thread);
 		await allGone();
@@ -301,7 +337,8 @@ describe("a thread's folder once it is archived", () => {
 		await archive(tea, thread, false);
 		await say(world, thread, "Go on");
 		const said = await saidIn(world, thread, (text) => text.includes("More."), "its answer");
-		assert.match(said, /toolResult: green/);
+		// Its first command tells it that the folder is new, in place of running.
+		assert.match(said, /made anew on your branch[\s\S]*toolResult: green/);
 		assert.equal(await there(join(folder.folder, "more.md")), true);
 		assert.equal((await folderIn(tea, "ready")).branch, folder.branch);
 	});
@@ -351,7 +388,7 @@ describe("how threads work on code", () => {
 		const tea = await coordinatorAnswering(world, ["Hi."], { folder: repo.root });
 		await setWork(tea, { base: "main", prefix: "tea/", setup: "npm ci" });
 		const work = await coordinating(world, world.owner, tea, async (ref) => withTicks(ref, "read")!.work.value);
-		assert.deepEqual(work, { base: "main", prefix: "tea/", setup: "npm ci" });
+		assert.deepEqual(work, { base: "main", prefix: "tea/", setup: "npm ci", setupOff: false });
 		await setWork(tea, { setup: "" });
 		await assert.rejects(setWork(tea, { base: "--upload-pack=x" }), /no name for a branch/);
 		await assert.rejects(setWork(tea, { prefix: "a b/" }), /no beginning of a branch's name/);
@@ -372,8 +409,21 @@ describe("how threads work on code", () => {
 		}, context);
 	});
 
+	it("says that a set-up command of another machine must be saved again", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."], { folder: repo.root });
+		await setWork(tea, { setup: "npm ci" });
+		const read = () => coordinating(world, world.owner, tea, async (ref) => withTicks(ref, "read")!.work.value);
+		assert.equal((await read())?.setupOff, false);
+		await world.t.host.root(async (ctx) => {
+			await (await ctx.get(WorkStore, {})).set({ coordinator: tea.coordinator, setupMachine: "" }, ctx);
+		}, context);
+		assert.equal((await read())?.setupOff, true);
+		await setWork(tea, { setup: "npm ci" });
+		assert.equal((await read())?.setupOff, false);
+	});
+
 	it("shows a guest of one thread nothing, and no folder of a thread made Private", async () => {
-		const { tea, thread } = await oneThread([]);
+		const { tea, thread, folder } = await oneThread([]);
 		const leo = await person(world.t, { name: "Leo", in: [thread], role: "participant" }, context);
 		await as(world, leo, async (ctx) => {
 			const at = { workspace: thread, thing: tea.coordinator };
@@ -387,5 +437,11 @@ describe("how threads work on code", () => {
 			await withTicks(await ctx.get(Workspace, { workspace: thread }), "share")!.setPrivate({ private: true }, ctx);
 		});
 		await foldersOf(world, ann, tea, (all) => all.length === 0, "nothing for Ann");
+		// Nor once it is archived, and kept for what is in it.
+		await writeFile(join(folder.folder, "secret.md"), "Hidden\n");
+		await eventually(async () => (await stored())?.private === true, "it known as Private");
+		await archive(tea, thread);
+		await eventually(async () => (await stored())?.state === "kept", "it kept");
+		await foldersOf(world, ann, tea, (all) => all.length === 0, "still nothing for Ann");
 	});
 });

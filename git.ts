@@ -2,7 +2,7 @@
 // repository is: finding the repository, the branch to begin at, adding the folder, and removing it. Removing never
 // loses work: git itself refuses a folder with changes, and commits on no branch keep it. Files git ignores go with it.
 
-/** How a command ended: its exit code (-1: it didn't start or took too long) and what it said. */
+/** How a command ended and what it said: its exit code, 127 where there is no such, -1 where it was cut off. */
 export type Ran = { readonly code: number; readonly out: string; readonly err: string };
 
 /** Runs a program with its arguments, no shell between, in folder `cwd`. */
@@ -19,8 +19,12 @@ export type Place = {
 	readonly base: string;
 };
 
+/** New files count as changes, whatever people set for themselves. */
+const COUNTED = ["-c", "status.showUntrackedFiles=normal"];
+
 /** Git in folder `at`, run from `cwd`, which is there whatever became of `at`. */
-const git = (run: Run, cwd: string, args: readonly string[], at = cwd) => run(["git", "-C", at, ...args], cwd);
+const git = (run: Run, cwd: string, args: readonly string[], at = cwd) =>
+	run(["git", ...COUNTED, "-C", at, ...args], cwd);
 
 /** What git said to `args`, trimmed; refused with its own words where it fails. */
 async function said(run: Run, cwd: string, args: readonly string[]): Promise<string> {
@@ -36,15 +40,19 @@ function wordsOf({ code, out, err }: Ran): string {
 }
 
 /**
- * The repository `folder` is in; none for a folder in none, a bare repository, one without a commit, or where git is
- * missing (or older than 2.31, which knows no `--path-format`).
+ * The repository `folder` is in; none for a folder in none, a bare repository, one without a commit or that has nothing
+ * of the folder, or where git is missing. Where git can't tell it is refused with why.
  */
 export async function repositoryOf(run: Run, folder: string): Promise<Repository | undefined> {
 	const asked = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--show-prefix"];
-	const { code, out } = await git(run, folder, asked);
-	const [root = "", inside = ""] = out.split("\n");
-	if (code !== 0 || root === "") return undefined;
-	return (await commitOf(run, folder, "HEAD")) === undefined ? undefined : { root, inside };
+	const ran = await git(run, folder, asked);
+	if (ran.code === 127 || /not a git repository|must be run in a work tree/.test(ran.err)) return undefined;
+	if (ran.code !== 0) throw new Error(wordsOf(ran));
+	const [root = "", inside = ""] = ran.out.split("\n");
+	if (root.startsWith("--")) throw new Error("git here is older than 2.31");
+	if ((await commitOf(run, root, "HEAD")) === undefined) return undefined;
+	const kept = inside === "" || (await said(run, root, ["ls-tree", "HEAD", "--", inside.slice(0, -1)])) !== "";
+	return kept ? { root, inside } : undefined;
 }
 
 /** The commit `name` names; none where there is no such. */
@@ -59,15 +67,16 @@ async function commitOf(run: Run, root: string, name: string): Promise<string | 
 	return code === 0 ? out.trim() : undefined;
 }
 
-/** The remote work goes to: `origin`, else the first; none without one. */
-async function remoteOf(run: Run, root: string): Promise<string | undefined> {
+/** The remote work goes to: the one branch `wanted` names, else `origin`, else the first; none without one. */
+async function remoteOf(run: Run, root: string, wanted: string): Promise<string | undefined> {
 	const remotes = (await said(run, root, ["remote"])).split("\n").filter((name) => name !== "");
-	return remotes.includes("origin") ? "origin" : remotes[0];
+	const named = remotes.find((name) => wanted.startsWith(`${name}/`));
+	return named ?? (remotes.includes("origin") ? "origin" : remotes[0]);
 }
 
-/** Gets what is new on the remote, if there is one; `false` where that can't be reached now. */
-export async function fetched(run: Run, root: string): Promise<boolean> {
-	const remote = await remoteOf(run, root);
+/** Gets what is new on the remote of `wanted` (see `baseOf`), if any; `false` where that can't be reached now. */
+export async function fetched(run: Run, root: string, wanted: string): Promise<boolean> {
+	const remote = await remoteOf(run, root, wanted);
 	return remote === undefined || (await git(run, root, ["fetch", "--quiet", remote])).code === 0;
 }
 
@@ -76,7 +85,7 @@ export async function fetched(run: Run, root: string): Promise<boolean> {
  * one checked out. Refused for a branch there isn't.
  */
 export async function baseOf(run: Run, root: string, wanted: string): Promise<string> {
-	const remote = await remoteOf(run, root);
+	const remote = await remoteOf(run, root, wanted);
 	if (wanted !== "") {
 		for (const [ref, name] of [
 			...(remote === undefined ? [] : [[`refs/remotes/${remote}/${wanted}`, `${remote}/${wanted}`] as const]),
@@ -103,20 +112,58 @@ export async function isFolderOf(run: Run, root: string, folder: string): Promis
 	return own.code === 0 && its.code === 0 && inside === "" && common === own.out.split("\n")[0];
 }
 
-/** Whether git has `folder` on its list of working copies, there or not. */
-async function isListed(run: Run, { root, folder }: Place): Promise<boolean> {
-	return (await said(run, root, ["worktree", "list", "--porcelain"])).split("\n").includes(`worktree ${folder}`);
+/** The branch checked out in `folder`; `""` for none, or where that isn't there. */
+export async function branchAt(run: Run, root: string, folder = root): Promise<string> {
+	const { code, out } = await git(run, root, ["symbolic-ref", "--quiet", "--short", "HEAD"], folder);
+	return code === 0 ? out.trim() : "";
 }
 
-/** Makes a thread's folder, there as an empty one or not, on its branch: a new one, or the one an earlier folder left. */
-export async function addFolder(run: Run, place: Place): Promise<void> {
-	const { root, folder, branch, base } = place;
-	// Deleted by hand: git would refuse to make it again.
-	if (await isListed(run, place)) await said(run, root, ["worktree", "remove", folder]);
-	const old = (await commitOf(run, root, `refs/heads/${branch}`)) !== undefined;
-	const how = old ? [folder, branch] : ["--no-track", "-b", branch, folder, base];
-	await said(run, root, ["worktree", "add", "--quiet", ...how]);
+/** The commit a base is at, as `baseOf` named it: the branch, not a tag of that name. */
+async function commitAt(run: Run, root: string, base: string): Promise<string | undefined> {
+	return (
+		(await commitOf(run, root, `refs/remotes/${base}`)) ??
+		(await commitOf(run, root, `refs/heads/${base}`)) ??
+		commitOf(run, root, base)
+	);
 }
+
+/** Whether git has `folder` on its list of working copies, there or not. On Windows it writes paths with `/`. */
+async function isListed(run: Run, { root, folder }: Place): Promise<boolean> {
+	const plain = (path: string) => path.replaceAll("\\", "/");
+	const lines = (await said(run, root, ["worktree", "list", "--porcelain"])).split("\n");
+	return lines.some((line) => plain(line) === `worktree ${plain(folder)}`);
+}
+
+/**
+ * Makes a thread's folder, there as an empty one or not, on its branch: a new one, or the one an earlier folder left.
+ * `partial`: making it may have been cut off, before the thread did anything in it. Gives the branch it is on: a new one
+ * from the thread's while someone has that checked out.
+ */
+export async function addFolder(run: Run, place: Place, partial: boolean): Promise<string> {
+	const { root, folder, branch, base } = place;
+	// Deleted by hand, or half made: git would refuse to make it again. (Twice: one half made is locked.)
+	if (await isListed(run, place))
+		await said(run, root, ["worktree", "remove", ...(partial ? ["--force", "--force"] : []), folder]);
+	const add = (...how: readonly string[]) => git(run, root, ["worktree", "add", "--quiet", ...how]);
+	const isNew = async (name: string) => (await commitOf(run, root, `refs/heads/${name}`)) === undefined;
+	if (await isNew(branch)) {
+		const from = await commitAt(run, root, base);
+		const made = await add("--no-track", "-b", branch, folder, from ?? base);
+		if (made.code !== 0) throw new Error(wordsOf(made));
+		return branch;
+	}
+	const back = await add(folder, branch);
+	if (back.code === 0) return branch;
+	if (!/already (used by worktree|checked out)/.test(back.err)) throw new Error(wordsOf(back));
+	let next = 2;
+	while (!(await isNew(`${branch}-${next}`))) next++;
+	const made = await add("--no-track", "-b", `${branch}-${next}`, folder, `refs/heads/${branch}`);
+	if (made.code !== 0) throw new Error(wordsOf(made));
+	return `${branch}-${next}`;
+}
+
+/** Says something in a submodule with commits, stashed ones too, that no remote has. */
+const LOOSE = "git rev-list -n1 HEAD --branches --glob=refs/stash --not --remotes --tags";
 
 /**
  * Removes a thread's folder unless it holds what is nowhere else (see the file's head); its branch goes along only when
@@ -125,7 +172,7 @@ export async function addFolder(run: Run, place: Place): Promise<void> {
 export async function removeFolder(run: Run, place: Place): Promise<string | undefined> {
 	const { root, folder, branch } = place;
 	if (await isFolderOf(run, root, folder)) {
-		const status = await git(run, root, ["status", "--porcelain"], folder);
+		const status = await git(run, root, ["status", "--porcelain", "--ignore-submodules=none"], folder);
 		if (status.code !== 0) return wordsOf(status);
 		if (status.out.trim() !== "") return "changed";
 		const loose = await git(
@@ -140,7 +187,15 @@ export async function removeFolder(run: Run, place: Place): Promise<string | und
 	// Without force: git looks again itself, and refuses one it can't read.
 	if (await isListed(run, place)) {
 		const removed = await git(run, root, ["worktree", "remove", folder]);
-		if (removed.code !== 0) return wordsOf(removed);
+		if (removed.code !== 0) {
+			if (!/containing submodules/.test(removed.err)) return wordsOf(removed);
+			// Git never removes these by itself, and their own repositories go with the folder.
+			const loose = await git(run, root, ["submodule", "--quiet", "foreach", "--recursive", LOOSE], folder);
+			if (loose.code !== 0) return wordsOf(loose);
+			if (loose.out.trim() !== "") return "commits";
+			const forced = await git(run, root, ["worktree", "remove", "--force", folder]);
+			if (forced.code !== 0) return wordsOf(forced);
+		}
 	}
 	// Its commits are elsewhere; git keeps one checked out in another folder.
 	if (await isMerged(run, place)) await git(run, root, ["branch", "--quiet", "-D", "--", branch]);
@@ -151,6 +206,8 @@ export async function removeFolder(run: Run, place: Place): Promise<string | und
 async function isMerged(run: Run, { root, branch, base }: Place): Promise<boolean> {
 	const ref = `refs/heads/${branch}`;
 	if (base === "" || (await commitOf(run, root, ref)) === undefined) return false;
-	const { code, out } = await git(run, root, ["rev-list", "-n1", ref, "--not", base]);
+	const at = await commitAt(run, root, base);
+	if (at === undefined) return false;
+	const { code, out } = await git(run, root, ["rev-list", "-n1", ref, "--not", at]);
 	return code === 0 && out.trim() === "";
 }

@@ -113,6 +113,12 @@ export const WorkSettings = obj({ base: RefText, prefix: RefText, setup: str({ m
 /** How threads work on code (see `WorkSettings`). */
 export type WorkSettings = Static<typeof WorkSettings>;
 
+/** What the settings show; `setupOff`: the set-up command was set for another machine, and runs once saved again. */
+export const WorkShown = obj({ base: str(), prefix: str(), setup: str(), setupOff: bool() });
+
+/** How threads work on code as the settings show it (see `WorkShown`). */
+export type WorkShown = Static<typeof WorkShown>;
+
 /** A thread as the coordinator's agent sees it. */
 export const ThreadLook = obj({
 	thread: SessionId,
@@ -190,7 +196,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		limit: union([int({ min: 1, max: LIMIT_MAX }), nul()]),
 		threads: listOf(ThreadNote),
 		/** How threads work on code. */
-		work: union([WorkSettings, nul()]),
+		work: union([WorkShown, nul()]),
 		/** The threads' own folders: those of threads the caller sees, and of ones archived since. */
 		folders: listOf(ThreadFolder),
 	},
@@ -217,8 +223,11 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		message: method(obj({ thread: SessionId, ...TextFrom }), EntryText),
 		/** The calling thread's own line. */
 		note: method(obj({ line: Line }), nul()),
-		/** Waits until the calling thread's own folder is ready, made again where it was taken away. */
-		ready: method(obj({}), nul()),
+		/**
+		 * Waits until the calling thread's own folder is ready, made again where it was taken away; gives what the thread
+		 * should know of that before it goes on (`""`: nothing).
+		 */
+		ready: method(obj({}), str()),
 		/** A run of the calling session ended. */
 		ended: method(Run, nul()),
 	},

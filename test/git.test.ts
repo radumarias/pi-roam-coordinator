@@ -6,7 +6,7 @@ import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { addFolder, baseOf, fetched, isFolderOf, removeFolder, repositoryOf } from "../git.ts";
+import { addFolder, baseOf, branchAt, fetched, isFolderOf, removeFolder, repositoryOf } from "../git.ts";
 import { commit, git, run, type TestRepo, testRepo } from "./repo.ts";
 
 let repo: TestRepo;
@@ -26,7 +26,8 @@ const there = (path: string) =>
 		() => false,
 	);
 const branches = async () => (await git(repo.root, "branch", "--format=%(refname:short)")).split("\n");
-const add = async (base = "origin/main") => addFolder(run, { root: repo.root, folder, branch, base });
+const add = async (base = "origin/main", partial = false) =>
+	addFolder(run, { root: repo.root, folder, branch, base }, partial);
 const remove = () => removeFolder(run, { root: repo.root, folder, branch, base: "origin/main" });
 
 describe("finding a repository", () => {
@@ -49,6 +50,24 @@ describe("finding a repository", () => {
 	});
 });
 
+describe("a repository that can't be told", () => {
+	it("is refused with git's words, never taken for none: threads would share the people's folder", async () => {
+		const says = (code: number, err: string) => async () => ({ code, out: "", err });
+		await assert.rejects(repositoryOf(says(128, "fatal: detected dubious ownership in repository"), "/x"), /dubious/);
+		await assert.rejects(repositoryOf(says(-1, "The command took too long"), "/x"), /too long/);
+		assert.equal(await repositoryOf(says(127, "git: not found"), "/x"), undefined);
+		// Before 2.31 it gives the option back.
+		const old = async () => ({ code: 0, out: "--path-format=absolute\n/x\n\n", err: "" });
+		await assert.rejects(repositoryOf(old, "/x"), /2\.31/);
+	});
+
+	it("is none for a folder the one around it keeps nothing of", async () => {
+		await mkdir(join(repo.root, "own"));
+		await writeFile(join(repo.root, "own", "a.txt"), "A\n");
+		assert.equal(await repositoryOf(run, join(repo.root, "own")), undefined);
+	});
+});
+
 describe("the branch a thread starts from", () => {
 	it("is the remote's default branch, as it is there now", async () => {
 		const other = join(repo.own, "other");
@@ -58,7 +77,7 @@ describe("the branch a thread starts from", () => {
 		// Commits on the person's own branch are theirs.
 		await git(repo.root, "checkout", "-qb", "mine");
 		await commit(repo.root, "mine.md", "Mine\n");
-		assert.equal(await fetched(run, repo.root), true);
+		assert.equal(await fetched(run, repo.root, ""), true);
 		assert.equal(await baseOf(run, repo.root, ""), "origin/main");
 		await add();
 		assert.equal(await there(join(folder, "news.md")), true);
@@ -69,23 +88,42 @@ describe("the branch a thread starts from", () => {
 		await git(repo.root, "remote", "set-head", "origin", "--delete");
 		assert.equal(await baseOf(run, repo.root, ""), "origin/main");
 		await git(repo.root, "remote", "remove", "origin");
-		assert.equal(await fetched(run, repo.root), true);
+		assert.equal(await fetched(run, repo.root, ""), true);
 		assert.equal(await baseOf(run, repo.root, ""), "main");
 	});
 
 	it("is the one people set, the remote's before their own, and refused when there is none", async () => {
 		await git(repo.root, "branch", "local");
 		await git(repo.root, "push", "-q", "origin", "main:release");
-		await fetched(run, repo.root);
+		await fetched(run, repo.root, "");
 		assert.equal(await baseOf(run, repo.root, "release"), "origin/release");
 		assert.equal(await baseOf(run, repo.root, "origin/release"), "origin/release");
 		assert.equal(await baseOf(run, repo.root, "local"), "local");
 		await assert.rejects(baseOf(run, repo.root, "gone"), /no branch "gone"/);
 	});
 
+	it("is fetched from the remote it names", async () => {
+		const upstream = join(repo.own, "upstream.git");
+		await git(repo.own, "clone", "-q", "--bare", repo.origin, upstream);
+		await git(repo.root, "remote", "add", "upstream", upstream);
+		assert.equal(await fetched(run, repo.root, "upstream/main"), true);
+		assert.equal(await baseOf(run, repo.root, "upstream/main"), "upstream/main");
+		await rm(upstream, { recursive: true });
+		assert.equal(await fetched(run, repo.root, "upstream/main"), false);
+	});
+
+	it("is the branch, not a tag of the same name", async () => {
+		await commit(repo.root, "tag.md", "Tag\n");
+		await git(repo.root, "tag", "origin/main");
+		assert.equal(await add(), branch);
+		assert.equal(await there(join(folder, "tag.md")), false);
+		assert.equal(await remove(), undefined);
+		assert.deepEqual(await branches(), ["main"]);
+	});
+
 	it("is the last known one when the remote can't be reached", async () => {
 		await rm(repo.origin, { recursive: true });
-		assert.equal(await fetched(run, repo.root), false);
+		assert.equal(await fetched(run, repo.root, ""), false);
 		assert.equal(await baseOf(run, repo.root, ""), "origin/main");
 	});
 });
@@ -121,6 +159,26 @@ describe("a thread's folder", () => {
 		assert.equal(await there(join(folder, "green.md")), true);
 	});
 
+	it("is made again whole where making it was cut off", async () => {
+		await add();
+		await rm(join(folder, "tea.md"));
+		// Git keeps it locked until it is whole.
+		await git(repo.root, "worktree", "lock", "--reason", "initializing", folder);
+		assert.equal(await add("origin/main", true), branch);
+		assert.equal(await there(join(folder, "tea.md")), true);
+		assert.equal(await git(folder, "status", "--porcelain"), "");
+	});
+
+	it("goes on from its branch on a new one while someone has that checked out", async () => {
+		await add();
+		await commit(folder, "green.md", "Green\n");
+		await remove();
+		await git(repo.root, "checkout", "-q", branch);
+		assert.equal(await add(), `${branch}-2`);
+		assert.equal(await there(join(folder, "green.md")), true);
+		assert.equal(await branchAt(run, folder), `${branch}-2`);
+	});
+
 	it("is not mistaken for a folder of another repository around it", async () => {
 		await git(repo.own, "init", "-q");
 		await mkdir(folder);
@@ -140,6 +198,27 @@ describe("removing a thread's folder", () => {
 		assert.equal(await there(join(folder, "tea.md")), true);
 	});
 
+	it("keeps a new file also where git is set not to show those", async () => {
+		await git(repo.root, "config", "status.showUntrackedFiles", "no");
+		await writeFile(join(folder, "new.md"), "New\n");
+		assert.equal(await remove(), "changed");
+		assert.equal(await there(join(folder, "new.md")), true);
+	});
+
+	it("takes one with a submodule, unless that holds what is nowhere else", async () => {
+		const lib = join(repo.own, "lib.git");
+		await git(repo.own, "clone", "-q", "--bare", repo.origin, lib);
+		const allow = ["-c", "protocol.file.allow=always"];
+		await git(folder, ...allow, "submodule", "--quiet", "add", lib, "lib");
+		await git(folder, "commit", "-qm", "lib");
+		await commit(join(folder, "lib"), "more.md", "More\n");
+		await git(folder, "commit", "-qam", "lib moved");
+		assert.equal(await remove(), "commits");
+		await git(join(folder, "lib"), "push", "-q", "origin", "HEAD:main");
+		assert.equal(await remove(), undefined);
+		assert.equal(await there(folder), false);
+	});
+
 	it("keeps it while it has commits on no branch", async () => {
 		await git(folder, "checkout", "-q", "--detach");
 		await commit(folder, "loose.md", "Loose\n");
@@ -156,7 +235,7 @@ describe("removing a thread's folder", () => {
 	it("takes the branch too once its commits are in the base, or when it has none", async () => {
 		await commit(folder, "green.md", "Green\n");
 		await git(folder, "push", "-q", "origin", "HEAD:main");
-		await fetched(run, repo.root);
+		await fetched(run, repo.root, "");
 		assert.equal(await remove(), undefined);
 		assert.deepEqual(await branches(), ["main"]);
 		await add();
@@ -167,8 +246,10 @@ describe("removing a thread's folder", () => {
 	it("keeps a branch the thread left for another one", async () => {
 		await commit(folder, "green.md", "Green\n");
 		await git(folder, "checkout", "-qb", "better-name");
+		assert.equal(await branchAt(run, folder), "better-name");
 		assert.equal(await remove(), undefined);
 		assert.deepEqual(await branches(), ["better-name", "main", branch]);
+		assert.equal(await branchAt(run, folder), "");
 	});
 
 	it("is done with one deleted by hand", async () => {

@@ -42,6 +42,10 @@ const FOLDER: StoredFolder = {
 	why: "",
 	prepared: false,
 	archived: false,
+	private: false,
+	added: false,
+	on: "",
+	news: "",
 	texts: [],
 	sent: 0,
 	at: epochOf(1),
@@ -107,8 +111,8 @@ it("finds a thread's folder by its session and a Coordinator's by it, and change
 	assert.equal(await store.move({ id: FOLDER.id, from: "preparing", to: "removing" }, context), false);
 	assert.equal(await store.move({ id: FOLDER.id, from: "ready", to: "removing" }, context), true);
 	assert.equal((await row())?.state, "removing");
-	// One gone with its thread away is of no more use to anyone who reads the list.
-	assert.equal(await store.move({ id: FOLDER.id, from: "removing", to: "gone", archived: true }, context), true);
+	// One gone is of no more use to anyone who reads the list.
+	assert.equal(await store.move({ id: FOLDER.id, from: "removing", to: "gone" }, context), true);
 	assert.equal(await shown(), 0);
 	assert.equal((await store.folders.standing.page({}, 9, context)).items.length, 0);
 	await store.drop({ id: FOLDER.id }, context);

@@ -17,7 +17,6 @@ import {
 	nul,
 	obj,
 	opt,
-	or,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -32,9 +31,11 @@ import { FIRST_WORK } from "./work.ts";
 
 /**
  * A thread's folder as stored. `session` is `""` until its session is made; `place` and `machine` where that works,
- * `root` the people's own copy, `inside` where in it the thread works (`""`: at its top), `base` what the branch began at (`""` until it did). `prepared`: the set-up command had
- * its turn. `archived`: the thread was away when the folder was last looked at. `texts` is what the thread is still to
- * hear, `sent` how much it heard before; `why` the reason in state `kept` or `failed`, `at` when the state last changed.
+ * `root` the people's own copy, `inside` where in it the thread works (`""`: at its top), `base` what the branch began
+ * at (`""` until it did), `on` the branch it was on last where that is another (`""`: `branch`). `added`: git made the
+ * folder whole; `prepared`: the set-up command had its turn. `archived` and `private`: how the thread was when last
+ * looked at. `texts` is what the thread is still to hear, `sent` how much it heard before, `news` what it is told before
+ * its next command; `why` the reason in state `kept` or `failed`, `at` when the state last changed.
  */
 export const StoredFolder = obj({
 	id: str(),
@@ -52,6 +53,10 @@ export const StoredFolder = obj({
 	why: str(),
 	prepared: bool(),
 	archived: bool(),
+	private: bool(),
+	added: bool(),
+	on: str(),
+	news: str(),
 	texts: arr(str()),
 	sent: int(),
 	at: EpochMs,
@@ -74,7 +79,7 @@ export const WorkStore = coordinatorPlugin.local("work", {
 			one: One,
 			ofSession: obj({ session: str() }),
 			of: obj({ sessions: arr(str()) }),
-			/** What its people see: all but the ones gone with their threads away. */
+			/** What its people see: all but the ones gone. */
 			shown: Of,
 			/** Those there is something to do about: all but the ones gone. */
 			standing: obj({}),
@@ -84,7 +89,16 @@ export const WorkStore = coordinatorPlugin.local("work", {
 		/** Its session was made: what that is to hear, once the folder is ready. */
 		begin: method(obj({ id: str(), session: str(), text: str() }), nul()),
 		change: method(
-			obj({ id: str(), base: opt(str()), why: opt(str()), prepared: opt(bool()), archived: opt(bool()) }),
+			obj({
+				id: str(),
+				base: opt(str()),
+				why: opt(str()),
+				prepared: opt(bool()),
+				private: opt(bool()),
+				added: opt(bool()),
+				on: opt(str()),
+				news: opt(str()),
+			}),
 			nul(),
 		),
 		/** Changes the state from the one seen, with what goes with it; `false` where it is another by now. */
@@ -138,6 +152,10 @@ const Folders = coordinatorPlugin.table("work-folders", {
 		why: str(),
 		prepared: bool(),
 		archived: bool(),
+		private: bool(),
+		added: bool(),
+		on: str(),
+		news: str(),
 		texts: json(arr(str()), { version: 1 }),
 		sent: int(),
 		at: EpochMs,
@@ -178,9 +196,7 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					// Index `by_coordinator`.
 					shown: ({ coordinator }: { coordinator: CoordinatorId }) =>
 						query(Folders)
-							.where((row) =>
-								and(eq(row.coordinator, coordinator), or(ne(row.state, "gone"), eq(row.archived, false))),
-							)
+							.where((row) => and(eq(row.coordinator, coordinator), inArray(row.state, STANDING)))
 							.orderBy((row) => row.id),
 					// Index `by_state`: those gone, the most in time, aren't read.
 					standing: (_args: Record<never, never>) =>

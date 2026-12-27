@@ -17,7 +17,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
 import styles from "./app.module.css";
-import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, SETUP_MAX, type WorkSettings } from "./contract.ts";
+import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, SETUP_MAX, type WorkShown } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** What the part reads. */
@@ -92,18 +92,19 @@ function GoalField({ goal, configure }: { readonly goal: string; readonly config
 }
 
 /** How threads work on code, saved together; what is typed stays until then, also when a save is refused. */
-function WorkFields({ work, configure }: { readonly work: WorkSettings; readonly configure: Configure }) {
+function WorkFields({ work, configure }: { readonly work: WorkShown; readonly configure: Configure }) {
 	const { t } = useMessages(messages);
 	const action = useAction(configure);
-	const [draft, setDraft] = useState<Partial<WorkSettings>>({});
+	const [draft, setDraft] = useState<Partial<Record<WorkField, string>>>({});
 	const now = { ...work, ...draft };
 	const changed = WORK_FIELDS.some((field) => now[field].trim() !== work[field]);
 	const save = async () => {
-		const typed = Object.fromEntries(Object.entries(draft).map(([field, text]) => [field, text.trim()]));
+		const all = work.setupOff ? { setup: work.setup, ...draft } : draft;
+		const typed = Object.fromEntries(Object.entries(all).map(([field, text]) => [field, text.trim()]));
 		const saved = await action.run((ctx) => configure.setWork(typed, ctx));
 		if (saved.kind === "done") setDraft((later) => (later === draft ? {} : later));
 	};
-	const typing = (field: keyof WorkSettings) => ({
+	const typing = (field: WorkField) => ({
 		"data-coordinator-work": field,
 		onValueChange: (text: string) => setDraft((before) => ({ ...before, [field]: text })),
 		value: now[field],
@@ -122,10 +123,10 @@ function WorkFields({ work, configure }: { readonly work: WorkSettings; readonly
 			<Field.Root>
 				<Field.Label>{t("workSetup")}</Field.Label>
 				<TextArea {...typing("setup")} maxLength={SETUP_MAX} placeholder="npm ci" rows={2} />
-				<Field.Description>{t("workSetupUse")}</Field.Description>
+				<Field.Description>{t(work.setupOff ? "workSetupOff" : "workSetupUse")}</Field.Description>
 			</Field.Root>
 			<ErrorLine text={action.error} />
-			{changed ? (
+			{changed || work.setupOff ? (
 				<Button data-coordinator-work-save="" onClick={() => void save()} pending={action.pending}>
 					{t("save")}
 				</Button>
@@ -135,6 +136,7 @@ function WorkFields({ work, configure }: { readonly work: WorkSettings; readonly
 }
 
 const WORK_FIELDS = ["base", "prefix", "setup"] as const;
+type WorkField = (typeof WORK_FIELDS)[number];
 
 /** How many threads may work at once. */
 function LimitPick({ limit, configure }: { readonly limit: number; readonly configure: Configure }) {

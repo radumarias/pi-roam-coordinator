@@ -96,7 +96,7 @@ describe("what a thread is told of its folder", () => {
 	const row = { folder: "/home/ann/x/green", root: "/home/ann/tea", branch: "thread/green-1", base: "origin/main" };
 
 	it("names its folder, its branch and where that began", () => {
-		const text = folderText(row, { stale: false, setup: undefined, back: false });
+		const text = folderText(row, { stale: false, setup: undefined, back: false, instead: "" });
 		assert.match(text, /\/home\/ann\/x\/green/);
 		assert.match(text, /thread\/green-1/);
 		assert.match(text, /origin\/main/);
@@ -105,15 +105,31 @@ describe("what a thread is told of its folder", () => {
 	});
 
 	it("says that the base may be old, and how the set-up command ended", () => {
-		const text = folderText(row, { stale: true, setup: { code: 1, out: "npm: no network" }, back: false });
+		const text = folderText(row, {
+			stale: true,
+			setup: { code: 1, out: "npm: no network" },
+			back: false,
+			instead: "",
+		});
 		assert.match(text, /may be out of date/);
 		assert.match(text, /failed \(exit code 1\)/);
 		assert.match(text, /npm: no network/);
-		assert.match(folderText(row, { stale: false, setup: { code: 0, out: "" }, back: false }), /ran without an error/);
-		assert.match(folderText(row, { stale: false, setup: { code: -1, out: "" }, back: false }), /did not finish/);
+		assert.match(
+			folderText(row, { stale: false, setup: { code: 0, out: "" }, back: false, instead: "" }),
+			/ran without an error/,
+		);
+		assert.match(
+			folderText(row, { stale: false, setup: { code: -1, out: "" }, back: false, instead: "" }),
+			/did not finish/,
+		);
 	});
 
 	it("says that it was made anew for a thread that goes on", () => {
-		assert.match(folderText(row, { stale: false, setup: undefined, back: true }), /made anew/);
+		assert.match(folderText(row, { stale: false, setup: undefined, back: true, instead: "" }), /made anew/);
+	});
+
+	it("says so when its branch was taken and it is on a new one", () => {
+		const text = folderText(row, { stale: false, setup: undefined, back: true, instead: "thread/green-0" });
+		assert.match(text, /thread\/green-0 is checked out in another folder/);
 	});
 });

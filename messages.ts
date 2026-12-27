@@ -97,6 +97,7 @@ export const messages = coordinatorPlugin.messages({
 		workSetupUse:
 			"Runs in each new folder on the machine before the thread begins, maybe more than once. $PI_MAIN_FOLDER is your own folder.",
 		workSetupNone: "No set-up command",
+		workSetupOff: "Set for another machine: it doesn't run until it is saved again.",
 		save: "Save",
 	},
 	de: {
@@ -193,6 +194,7 @@ export const messages = coordinatorPlugin.messages({
 		workSetupUse:
 			"Läuft in jedem neuen Ordner auf dem Rechner, bevor der Thread beginnt, vielleicht mehrmals. $PI_MAIN_FOLDER ist dein eigener Ordner.",
 		workSetupNone: "Kein Befehl zum Einrichten",
+		workSetupOff: "Für eine andere Maschine gesetzt: Er läuft erst, wenn er wieder gespeichert wird.",
 		save: "Speichern",
 	},
 });

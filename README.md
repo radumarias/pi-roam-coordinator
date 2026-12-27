@@ -53,8 +53,8 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 ## Threads that change code
 
 Threads at work at once don't get into each other's changes, and none touches your own copy of the code. This needs a
-place whose folder is in a git repository, and git 2.31 or newer on that computer. In any other place threads share
-the place's folder.
+place whose folder is kept in a git repository, and git 2.31 or newer on that computer. In any other place threads
+share the place's folder.
 
 - A thread's folder is a git worktree in `~/.pi-coordinator/<repository>/`, on a new branch (`thread/<title>-<id>`).
   It begins at the remote's newest default branch; without a remote, at what your copy has checked out. The list shows
@@ -65,9 +65,10 @@ the place's folder.
   from, say. When it fails, or takes over 30 minutes, the thread starts all the same and is told.
 - When a thread is resolved and has been quiet for an hour, or was archived or deleted, its folder is removed. One
   with changes not committed, or with commits that are on no branch, is kept and listed under **Kept folders** with
-  why. The branch stays, unless all of it is in the branch it began at.
+  why, or, when its thread was Private, not listed. The branch stays, unless all of it is in the branch it began at.
 - **Files git ignores go with the folder**, such as a `.env` or build output: nothing counts them as changes.
-- A thread told something after its folder was removed gets it back, on its branch.
+- A thread told something after its folder was removed gets it back, on its branch. While someone has that checked out,
+  it goes on from it on a new one.
 - Threads you start yourself, and those the coordinator says need no code, work in the place's own folder.
 
 ## Who sees and does what

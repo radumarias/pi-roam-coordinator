@@ -38,8 +38,18 @@ import {
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { type LocationChoiceInput, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { Bell } from "./bell.ts";
-import type { CoordinatorId, ThreadFolder, WorkSettings } from "./contract.ts";
-import { addFolder, baseOf, fetched, isFolderOf, type Ran, type Run, removeFolder, repositoryOf } from "./git.ts";
+import type { CoordinatorId, ThreadFolder, WorkShown } from "./contract.ts";
+import {
+	addFolder,
+	baseOf,
+	branchAt,
+	fetched,
+	isFolderOf,
+	type Ran,
+	type Run,
+	removeFolder,
+	repositoryOf,
+} from "./git.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { isBusy, type Known, type Own, ownOf, placed, rowsOf, sessionsAt } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
@@ -65,7 +75,7 @@ const SETUP_SAID = 2_000;
 /** The most kept of what git says. */
 const SAID_MAX = 1_000_000;
 
-/** Runs `command` on a machine; -1 where it didn't start or took too long. `last`: only so much of the end is kept. */
+/** Runs `command` on a machine (`Ran` says how it ended). `last`: only so much of the end of what it says is kept. */
 async function ranOn(
 	{ env }: MachineHost,
 	command: string | readonly string[],
@@ -80,7 +90,9 @@ async function ranOn(
 	const result = await env.exec(command, { ...options, onOutput }, ctx);
 	ctx.abortSignal?.throwIfAborted();
 	const { stdout: out, stderr: err } = said;
-	return result.ok ? { code: result.value.exitCode, out, err } : { code: -1, out, err: err || result.error.message };
+	if (result.ok) return { code: result.value.exitCode, out, err };
+	const { code, message } = result.error;
+	return { code: code === "spawn_error" ? 127 : -1, out, err: err || message };
 }
 
 /** Git on machine `at`: it never asks for a password, as nobody would see it. */
@@ -107,9 +119,12 @@ async function reached(
 	return undefined;
 }
 
-/** How `coordinator`'s threads work on code, and where the set-up command may run. */
+/** The settings where nobody set anything. */
+const UNSET = { ...FIRST_WORK, setupMachine: "" };
+
+/** How `coordinator`'s threads work on code, and where the set-up command may run (`""`: nowhere). */
 async function settingsOf(store: Store, coordinator: CoordinatorId, ctx: Root) {
-	return (await store.settings.one.page({ coordinator }, 1, ctx)).items[0] ?? { ...FIRST_WORK, setupMachine: "" };
+	return (await store.settings.one.page({ coordinator }, 1, ctx)).items[0] ?? UNSET;
 }
 
 /** The folder of thread `session`, where it has one. */
@@ -173,7 +188,13 @@ export async function planned(
 			"coordinator: the machine this workspace's folder is on can't be reached now, so no thread was started: " +
 				"tell people, or try again later.",
 		);
-	const repository = await repositoryOf(gitOn(at, ctx), people);
+	const repository = await repositoryOf(gitOn(at, ctx), people).catch((error: Error) => {
+		throw invalid(
+			"args",
+			`coordinator: git can't tell whether ${people} is in a repository, so no thread was started: ${error.message}. ` +
+				"Tell people; `code: false` starts one that works in that folder itself.",
+		);
+	});
 	if (repository === undefined) return undefined;
 	const { root, inside } = repository;
 	const { prefix } = await settingsOf(work, coordinator, ctx);
@@ -194,6 +215,10 @@ export async function planned(
 		why: "",
 		prepared: false,
 		archived: false,
+		private: false,
+		added: false,
+		on: "",
+		news: "",
 		texts: [] as string[],
 		sent: 0,
 	} as const;
@@ -206,31 +231,44 @@ export function mustPrepare({ state, texts }: StoredFolder): boolean {
 	return texts.length > 0 || !(state === "ready" || state === "kept");
 }
 
+/** The branch a thread works on: its own, or the one it went on to. */
+export function branchOf({ branch, on }: Pick<StoredFolder, "branch" | "on">): string {
+	return on || branch;
+}
+
 /** The folders as `Coordinator.folders` gives them: `visible` says which sessions the caller sees. */
 export function shownFolders(rows: readonly StoredFolder[], visible: ReadonlySet<string>): ThreadFolder[] {
-	return rows.flatMap(({ session, name, branch, base, folder, state, why, archived }) => {
+	return rows.flatMap((row) => {
+		const { session, name, base, folder, state, why } = row;
 		const seen = visible.has(session);
-		// Neither here for the caller nor away for everyone: made Private.
-		if (state === "making" || !(seen || archived)) return [];
-		return [{ session: seen ? session : "", name, branch, base, folder, state, why }];
+		// Neither here for the caller nor away for everyone: made Private, which it stays when it is archived.
+		if (state === "making" || !(seen || (row.archived && !row.private))) return [];
+		return [{ session: seen ? session : "", name, branch: branchOf(row), base, folder, state, why }];
 	});
 }
 
 /** How threads work on code as `Coordinator.work` gives it. */
-export function shownWork(row: WorkSettings | undefined): WorkSettings {
-	const { base, prefix, setup } = row ?? FIRST_WORK;
-	return { base, prefix, setup };
+export function shownWork(row: typeof UNSET = UNSET): WorkShown {
+	const { base, prefix, setup, setupMachine } = row;
+	return { base, prefix, setup, setupOff: setup !== "" && setupMachine === "" };
 }
 
 /** How often a thread waiting for its folder looks. */
 const LOOK_MS = 250;
 
-/** Waits until thread `session`'s own folder is ready, having it made again where it is gone; refused where it can't be. */
-export async function ready({ work, bell }: Working, session: SessionId, ctx: Root): Promise<null> {
+/**
+ * Waits until thread `session`'s own folder is ready, having it made again where it is gone; refused where it can't be.
+ * Gives what the thread is to know of it before it goes on, once.
+ */
+export async function ready({ work, bell }: Working, session: SessionId, ctx: Root): Promise<string> {
 	for (let asked = false; ; ) {
 		const row = await folderOf(work, session, ctx);
-		if (row === undefined || row.state === "ready") return null;
-		const { id, state, why } = row;
+		if (row === undefined) return "";
+		const { id, state, why, news } = row;
+		if (state === "ready") {
+			if (news !== "") await work.change({ id, news: "" }, ctx);
+			return news;
+		}
 		if (state === "kept" && !mustPrepare(row)) await work.move({ id, from: state, to: "ready", why: "" }, ctx);
 		else if (asked && state === "failed")
 			throw invalid("args", `coordinator: this thread has no folder to work in: ${why}`);
@@ -327,9 +365,11 @@ async function toDo(host: ServerHost, seeing: Seeing, under: ReadonlyMap<string,
 			const threads = await threadsOf(known, its, root);
 			for (const row of its) {
 				const thread = threads.get(row.id);
+				if (thread !== undefined && thread.private !== row.private)
+					await work.change({ id: row.id, private: thread.private }, root);
 				if (thread !== undefined && row.archived) await isBack(work, row, thread.resolved, root);
 				else if (isDue(row, thread, epochNow()) && !((seeing.away.get(row.machine) ?? 0) > epochNow()))
-					found.push([row, takenAway(thread === undefined)]);
+					found.push([row, takenAway]);
 			}
 		});
 	return found;
@@ -359,14 +399,14 @@ async function threadsOf(known: Known, rows: readonly StoredFolder[], ctx: Root)
 		[...here.values()].map(({ session }) => session),
 		ctx,
 	);
-	const threads = new Map<string, NonNullable<Parameters<typeof isDue>[1]>>();
+	const threads = new Map<string, NonNullable<Parameters<typeof isDue>[1]> & { readonly private: boolean }>();
 	for (const { id, session } of rows) {
 		const one = here.get(session);
-		if (one !== undefined) {
-			const resolved = notes.get(one.session)?.resolved === true;
-			threads.set(id, { here: true, resolved, busy: isBusy(one), touchedAt: one.touchedAt });
-		} else if (session !== "" && (await placed(session as SessionId, ctx)) !== undefined)
-			threads.set(id, { here: false, resolved: false, busy: false, touchedAt: NO_TIME });
+		const at = one ?? (session === "" ? undefined : await placed(session as SessionId, ctx));
+		if (at === undefined) continue;
+		const resolved = one !== undefined && notes.get(one.session)?.resolved === true;
+		const [busy, touchedAt] = one === undefined ? [false, NO_TIME] : [isBusy(one), one.touchedAt];
+		threads.set(id, { here: one !== undefined, private: at.private, resolved, busy, touchedAt });
 	}
 	return threads;
 }
@@ -394,34 +434,47 @@ async function seeTo(host: ServerHost, seeing: Seeing, row: StoredFolder, act: A
 	}
 }
 
-/** Makes a thread's folder ready and tells the thread what waits for it; why it can't be is told the coordinator. */
+/** Makes a thread's folder ready and tells the thread what waits for it; why it can't is told the coordinator. */
 const prepare: Act = async (known, seeing, row, ctx) => {
-	const { work } = known;
-	let told: Told;
 	try {
-		told = await madeReady(known, seeing, row, ctx);
+		const why = await handedOver(known, seeing, row, ctx);
+		if (why !== undefined) await failed(known, seeing, row, why, ctx);
 	} catch (error) {
 		ctx.abortSignal?.throwIfAborted();
 		await failed(known, seeing, row, error instanceof Error ? error.message : String(error), ctx);
-		return;
-	}
-	for (;;) {
-		const now = await folderRow(work, row.id, ctx);
-		// Stopped, or gone, meanwhile.
-		if (now?.state !== "preparing") return;
-		const { texts, sent } = now;
-		if (texts.length > 0) {
-			const about = sent === 0 || told.made ? [folderText(now, { ...told, back: sent > 0 })] : [];
-			const why = await said(known, seeing, now, [...texts, ...about].join("\n\n"), ctx);
-			if (why !== undefined) return failed(known, seeing, now, why, ctx);
-			told = { ...told, made: false };
-		}
-		if (await work.said({ id: row.id, count: texts.length }, ctx)) return;
 	}
 };
 
-/** What making a folder ready came to: whether it is new, whether the remote couldn't be reached, and its set-up. */
-type Told = { readonly made: boolean; readonly stale: boolean; readonly setup: SetUp | undefined };
+/** Makes a folder ready and has its thread hear all that waits; gives why it can't hear it now. */
+async function handedOver(known: Known & Working, seeing: Seeing, row: StoredFolder, ctx: Root) {
+	const { work } = known;
+	const { id } = row;
+	const told = await madeReady(known, seeing, row, ctx);
+	for (let isNew = told.made; ; ) {
+		const now = await folderRow(work, id, ctx);
+		// Stopped, or gone, meanwhile.
+		if (now?.state !== "preparing") return undefined;
+		const { texts, sent, base, root, folder } = now;
+		const about =
+			sent === 0 || isNew
+				? [folderText({ folder, root, base, branch: branchOf(now) }, { ...told, back: sent > 0 })]
+				: [];
+		if (texts.length > 0) {
+			const why = await said(known, seeing, now, [...texts, ...about].join("\n\n"), ctx);
+			if (why !== undefined) return why;
+			isNew = false;
+		} else if (isNew) await work.change({ id, news: about.join("") }, ctx);
+		if (await work.said({ id, count: texts.length }, ctx)) return undefined;
+	}
+}
+
+/** What making a folder ready came to: whether it is new, and what `folderText` says of that. */
+type Told = {
+	readonly made: boolean;
+	readonly stale: boolean;
+	readonly setup: SetUp | undefined;
+	readonly instead: string;
+};
 
 /** Adds the folder of `row` where it isn't there, and runs the set-up command unless that had its turn. */
 async function madeReady(
@@ -435,27 +488,40 @@ async function madeReady(
 	if (at === undefined) throw new Error("its machine can't be reached now");
 	const git = gitOn(at, ctx);
 	const settings = await settingsOf(work, coordinator, ctx);
-	const made = !(await isFolderOf(git, root, folder));
-	const stale = made && !(await fetchedOnce(seeing, at, row, ctx));
+	const made = !(row.added && (await isFolderOf(git, root, folder)));
+	const stale = made && !(await fetchedOnce(seeing, at, row, settings.base, ctx));
+	let instead = "";
 	if (made) {
 		const base = row.base === "" ? await baseOf(git, root, settings.base) : row.base;
 		await emptied(at, folder, inside, false, ctx);
-		await addFolder(git, { ...row, base });
-		await work.change({ id, base, prepared: false, why: "" }, ctx);
+		const before = branchOf(row);
+		const on = await addFolder(git, { root, folder, base, branch: before }, !row.added);
+		if (on !== before) instead = before;
+		await work.change({ id, base, added: true, on: on === row.branch ? "" : on, prepared: false, why: "" }, ctx);
 	}
 	const works = inside === "" ? folder : appendedPath(folder, inside)!;
 	// A branch may lack the place inside the repository its session works in.
 	if (inside !== "") await at.env.createDir(works, { recursive: true }, ctx);
-	if ((row.prepared && !made) || settings.setup.trim() === "") return { made, stale, setup: undefined };
-	const setup = await setUp(at, settings, row, works, ctx);
+	if ((row.prepared && !made) || settings.setup.trim() === "") return { made, stale, setup: undefined, instead };
+	const setup = await setUp(at, settings.setup, row, settings.setupMachine, works, ctx);
+	// Another machine's: people see that in the settings, where they save it again.
+	if (settings.setupMachine !== machine) await work.set({ coordinator, setupMachine: "" }, ctx);
 	await work.change({ id, prepared: true }, ctx);
-	return { made, stale, setup };
+	return { made, stale, setup, instead };
 }
 
 /** Gets what is new for the repository of `row`, or waits for the one who does; `false`: the remote can't be reached. */
-function fetchedOnce({ fetches }: Seeing, at: MachineHost, { machine, root }: StoredFolder, ctx: Root) {
-	const key = `${machine} ${root}`;
-	const fetching = fetches.get(key) ?? fetched(gitOn(at, ctx, FETCH_SECONDS), root).finally(() => fetches.delete(key));
+function fetchedOnce(
+	{ fetches }: Seeing,
+	at: MachineHost,
+	{ machine, root, base }: StoredFolder,
+	wanted: string,
+	ctx: Root,
+): Promise<boolean> {
+	const from = base || wanted;
+	const key = `${machine} ${root} ${from}`;
+	const fetching =
+		fetches.get(key) ?? fetched(gitOn(at, ctx, FETCH_SECONDS), root, from).finally(() => fetches.delete(key));
 	fetches.set(key, fetching);
 	return fetching;
 }
@@ -475,14 +541,16 @@ async function emptied(at: MachineHost, folder: string, inside: string, whole: b
 /** Runs the set-up command in a new folder; not on another machine than its person could use. */
 async function setUp(
 	at: MachineHost,
-	{ setup, setupMachine }: WorkSettings & { readonly setupMachine: string },
+	command: string,
 	{ machine, root }: StoredFolder,
+	setupMachine: string,
 	cwd: string,
 	ctx: Root,
 ): Promise<SetUp> {
-	if (setupMachine !== machine) return { code: -1, out: "It was set for another machine." };
+	if (setupMachine !== machine)
+		return { code: -1, out: "It was set for another machine: a person has to save it again in the settings." };
 	const env = { PI_MAIN_FOLDER: root };
-	const { code, out, err } = await ranOn(at, setup, { cwd, timeout: SETUP_SECONDS, env }, SETUP_SAID, ctx);
+	const { code, out, err } = await ranOn(at, command, { cwd, timeout: SETUP_SECONDS, env }, SETUP_SAID, ctx);
 	return { code, out: `${out}\n${err}`.trim().slice(-SETUP_SAID) };
 }
 
@@ -524,26 +592,37 @@ async function failed(known: Known & Working, { deliver }: Seeing, row: StoredFo
 }
 
 /** Takes a folder away once its thread is done with it, or, where that would lose something, keeps it and says why. */
-function takenAway(archived: boolean): Act {
-	return async ({ work, keep }, { away }, row, ctx) => {
-		const { id, state, place, machine, folder, inside } = row;
-		const at = await reached(keep(), place, machine, ctx);
-		if (at === undefined) {
-			away.set(machine, epochNow() + RETRY_MS);
-			return;
-		}
-		if (!(await work.move({ id, from: state, to: "removing", archived }, ctx))) return;
-		const why = await removeFolder(gitOn(at, ctx), row);
-		if (why !== undefined) {
-			await work.move({ id, from: "removing", to: "kept", why, at: epochNow() }, ctx);
-			return;
-		}
-		// One git never had: the empty folders it was planned with.
-		await emptied(at, folder, inside, true, ctx);
-		if (await isGone(row, ctx)) await work.drop({ id }, ctx);
-		else await work.move({ id, from: "removing", to: "gone" }, ctx);
-	};
-}
+const takenAway: Act = async (known, { away }, row, ctx) => {
+	const { work, keep } = known;
+	const { id, state, place, machine, root, folder, inside, base, branch } = row;
+	const at = await reached(keep(), place, machine, ctx);
+	if (at === undefined) {
+		away.set(machine, epochNow() + RETRY_MS);
+		return;
+	}
+	const thread = async () => (await threadsOf(known, [row], ctx)).get(id);
+	const archived = (await thread()) === undefined;
+	if (!(await work.move({ id, from: state, to: "removing", archived }, ctx))) return;
+	// Its thread may have gone on while the machine was reached: from now on that waits for the folder.
+	if (!isDue(row, await thread(), epochNow())) {
+		await work.move({ id, from: "removing", to: state }, ctx);
+		return;
+	}
+	const git = gitOn(at, ctx);
+	const on = (await isFolderOf(git, root, folder)) ? await branchAt(git, root, folder) : branchOf(row);
+	const why = await removeFolder(git, { root, folder, base, branch }).catch((error: Error) => error.message);
+	if (why !== undefined) {
+		await work.move({ id, from: "removing", to: "kept", why, at: epochNow() }, ctx);
+		return;
+	}
+	// One git never had: the empty folders it was planned with.
+	await emptied(at, folder, inside, true, ctx);
+	if (await isGone(row, ctx)) await work.drop({ id }, ctx);
+	else {
+		await work.change({ id, added: false, on: on === "" ? row.on : on === branch ? "" : on }, ctx);
+		await work.move({ id, from: "removing", to: "gone" }, ctx);
+	}
+};
 
 /** Whether a folder's session was deleted for good, or never made: nobody brings it back. */
 async function isGone({ session }: StoredFolder, ctx: Root): Promise<boolean> {

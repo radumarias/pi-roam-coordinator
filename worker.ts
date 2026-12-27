@@ -7,7 +7,15 @@
 // work for their session's main agent. One someone made Private is told where it is; its reports wait until it is shared. Every
 // session whose place allows it gets the tool that makes a coordinator (`make-tool.ts`).
 
-import { agentKind, agentTool, defineFacet, sessionOf, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	agentKind,
+	agentTool,
+	defineFacet,
+	isChordError,
+	sessionOf,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { chord, GenerationTask, hook, type PromptSection, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -68,7 +76,7 @@ export default defineFacet((host, self) => {
 		},
 	});
 	/** The run under way has its folder: asked once per run, before its first tool. */
-	const folder: { ready?: Promise<null> } = {};
+	const folder: { ready?: Promise<string> } = {};
 	let here: SessionObjects["here"] | undefined;
 	switchedTools(self, CoordinatorToolsKind, [makeTool(() => here)], COORDINATORS);
 	switchesTools(self, CoordinatorToolsKind, {
@@ -170,7 +178,7 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
  * can't have it is refused with why. Roam's own tools and scripts' calls of them need none: a thread without its folder
  * can still say so and ask.
  */
-function readying(held: HeldCoordinator, folder: { ready?: Promise<null> }): Hook {
+function readying(held: HeldCoordinator, folder: { ready?: Promise<string> }): Hook {
 	return hook(ToolTask, {
 		beforeTool: async ({ name }, _api, context) => {
 			if (name === SCRIPT || name.includes("__")) return undefined;
@@ -179,12 +187,15 @@ function readying(held: HeldCoordinator, folder: { ready?: Promise<null> }): Hoo
 				context,
 			);
 			try {
-				await folder.ready;
+				const news = await folder.ready;
+				if (news === "") return undefined;
+				folder.ready = Promise.resolve("");
+				return { block: `${news}\n\nNothing was run yet: call it again.` };
 			} catch (error) {
 				folder.ready = undefined;
+				if (isChordError(error, "forbidden")) return undefined;
 				throw error;
 			}
-			return undefined;
 		},
 	});
 }
@@ -195,7 +206,7 @@ function ending(
 	objects: SessionObjects,
 	questions: ReadonlyMap<string, AskCall>,
 	turns: Turns,
-	folder: { ready?: Promise<null> },
+	folder: { ready?: Promise<string> },
 ): Hook {
 	return hook(GenerationTask, {
 		onRunEnd: async (end, api, context) => {

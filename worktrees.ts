@@ -163,7 +163,7 @@ export async function folderOf(store: Store, session: SessionId, ctx: Root): Pro
 }
 
 /** Folder `id`, where it is still known. */
-export async function folderRow(store: Store, id: string, ctx: Root): Promise<StoredFolder | undefined> {
+async function folderRow(store: Store, id: string, ctx: Root): Promise<StoredFolder | undefined> {
 	return (await store.folders.one.page({ id }, 1, ctx)).items[0];
 }
 
@@ -506,9 +506,36 @@ function isDone(pull: StoredPull | undefined, touchedAt: EpochMs): boolean {
 }
 
 /** What is set about `coordinator`'s threads' pull requests. */
-export async function pullSettingsOf(coordinator: CoordinatorId, ctx: Root) {
+async function pullSettingsOf(coordinator: CoordinatorId, ctx: Root) {
 	const { settings } = await ctx.get(PullStore, {});
 	return (await settings.one.page({ coordinator }, 1, ctx)).items[0] ?? NO_PULLS_SET;
+}
+
+/** What a thread on `branch` reads of its pull request; nothing where that is not at GitHub, or git can't say now. */
+async function pullNews(
+	at: MachineHost,
+	root: string,
+	{
+		branch,
+		base,
+		coordinator,
+	}: { readonly branch: string; readonly base: string; readonly coordinator: CoordinatorId },
+	ctx: Root,
+): Promise<string> {
+	const git = gitOn(at, ctx);
+	try {
+		const remote = (await pushedAs(git, root, [branch]))[0]!.remote || (await remoteOf(git, root, ""));
+		if (remote === undefined || (await repositoryOfRemote(at, root, remote, ctx)) === undefined) return "";
+		return pullText({
+			drafts: (await pullSettingsOf(coordinator, ctx)).drafts,
+			base: await atRemote(git, root, base),
+			remote,
+		});
+	} catch {
+		// Its folder is there: it works without.
+		ctx.abortSignal?.throwIfAborted();
+		return "";
+	}
 }
 
 /** Has the pull request of thread `session` asked about now; `false` for one without a branch of its own. */
@@ -642,8 +669,7 @@ async function madeReady(known: Known & Working, seeing: Seeing, row: StoredFold
 		// One it never heard of is its first.
 		const back = row.base !== "" && news === "";
 		news = folderText({ folder, root, base, branch: on }, { stale, back, instead: on === row.on ? "" : row.on });
-		if ((await repositoryOfRemote(at, root, (await pushedAs(git, root, [on]))[0]!.remote, ctx)) !== undefined)
-			news += pullText((await pullSettingsOf(coordinator, ctx)).drafts, await atRemote(git, root, base));
+		news += await pullNews(at, root, { branch: on, base, coordinator }, ctx);
 		await work.change({ id, base, added: true, on, prepared: !sets, why: "", news }, ctx);
 	}
 	const works = appendedPath(folder, inside)!;

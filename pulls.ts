@@ -19,7 +19,7 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineHost, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import type { Bell } from "./bell.ts";
-import { branchAt, isTaken, pushedAs } from "./git.ts";
+import { atRemote, branchAt, isTaken, pushedAs } from "./git.ts";
 import { askFor, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { PullStore, type StoredPull } from "./pull-store.ts";
@@ -199,8 +199,8 @@ async function askedOf(
 		const now = await branchAt(git, folder.root, folder.folder);
 		// The one it began on, the one its folder had last, the one it is on.
 		const names = new Set([folder.branch, folder.on, now].filter((name) => name !== ""));
-		// `origin/main`, or a branch only here.
-		const base = [folder.base, folder.base.slice(folder.base.indexOf("/") + 1)];
+		// A branch only here, or a remote's.
+		const base = [folder.base, await atRemote(git, folder.root, folder.base)];
 		const heads = (await pushedAs(git, folder.root, [...names])).flatMap(({ name, remote, heads }) =>
 			heads.filter((head) => !base.includes(head)).map((head) => ({ branch: name, remote, head })),
 		);
@@ -212,7 +212,10 @@ async function askedOf(
 				if (!sources.has(key)) sources.set(key, sourceOf(at, folder, remote, root));
 				const from = await sources.get(key);
 				if (from === undefined) return [];
-				const own = head === folder.branch || head === row.head || !(await isTaken(git, folder.root, branch, head));
+				const own =
+					head === folder.branch ||
+					head === row.head ||
+					!(await isTaken(git, folder.root, { name: branch, remote }, head));
 				return [{ name: head, remote, own, from }];
 			}),
 		);
@@ -279,24 +282,26 @@ async function keptOf(
 	// Someone else's shows as long as it is open, and never counts as the thread's: it only looks at that.
 	const one = own.find(isOpen) ?? own[0] ?? found.find(isOpen);
 	const untold = heads.find(({ name, from }) => !heard.get(from.key)!.pulls.has(name));
-	if (untold !== undefined && one?.own !== true) {
+	// Only an open one of its own is it whatever the others are.
+	if (untold !== undefined && !(one?.own && isOpen(one))) {
 		await later(known, row, RETRY_MS, heard.get(untold.from.key)!.trouble, root);
 		return [];
 	}
 	const pull = one?.pull ?? null;
 	const { id, next: asked } = row;
-	const next = nextOf(heads.length > 0, pull, thread);
+	const isSettled = row.settledAt !== NO_TIME && row.number === pull?.number;
+	const next = nextOf(heads.length > 0, pull, isSettled, thread);
 	const { name: head, remote } = one?.own ? one : { name: "", remote: "" };
 	const isNews = await known.pulls.answered({ id, asked, pull, head, remote, next }, root);
 	return isNews && pull !== null ? [{ row, number: pull.number, next }] : [];
 }
 
 /** When to ask about a thread's pull request next. */
-function nextOf(atGitHub: boolean, pull: Pull | null, { touchedAt, resolved }: Thread): EpochMs {
+function nextOf(atGitHub: boolean, pull: Pull | null, isSettled: boolean, { touchedAt, resolved }: Thread): EpochMs {
 	// Elsewhere there is nothing to ask.
 	if (!atGitHub) return NO_TIME;
 	// It is seen to once its thread is done, which asks, too.
-	if (pull?.state === "merged") return epochPlus(epochNow(), RETRY_MS);
+	if (pull?.state === "merged" && !isSettled) return epochPlus(epochNow(), RETRY_MS);
 	return nextAsk(pull?.state, touchedAt, epochNow(), resolved);
 }
 
@@ -313,9 +318,11 @@ async function landed(seeing: Seeing, known: Asking, { row, number, next }: Land
 		// Also with work that waits for its folder or for room, or was just sent.
 		const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
 		if (items.some((item) => item.thread === session)) return true;
-		const { working, rows } = await standing(known, own, root);
-		if (working.has(session)) return false;
+		const { working, rows, threads } = await standing(known, own, root);
 		const thread = rows.get(session);
+		const touchedAt = threads.find((one) => one.session === session)?.touchedAt ?? NO_TIME;
+		// Its last run is still to be heard of, which would open it again.
+		if (working.has(session) || touchedAt > (thread?.touchedAt ?? NO_TIME)) return false;
 		// It waits for a person: their answer has it run, which asks again.
 		if (thread?.asking === true) return true;
 		if (thread?.resolved !== true) await marked(known, own, { thread: session, resolved: true }, root);

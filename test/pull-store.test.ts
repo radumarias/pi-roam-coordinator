@@ -90,7 +90,7 @@ it("keeps what is to be asked, the first due first, and what was answered", asyn
 	);
 });
 
-it("says that one was merged until that was seen to, and asks no more of it", async () => {
+it("says that one was merged until that was seen to", async () => {
 	await ask("f1", 10);
 	const merged = (asked: number, next: number, number = 12) =>
 		store.answered(
@@ -104,7 +104,7 @@ it("says that one was merged until that was seen to, and asks no more of it", as
 	// Told more, its thread ran again: the same one is no news, another is.
 	await ask("f1", 200);
 	assert.equal(await merged(200, 260), false);
-	assert.deepEqual(await due(), []);
+	assert.deepEqual(await due(), [["f1", 260]]);
 	await ask("f1", 300);
 	assert.equal(await merged(300, 360, 13), true);
 	// It ran again while that was seen to.

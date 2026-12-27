@@ -115,14 +115,28 @@ export async function pushedAs(run: Run, root: string, names: readonly string[])
 	});
 }
 
+/** How `ref` came to be, as git's log of it says; `""` for one that isn't here, or of which git keeps no log. */
+async function beganBy(run: Run, root: string, ref: string): Promise<string> {
+	const { out } = await answered(run, root, ["reflog", "show", "--format=%gs", ref]);
+	return out.trim().split("\n").at(-1)!;
+}
+
 /**
- * Whether what branch `name` is pushed as, `head`, is someone else's: the branch was taken over from there, not begun
- * here. So it says also of one that isn't here, or of which git keeps no log.
+ * Whether what a branch is pushed as, `head`, is someone else's: the branch was taken over from there, not begun here,
+ * or merely follows one that wasn't first pushed from here. So it says also where git doesn't tell.
  */
-export async function isTaken(run: Run, root: string, name: string, head: string): Promise<boolean> {
-	const { out } = await answered(run, root, ["reflog", "show", "--format=%gs", `refs/heads/${name}`]);
-	const from = /^branch: Created from (.+)$/.exec(out.trim().split("\n").at(-1) ?? "")?.[1];
-	return from === undefined || (await atRemote(run, root, from)) === head;
+export async function isTaken(
+	run: Run,
+	root: string,
+	{ name, remote }: Pick<Pushed, "name" | "remote">,
+	head: string,
+): Promise<boolean> {
+	if (head !== name) {
+		const at = remote || (await remoteOf(run, root, ""));
+		return (await beganBy(run, root, `refs/remotes/${at}/${head}`)) !== "update by push";
+	}
+	const from = /^branch: Created from (.+)$/.exec(await beganBy(run, root, `refs/heads/${name}`))?.[1];
+	return from === undefined || from === "FETCH_HEAD" || (await atRemote(run, root, from)) === head;
 }
 
 /**

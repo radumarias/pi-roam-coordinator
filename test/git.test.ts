@@ -215,8 +215,8 @@ describe("where a branch is pushed", () => {
 	});
 
 	it("is someone else's where it was taken over from a remote, not where it was begun here", async () => {
-		const theirs = (name: string, head = name) => isTaken(run, repo.root, name, head);
-		await git(repo.root, "push", "-q", "origin", "HEAD:ann/other", "HEAD:ann/more");
+		const theirs = (name: string, head = name) => isTaken(run, repo.root, { name, remote: "" }, head);
+		for (const name of ["ann/other", "ann/more"]) await git(repo.origin, "branch", name, "main");
 		await git(repo.root, "fetch", "-q");
 		await git(repo.root, "checkout", "-q", "-b", "green");
 		await git(repo.root, "checkout", "-q", "ann/other");
@@ -233,6 +233,26 @@ describe("where a branch is pushed", () => {
 			await Promise.all([theirs("ann/other"), theirs("fetched"), theirs("mine", "ann/more"), theirs("gone")]),
 			[true, true, true, true],
 		);
+		await git(repo.root, "fetch", "-q", "origin", "ann/more");
+		await git(repo.root, "checkout", "-q", "-b", "looked", "FETCH_HEAD");
+		assert.equal(await theirs("looked"), true);
+	});
+
+	it("is its own under another name only where it was first pushed from here", async () => {
+		const theirs = (head: string) => isTaken(run, repo.root, { name: "green", remote: "origin" }, head);
+		await git(repo.origin, "branch", "develop", "main");
+		await git(repo.root, "fetch", "-q");
+		await git(repo.root, "checkout", "-q", "-b", "green");
+		await git(repo.root, "push", "-q", "origin", "HEAD:feature/tea");
+		// What a branch merely follows, also once it was pushed to from here.
+		await git(repo.root, "branch", "-q", "-u", "origin/develop");
+		await commit(repo.root, "more.md", "More\n");
+		await git(repo.root, "push", "-q", "origin", "HEAD:develop");
+		assert.deepEqual(await Promise.all([theirs("feature/tea"), theirs("develop"), theirs("nowhere")]), [
+			false,
+			true,
+			true,
+		]);
 	});
 });
 
@@ -244,7 +264,7 @@ it("says no word of where branches are pushed when git was cut off: that is no a
 	await assert.rejects(addressesOf(slow("get-url"), repo.root, "origin"), /took too long/);
 	await assert.rejects(addressesOf(slow("--get"), repo.root, "origin"), /took too long/);
 	await assert.rejects(pushedAs(slow("for-each-ref"), repo.root, ["main"]), /took too long/);
-	await assert.rejects(isTaken(slow("reflog"), repo.root, "main", "main"), /took too long/);
+	await assert.rejects(isTaken(slow("reflog"), repo.root, { name: "main", remote: "" }, "main"), /took too long/);
 	await assert.rejects(branchAt(slow("symbolic-ref"), repo.root, repo.root), /took too long/);
 });
 

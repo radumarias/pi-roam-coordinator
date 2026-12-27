@@ -220,7 +220,7 @@ const QUIET_PART = 10;
  * while something goes on, else the longer nothing did the later; not at all where its thread is `resolved` without one.
  */
 export function nextAsk(state: PullState | undefined, at: EpochMs, now: EpochMs, resolved = false): EpochMs {
-	if (resolved && (state === undefined || state === "closed")) return NO_TIME;
+	if (resolved && (state === undefined || state === "closed" || state === "merged")) return NO_TIME;
 	const goesOn = state === "running" || state === "landing";
 	const quiet = Math.floor((now - at) / QUIET_PART);
 	return epochPlus(now, goesOn ? ASK_MS.soonest : Math.min(Math.max(quiet, ASK_MS.soonest), ASK_MS.latest));
@@ -243,15 +243,20 @@ export function troubleIn({ code, out, err }: Ran): string {
 /** The most kept of what `gh` says went wrong. */
 const TROUBLE_MAX = 300;
 
-/** What a thread reads of its pull request, as it follows `folderText`; `base` the branch at GitHub it goes to. */
-export function pullText(drafts: boolean, base: string): string {
-	// Else it would go to the repository's default branch.
-	const to = /^[\w./-]*$/.test(base) ? base : `'${base.replaceAll("'", "'\\''")}'`;
-	const command = `gh pr create${drafts ? " --draft" : ""}${base === "" ? "" : ` --base ${to}`}`;
+/** `word` as a command takes it. */
+const inShell = (word: string) => (/^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+
+/** Where a thread's pull request goes: to branch `base` there (`""`: the repository's default one), by `remote` here. */
+type PullTo = { readonly drafts: boolean; readonly base: string; readonly remote: string };
+
+/** What a thread reads of its pull request, as it follows `folderText`. */
+export function pullText({ drafts, base, remote }: PullTo): string {
+	const command = `gh pr create${drafts ? " --draft" : ""}${base === "" ? "" : ` --base ${inShell(base)}`}`;
 	return (
-		"\n- Unless your task says otherwise, end work that changes the repository with a pull request: push your branch " +
-		`(\`git push -u origin HEAD\`) and open one with \`${command}\`, its text saying what changed and why. Told ` +
-		"more later, push to the same branch while it is open. Put its address in your report. Never merge it, unless a " +
-		"person says so: this thread is resolved by itself once it is merged."
+		"\n- Unless your task says otherwise, end work that changes the repository with a pull request, but only where " +
+		`\`gh auth status\` says that you are signed in: push your branch (\`git push -u ${inShell(remote)} HEAD\`) and open ` +
+		`one with \`${command}\`, its text saying what changed and why. Told more later, push to the same branch while it ` +
+		"is open. Put its address in your report. Never merge it, unless a person says so: this thread is resolved by " +
+		"itself once it is merged."
 	);
 }

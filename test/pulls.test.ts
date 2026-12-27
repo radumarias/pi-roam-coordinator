@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
+	epochOf,
 	Request,
 	type SessionId,
 	until,
@@ -18,6 +19,7 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import type { ThreadPull, WorkShown } from "../contract.ts";
 import { PullStore } from "../pull-store.ts";
+import { CoordinatorStore } from "../store.ts";
 import { WorkStore } from "../work-store.ts";
 import { ghAnswers, ghAsked, pullNode } from "./gh.ts";
 import { git, type TestRepo, testRepo } from "./repo.ts";
@@ -177,6 +179,52 @@ describe("a thread's pull request", () => {
 		await eventually(async () => ghAsked().length > asked, "asked again");
 		await new Promise((done) => setTimeout(done, 1_000));
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === false, "open still");
+		// People may open another by hand.
+		const due = await world.t.host.root(
+			async (ctx) => (await ctx.get(PullStore, {})).pulls.due.page({}, 9, ctx),
+			context,
+		);
+		assert.equal(due.items.length, 1);
+	});
+
+	it("merged, is no word on another one that could not be asked about", async () => {
+		const fork = "https://github.com/bob/tea.git";
+		const one = await oneThread(
+			[`${WRITE} && git checkout -qb better && git config branch.better.pushRemote ${fork}`],
+			["Opened."],
+		);
+		const { tea, thread, folder } = one;
+		const bobs = { headRepository: { nameWithOwner: "bob/tea" } };
+		const pulls = { [folder.branch]: [pullNode("merged", 3)], better: [pullNode("open", 14, bobs)] };
+		ghAnswers(pulls, { unreadable: ["bob/tea"] });
+		await say(world, thread, "Go on");
+		await ghOf(tea, (gh) => gh.startsWith("bob/tea: "), "the trouble");
+		assert.equal((await notesOf(world, world.owner, tea, () => true, "the note"))[0]!.resolved, false);
+		ghAnswers(pulls);
+		await dueNow(folder.branch);
+		assert.equal((await stateOf(tea, "open"))[0]!.number, 14);
+	});
+
+	it("merged, leaves its thread open until the last run there was heard of", async () => {
+		const one = await oneThread([WRITE], ["Opened.", "More."]);
+		const { tea, thread, folder } = one;
+		await seen(one, pullNode("open"), "open");
+		// As if its last run ended while the plugin was off: hearing of that opens it again.
+		await world.t.host.root(async (ctx) => {
+			const { items } = await (await ctx.get(PullStore, {})).pulls.due.page({}, 1, ctx);
+			const { coordinator } = items[0]!;
+			await (await ctx.get(CoordinatorStore, {})).setThread(
+				{ coordinator, session: thread, touchedAt: epochOf(1) },
+				ctx,
+			);
+		}, context);
+		ghAnswers({ [folder.branch]: [pullNode("merged")] });
+		await dueNow(folder.branch);
+		await stateOf(tea, "merged");
+		await new Promise((done) => setTimeout(done, 1_000));
+		assert.equal((await notesOf(world, world.owner, tea, () => true, "the note"))[0]!.resolved, false);
+		await say(world, thread, "Go on");
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
 	});
 
 	it("merged while its thread works, leaves that to finish first", async () => {

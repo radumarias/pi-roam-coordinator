@@ -199,14 +199,9 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const row = await tx.get(pulls, { id });
 					if (row === undefined) return false;
-					const isMerged = pull?.state === "merged";
-					const isNews = isMerged && row.settled !== pull.number;
+					const isNews = pull?.state === "merged" && row.settled !== pull.number;
 					const facts = pull === null ? NONE : { ...pull, head, remote };
-					tx.update(
-						pulls,
-						{ id },
-						{ ...facts, trouble: "", next: planned(row, asked, isMerged && !isNews ? NO_TIME : next) },
-					);
+					tx.update(pulls, { id }, { ...facts, trouble: "", next: planned(row, asked, next) });
 					return isNews;
 				}, ctx),
 			settle: ({ id, number, asked, at }, ctx) =>

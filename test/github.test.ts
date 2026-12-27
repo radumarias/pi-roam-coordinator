@@ -232,6 +232,7 @@ describe("when to ask next", () => {
 			"approved",
 			"open",
 			"closed",
+			"merged",
 			undefined,
 		] as const) {
 			assert.equal(after(state), 360_000);
@@ -240,7 +241,8 @@ describe("when to ask next", () => {
 	});
 
 	it("is not once its thread is resolved without an open one", () => {
-		for (const state of ["closed", undefined] as const) assert.equal(nextAsk(state, NOW, NOW, true), NO_TIME);
+		for (const state of ["closed", "merged", undefined] as const)
+			assert.equal(nextAsk(state, NOW, NOW, true), NO_TIME);
 		assert.notEqual(nextAsk("open", NOW, NOW, true), NO_TIME);
 	});
 
@@ -262,8 +264,11 @@ it("tells what keeps `gh` from answering, a missing or signed out one apart", ()
 });
 
 it("has a thread open its pull request, as a draft where that is set, and merge none", () => {
-	assert.match(pullText(false, ""), /`gh pr create`/);
-	assert.match(pullText(true, "develop"), /`gh pr create --draft --base develop`/);
-	assert.match(pullText(false, "it's/$(new)"), /--base 'it'\\''s\/\$\(new\)'`/);
-	assert.match(pullText(false, ""), /[Nn]ever merge/);
+	const text = (drafts: boolean, base: string, remote = "origin") => pullText({ drafts, base, remote });
+	assert.match(text(false, ""), /`git push -u origin HEAD`.*`gh pr create`/);
+	assert.match(text(true, "develop", "up"), /`git push -u up HEAD`.*`gh pr create --draft --base develop`/);
+	assert.match(text(false, "it's/$(new)"), /--base 'it'\\''s\/\$\(new\)'`/);
+	assert.match(text(false, ""), /[Nn]ever merge/);
+	// Without `gh` nothing leaves the machine that didn't before.
+	assert.match(text(false, ""), /only where `gh auth status`/);
 });

@@ -275,12 +275,11 @@ describe("a report", () => {
 
 	it("is kept through a Stop of the coordinator it waited for", async () => {
 		const threads = await modelAnswering(world, ["The note is written."]);
-		const tea = await coordinatorAnswering(world, [
-			script("await new Promise((done) => setTimeout(done, 60_000));"),
-			"Heard.",
-		]);
+		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
+		const waits = `return await tools.pi__subagents__tools__spawn({ name: 'helper', task: 'Help', model: ${JSON.stringify(slow)}, wait: true });`;
+		const tea = await coordinatorAnswering(world, [script(waits), "Heard."]);
 		await say(world, tea.session, "Work a while");
-		await saidIn(world, tea.session, (text) => text.includes("60_000"), "the coordinator at work");
+		await saidIn(world, tea.session, (text) => text.includes("spawn"), "the coordinator at work");
 		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
 		await tellAs(tea, thread, "Write the note");
 		await answeredBy(thread);

@@ -23,7 +23,8 @@ When people write:
   changes something or takes a while, however small it seems. Make that call first, before you look into the task: the
   thread does that. You yourself run no commands and change no files: it would block everyone who writes here.
   Unrelated tasks become separate threads, started together; steps that need each other stay in one. For example, on
-  "fix the typo in the README": \`${toolName("start")}({ title: "Fix README typo", brief: "…" })\`.
+  "fix the typo in the README": \`${toolName("start")}({ title: "Fix README typo", brief: "Find the typo in README.md and
+  correct it, nothing else.", words: "fix the typo in the README" })\`.
 - \`brief\` is the thread's whole task and nothing of the others': it sees nothing of this conversation. Pass the
   person's own words along unchanged in \`words\` when all of what they wrote is about this one thread. When you split a
   message among several threads, leave \`words\` out and put what matters of their wording into each brief.

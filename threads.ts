@@ -12,6 +12,7 @@ import {
 	epochNow,
 	forbidden,
 	type Host,
+	idOf,
 	invalid,
 	NO_TIME,
 	type PiRoamPrincipal,
@@ -19,10 +20,13 @@ import {
 	type SessionId,
 	type Static,
 	sessionOf,
+	ThingsList,
+	until,
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
+import { AgentKind, SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
@@ -139,10 +143,11 @@ export async function make(
 ): Promise<{ readonly thread: SessionId; readonly folder: string; readonly branch?: string }> {
 	const { work, bell } = acting;
 	const plan = code ? await planned(acting, own, title, root) : undefined;
+	const on = model ?? (await ownModel(own, root));
 	const input = {
 		// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
 		shared: true,
-		...(model === null ? {} : { model }),
+		...(on === null ? {} : { model: on }),
 		...(plan === undefined ? {} : { location: plan.location }),
 	};
 	const wanted = { workspace: own.place, name: title, input, by: MAKER };
@@ -162,6 +167,22 @@ export async function make(
 		await made?.(thread, folder, kept);
 	}, BACKGROUND_CONTEXT);
 	return { thread, folder, ...(plan === undefined ? {} : { branch: plan.branch }) };
+}
+
+/**
+ * The coordinator's own model where its workspace has none set for new sessions, else `null`: people choose one under the
+ * chat, and a thread without any fails at once.
+ */
+async function ownModel({ place, session }: Own, root: Ctx<PiRoamPrincipal>): Promise<ModelChoice | null> {
+	if ((await nearestDefaults(place, root)).model !== null) return null;
+	const { list } = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+	const [row] = (await until(list, () => true, root)).rows;
+	const thing = row && idOf(AgentKind, row);
+	if (thing === undefined) return null;
+	const agent = await root.get(AgentKind.contract, { workspace: session, thing });
+	const { rows } = await until(agent.settings, () => true, root);
+	const chosen = rows.find(({ conversation }) => conversation === agent.main.value)?.model;
+	return chosen ?? agent.model.value;
 }
 
 /** Gives a thread that was made its task, `text`, once its folder is ready where it has one. Asked again, it does it once. */

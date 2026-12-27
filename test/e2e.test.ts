@@ -48,6 +48,7 @@ import {
 	startOn,
 	steering,
 	TOOLS,
+	teaAt,
 	type World,
 	worldOf,
 } from "./world.ts";
@@ -141,6 +142,23 @@ describe("a coordinated workspace", () => {
 		assert.match(said, /you run no commands and change no files/i);
 		assert.equal(await readFile(path, "utf8"), "By a thread");
 		await rm(folder, { recursive: true });
+	});
+
+	it("starts threads on the coordinator's own model where the workspace has none set", async () => {
+		const place = await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea");
+		const tea = await teaAt(world, place);
+		const start = script(`return await ${TOOLS}start({ title: "Green tea", brief: "Write the note." });`);
+		const model = await modelAnswering(world, [start, "Started.", "Written.", "Heard."]);
+		// As people choose it under the chat's message box.
+		await steering(world, world.owner, tea.session, async ({ agent }, ctx) => {
+			const conversation = agent.main.value!;
+			await withTicks(agent, "configure")!.setModel({ conversation, model }, ctx);
+		});
+		await say(world, tea.session, "Write a note on green tea");
+		const thread = (await sessionsIn(world, world.owner, place, (names) => names.length === 2, "it")).get(
+			"Green tea",
+		)!;
+		assert.deepEqual(await steering(world, world.owner, thread, async ({ agent }) => agent.model.value), model);
 	});
 
 	it("keeps what people write in a thread there, and hears of a question answered", async () => {

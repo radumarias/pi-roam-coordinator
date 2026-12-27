@@ -168,7 +168,7 @@ export function makePlace(
 }
 
 /** The coordinated workspace at `place`, read as the owner once its coordinator's session is made. */
-function teaAt(world: World, place: WorkspaceId): Promise<Tea> {
+export function teaAt(world: World, place: WorkspaceId): Promise<Tea> {
 	return as(world, world.owner, async (ctx) => {
 		const things = await ctx.get(ThingsList, { workspace: place, kind: CoordinatorKind.name, from: "here" });
 		const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the Coordinator", ctx))).rows;

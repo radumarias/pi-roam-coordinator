@@ -116,15 +116,31 @@ const Queue = coordinatorPlugin.table("queue", {
 	indexes: { by_coordinator: ["coordinator", "place"], by_thread: ["thread"] },
 });
 
+/** The columns of `StoredQueued`: all but the text. */
+const LISTED = [
+	"id",
+	"coordinator",
+	"place",
+	"thread",
+	"folder",
+	"title",
+	"line",
+	"model",
+	"code",
+	"sent",
+	"why",
+	"told",
+] as const;
+
 /** Serves `QueueStore` on `host`. */
 export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(QueueStore, (_params, self) => {
 		const queue = self.table(Queue);
 		// Index `by_coordinator`.
-		const inOrder = ({ coordinator }: { coordinator: CoordinatorId }) =>
+		const inOrder = ({ coordinator }: { coordinator: CoordinatorId }, order: "asc" | "desc" = "asc") =>
 			query(Queue)
 				.where((row) => eq(row.coordinator, coordinator))
-				.orderBy((row) => row.place);
+				.orderBy((row) => row.place, order);
 		// Index `by_thread`.
 		const ofThread = (thread: string) => query(Queue).where((row) => and(eq(row.thread, thread), ne(row.thread, "")));
 		/** Changes the one with `id`; nothing where it is gone. */
@@ -134,7 +150,11 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				return null;
 			}, ctx);
 		return {
-			items: self.queries(queue, { map: ({ text: _text, ...row }) => row }, { of: inOrder }),
+			items: self.queries(
+				queue,
+				{ map: (row) => row, reads: LISTED },
+				{ of: (args: { coordinator: CoordinatorId }) => inOrder(args) },
+			),
 			waiting: async (_args, ctx) => {
 				const found = new Set<CoordinatorId>();
 				for await (const { coordinator } of queue.rows(query(Queue), ctx)) found.add(coordinator);
@@ -147,8 +167,7 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 							tx.update(queue, { id: waits.id }, { text: `${waits.text}\n\n${task.text}` });
 							return waits.id;
 						}
-					let last = 0;
-					for await (const { place } of tx.rows(queue, inOrder({ coordinator }))) last = place;
+					const last = (await tx.page(queue, inOrder({ coordinator }, "desc"), 1)).items[0]?.place ?? 0;
 					const fresh = { place: last + 1, folder: "", sent: false, why: "", told: false };
 					tx.put(queue, { id, coordinator, thread, ...task, ...fresh });
 					return id;

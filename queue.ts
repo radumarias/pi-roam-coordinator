@@ -53,8 +53,8 @@ export function serveQueue(
 		const runtime = self.registry(ServerRuntime);
 		const connections = self.registry(MachineConnections);
 		self.onLive(async (ctx) => {
-			// Side by side, so a machine that takes its time holds up its own Coordinator alone. `true`: it was rung meanwhile, so look again.
-			const under = new Map<CoordinatorId, boolean>();
+			// Side by side, so a machine that takes its time holds up its own Coordinator alone. `again`: it was rung meanwhile.
+			const under = new Map<CoordinatorId, { again: boolean; readonly done: Promise<void> }>();
 			const rests: Rests = new Map();
 			const givenBy = async (coordinator: CoordinatorId) => {
 				const { host } = runtime.value;
@@ -70,28 +70,33 @@ export function serveQueue(
 				} catch (error) {
 					if (ctx.abortSignal?.aborted !== true) reportError("coordinator: giving what waited", error, ctx);
 				}
-				const again = under.get(coordinator);
+				const again = under.get(coordinator)?.again;
 				under.delete(coordinator);
 				if (again === true) next.ring();
 			};
 			let rung = false;
-			for (let at = 0; ; ) {
-				try {
-					const found = await runtime.value.host.root(
-						async (root) => (await root.get(QueueStore, {})).waiting({}, root),
-						ctx,
-					);
-					for (const coordinator of found) {
-						const isUnder = under.has(coordinator);
-						under.set(coordinator, isUnder && (rung || under.get(coordinator) === true));
-						if (!isUnder) void givenBy(coordinator);
+			try {
+				for (let at = 0; ; ) {
+					try {
+						const found = await runtime.value.host.root(
+							async (root) => (await root.get(QueueStore, {})).waiting({}, root),
+							ctx,
+						);
+						for (const coordinator of found) {
+							const one = under.get(coordinator);
+							if (one === undefined) under.set(coordinator, { again: false, done: givenBy(coordinator) });
+							else one.again ||= rung;
+						}
+					} catch (error) {
+						ctx.abortSignal?.throwIfAborted();
+						reportError("coordinator: looking for what waits", error, ctx);
 					}
-				} catch (error) {
-					ctx.abortSignal?.throwIfAborted();
-					reportError("coordinator: looking for what waits", error, ctx);
+					rung = await next.wait(WAITS_MS[at]!, ctx);
+					at = rung ? 0 : Math.min(at + 1, WAITS_MS.length - 1);
 				}
-				rung = await next.wait(WAITS_MS[at]!, ctx);
-				at = rung ? 0 : Math.min(at + 1, WAITS_MS.length - 1);
+			} finally {
+				// None goes on beside the plugin's next version, which would give the same again.
+				await Promise.allSettled([...under.values()].map(({ done }) => done));
 			}
 		});
 		return {};
@@ -164,7 +169,7 @@ async function tellHeld(known: Omit<Acting, "caller">, untold: readonly Held[], 
 		const own = await ownOf(known, root);
 		if (!(await isHome(own, root))) return;
 		const control = await root.get(SessionControl, { session: own.session });
-		const requestId = `coordinator:held:${untold[0]!.id}`;
+		const requestId = `coordinator:held:${untold[0]!.id}:${untold.length}`;
 		const author = authorNamed("Coordinator");
 		await control.send({ text: heldText(untold), author, requestId, whenBusy: "followUp" }, root);
 		for (const { id } of untold) await known.queue.told({ id }, root);

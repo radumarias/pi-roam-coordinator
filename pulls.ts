@@ -20,13 +20,13 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineHost, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import type { Bell } from "./bell.ts";
 import { branchAt, isTaken, pushedAs } from "./git.ts";
-import { askFor, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
+import { askFor, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { PullStore, type StoredPull } from "./pull-store.ts";
 import { QueueStore } from "./queue-store.ts";
 import { giving, QUEUE_MAX } from "./room.ts";
 import { Beside, scoped } from "./scope.ts";
-import { type Known, ownOf, standing } from "./standing.ts";
+import { foldersOf, type Known, ownOf, placed, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { marked } from "./threads.ts";
 import type { Turns } from "./turns.ts";
@@ -34,7 +34,6 @@ import { RETRY_MS } from "./work.ts";
 import { type StoredFolder, WorkStore } from "./work-store.ts";
 import {
 	askSoon,
-	folderRow,
 	gitOn,
 	ranOn,
 	reached,
@@ -116,14 +115,14 @@ type Asking = Known &
 /** A repository at GitHub as machine `at` reaches it, by `key`: threads' that have the same one are asked about at once. */
 type Source = { readonly key: string; readonly at: MachineHost; readonly repository: Repository };
 
-/** A branch at GitHub a thread may have a pull request of; `own`: the thread's work, not someone else's it looks at. */
-type Head = { readonly name: string; readonly own: boolean; readonly from: Source };
+/**
+ * A branch at GitHub a thread may have a pull request of, at `remote` of its repository here; `own`: the thread's work,
+ * not someone else's it looks at.
+ */
+type Head = { readonly name: string; readonly remote: string; readonly own: boolean; readonly from: Source };
 
 /** A thread to ask about, with its branches at GitHub. */
 type Asked = { readonly row: StoredPull; readonly thread: Thread; readonly heads: readonly Head[] };
-
-/** What was heard of a repository: the pull requests by branch, or what is in the way. */
-type Heard = { readonly pulls?: ReadonlyMap<string, Pull | null>; readonly trouble?: string };
 
 /** Asks about the pull requests of one Coordinator's threads, in as few questions as there are repositories. */
 async function askAbout(seeing: Seeing, rows: readonly StoredPull[], root: Root): Promise<void> {
@@ -135,9 +134,13 @@ async function askAbout(seeing: Seeing, rows: readonly StoredPull[], root: Root)
 		coordinator: rows[0]!.coordinator,
 		turns: seeing.turns,
 	};
+	const kept = await foldersOf(
+		rows.map(({ session }) => session),
+		root,
+	);
 	const folders = new Map<string, StoredFolder>();
 	for (const row of rows) {
-		const folder = await folderRow(known.work, row.id, root);
+		const folder = kept.get(row.session);
 		if (folder === undefined) await known.pulls.drop({ id: row.id }, root);
 		// Its thread was moved to another coordinated workspace.
 		else if (folder.coordinator !== known.coordinator) await askSoon(row.session, root);
@@ -194,22 +197,23 @@ async function askedOf(
 		if (at === undefined) throw new Error("out of reach");
 		const git = gitOn(at, root);
 		const now = await branchAt(git, folder.root, folder.folder);
-		// The one it began on, the one its folder had last, the one a pull request was found of, the one it is on.
-		const names = new Set([folder.branch, folder.on, row.head, now].filter((name) => name !== ""));
+		// The one it began on, the one its folder had last, the one it is on.
+		const names = new Set([folder.branch, folder.on, now].filter((name) => name !== ""));
 		// `origin/main`, or a branch only here.
 		const base = [folder.base, folder.base.slice(folder.base.indexOf("/") + 1)];
 		const heads = (await pushedAs(git, folder.root, [...names])).flatMap(({ name, remote, heads }) =>
 			heads.filter((head) => !base.includes(head)).map((head) => ({ branch: name, remote, head })),
 		);
+		// The one a pull request was found of, where it was: here the branch may be gone since, as after a merge.
+		if (row.head !== "") heads.push({ branch: row.head, remote: row.remote, head: row.head });
 		const found = await Promise.all(
 			heads.map(async ({ branch, remote, head }): Promise<Head[]> => {
 				const key = [folder.machine, folder.place, folder.root, remote].join("\n");
 				if (!sources.has(key)) sources.set(key, sourceOf(at, folder, remote, root));
 				const from = await sources.get(key);
 				if (from === undefined) return [];
-				// Known before, it is here no more where merging it deleted it.
 				const own = head === folder.branch || head === row.head || !(await isTaken(git, folder.root, branch, head));
-				return [{ name: head, own, from }];
+				return [{ name: head, remote, own, from }];
 			}),
 		);
 		return { row, thread, heads: found.flat() };
@@ -236,18 +240,21 @@ async function sourceOf(
 /** Asks about `branches` of one repository. */
 async function heardOf({ at, repository }: Source, branches: readonly string[], root: Root): Promise<Heard> {
 	const pulls = new Map<string, Pull | null>();
+	let trouble = "";
 	const options = { cwd: at.home, timeout: GH_SECONDS, env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } };
 	try {
 		for (let from = 0; from < branches.length; from += AT_ONCE) {
 			const some = branches.slice(from, from + AT_ONCE);
 			const ran = await ranOn(at, askFor(repository, some), options, GH_SAID, root);
-			for (const [index, pull] of pullsIn(ran, repository, some.length).entries()) pulls.set(some[index]!, pull);
+			const heard = pullsIn(ran, repository, some);
+			for (const [branch, pull] of heard.pulls) pulls.set(branch, pull);
+			trouble ||= heard.trouble;
 		}
-		return { pulls };
 	} catch (error) {
 		root.abortSignal?.throwIfAborted();
-		return { trouble: (error as Error).message };
+		trouble ||= (error as Error).message;
 	}
+	return { pulls, trouble };
 }
 
 /** A thread whose pull request `number` was merged, to be asked about again at `next` until that is seen to. */
@@ -260,23 +267,27 @@ async function keptOf(
 	heard: ReadonlyMap<string, Heard>,
 	root: Root,
 ): Promise<readonly Landing[]> {
-	const found = heads.flatMap(({ name, own, from }) => {
-		const pull = heard.get(from.key)!.pulls?.get(name);
-		return pull ? [{ name, own, pull }] : [];
-	});
+	const found = heads
+		.flatMap((head) => {
+			const pull = heard.get(head.from.key)!.pulls.get(head.name);
+			return pull ? [{ ...head, pull }] : [];
+		})
+		// The newest first.
+		.toSorted((a, b) => b.pull.number - a.pull.number);
 	const isOpen = ({ pull }: (typeof found)[number]) => pull.state !== "merged" && pull.state !== "closed";
 	const own = found.filter((one) => one.own);
 	// Someone else's shows as long as it is open, and never counts as the thread's: it only looks at that.
 	const one = own.find(isOpen) ?? own[0] ?? found.find(isOpen);
-	const trouble = heads.map(({ from }) => heard.get(from.key)!.trouble).find((text) => text !== undefined);
-	if (trouble !== undefined && one?.own !== true) {
-		await later(known, row, RETRY_MS, trouble, root);
+	const untold = heads.find(({ name, from }) => !heard.get(from.key)!.pulls.has(name));
+	if (untold !== undefined && one?.own !== true) {
+		await later(known, row, RETRY_MS, heard.get(untold.from.key)!.trouble, root);
 		return [];
 	}
 	const pull = one?.pull ?? null;
 	const { id, next: asked } = row;
 	const next = nextOf(heads.length > 0, pull, thread);
-	const isNews = await known.pulls.answered({ id, asked, pull, head: one?.own ? one.name : "", next }, root);
+	const { name: head, remote } = one?.own ? one : { name: "", remote: "" };
+	const isNews = await known.pulls.answered({ id, asked, pull, head, remote, next }, root);
 	return isNews && pull !== null ? [{ row, number: pull.number, next }] : [];
 }
 
@@ -295,16 +306,19 @@ async function landed(seeing: Seeing, known: Asking, { row, number, next }: Land
 	const { coordinator, pulls, queue } = known;
 	/** `true` once there is nothing more to wait for. */
 	const settled = async () => {
-		const folder = await folderRow(known.work, id, root);
-		const thread = folder && (await threadsOf(known, [folder], root)).get(id);
-		// Archived or elsewhere, it is seen to when it is back.
-		if (thread?.here !== true) return true;
+		const at = await placed(session, root);
 		const own = await ownOf(known, root);
+		// Archived or elsewhere, it is seen to when it is back.
+		if (at?.parent !== own.place) return true;
 		// Also with work that waits for its folder or for room, or was just sent.
 		const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
 		if (items.some((item) => item.thread === session)) return true;
-		if ((await standing(known, own, root)).working.has(session)) return false;
-		if (!thread.resolved) await marked(known, own, { thread: session, resolved: true }, root);
+		const { working, rows } = await standing(known, own, root);
+		if (working.has(session)) return false;
+		const thread = rows.get(session);
+		// It waits for a person: their answer has it run, which asks again.
+		if (thread?.asking === true) return true;
+		if (thread?.resolved !== true) await marked(known, own, { thread: session, resolved: true }, root);
 		await pulls.settle({ id, number, asked: next, at: epochNow() }, root);
 		seeing.bell.ring();
 		seeing.next.ring();

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	addFolder,
 	addressesOf,
+	atRemote,
 	baseOf,
 	branchAt,
 	fetched,
@@ -223,12 +224,35 @@ describe("where a branch is pushed", () => {
 		await git(repo.root, "checkout", "-q", "-b", "mine", "origin/ann/more");
 		await git(repo.root, "fetch", "-q", "origin", "refs/heads/ann/more:refs/heads/fetched");
 		assert.deepEqual(await Promise.all([theirs("green"), theirs("next"), theirs("mine")]), [false, false, false]);
+		// One here may end in the same words.
+		await git(repo.root, "branch", "--no-track", "thread/tea", "main");
+		await git(repo.root, "branch", "tea", "thread/tea");
+		assert.equal(await theirs("tea"), false);
 		// `mine` goes on from someone's work under a name of its own; what it follows is theirs still.
 		assert.deepEqual(
 			await Promise.all([theirs("ann/other"), theirs("fetched"), theirs("mine", "ann/more"), theirs("gone")]),
 			[true, true, true, true],
 		);
 	});
+});
+
+it("says no word of where branches are pushed when git was cut off: that is no answer", async () => {
+	const slow =
+		(what: string): Run =>
+		async (argv, cwd) =>
+			argv.includes(what) ? { code: -1, out: "", err: "took too long" } : run(argv, cwd);
+	await assert.rejects(addressesOf(slow("get-url"), repo.root, "origin"), /took too long/);
+	await assert.rejects(addressesOf(slow("--get"), repo.root, "origin"), /took too long/);
+	await assert.rejects(pushedAs(slow("for-each-ref"), repo.root, ["main"]), /took too long/);
+	await assert.rejects(isTaken(slow("reflog"), repo.root, "main", "main"), /took too long/);
+	await assert.rejects(branchAt(slow("symbolic-ref"), repo.root, repo.root), /took too long/);
+});
+
+it("names what a branch began at as its remote does, and nothing for one that is only here", async () => {
+	assert.equal(await atRemote(run, repo.root, "origin/main"), "main");
+	assert.equal(await atRemote(run, repo.root, "main"), "");
+	await git(repo.root, "remote", "add", "origin/more", repo.origin);
+	assert.equal(await atRemote(run, repo.root, "origin/more/feature/tea"), "feature/tea");
 });
 
 describe("a thread's folder", () => {

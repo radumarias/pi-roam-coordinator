@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
+	Request,
 	type SessionId,
 	until,
 	Workspace,
@@ -32,6 +33,7 @@ import {
 	moving,
 	notesOf,
 	pluginCopy,
+	questionsFor,
 	saidIn,
 	say,
 	script,
@@ -84,7 +86,10 @@ const workOf = (tea: Tea, test: (work: WorkShown) => boolean, what: string) =>
 	coordinating(world, world.owner, tea, (ref, ctx) =>
 		until(withTicks(ref, "read")!.work, (work) => work !== null && test(work), within(what, ctx)),
 	);
-const setWork = (tea: Tea, work: { readonly drafts?: boolean; readonly prefix?: string; readonly setup?: string }) =>
+/** What `who` is told of what is in the way, once `test` holds of it. */
+const ghOf = (tea: Tea, test: (gh: string) => boolean, what: string, who = world.owner) =>
+	coordinating(world, who, tea, (ref, ctx) => until(withTicks(ref, "read")!.gh, test, within(what, ctx)));
+const setWork = (tea: Tea, work: Partial<Pick<WorkShown, "base" | "drafts" | "prefix" | "setup">>) =>
 	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setWork(work, ctx));
 
 /** A thread, "Green", that ran `commands` and reported, `pulls` being those of its branch. */
@@ -231,6 +236,60 @@ describe("a thread's pull request", () => {
 		assert.equal((await stateOf(tea, "open"))[0]!.number, 14);
 	});
 
+	it("is the newest of its thread's own: a second one counts as the first did", async () => {
+		const one = await oneThread([`git checkout -qb better && ${WRITE}`], ["Opened."]);
+		const { tea, thread, folder } = one;
+		ghAnswers({ [folder.branch]: [pullNode("closed", 3)], better: [pullNode("open", 14)] });
+		await say(world, thread, "Go on");
+		await stateOf(tea, "open");
+		ghAnswers({ [folder.branch]: [pullNode("closed", 3)], better: [pullNode("merged", 14)] });
+		await dueNow(folder.branch);
+		assert.equal((await stateOf(tea, "merged"))[0]!.number, 14);
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
+	});
+
+	it("is still asked for where it was found once its branch is gone here: at someone's own copy", async () => {
+		await git(repo.root, "remote", "add", "fork", "https://github.com/bob/tea.git");
+		await git(repo.root, "config", "--add", `url.${repo.origin}.insteadOf`, "https://github.com/bob/tea.git");
+		const one = await oneThread(
+			[`git checkout -qb better && ${WRITE} && git push -q -u fork HEAD:feature/tea`],
+			["Opened.", bash("git checkout -q --no-track -b next && git branch -q -D better"), "More."],
+		);
+		const { tea, thread, folder } = one;
+		const bobs = { headRepository: { nameWithOwner: "bob/tea" } };
+		ghAnswers({ "feature/tea": [pullNode("open", 14, bobs)] });
+		await say(world, thread, "Go on");
+		await stateOf(tea, "open");
+		await say(world, thread, "Go on");
+		await saidIn(world, thread, (text) => text.includes("More."), "it on the next branch");
+		ghAnswers({ "feature/tea": [pullNode("merged", 14, bobs)] });
+		await dueNow(folder.branch);
+		await stateOf(tea, "merged");
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
+	});
+
+	it("merged, leaves its thread open while that waits for a person's answer", async () => {
+		const ask = `return await tools.pi__things__workspace__ask({ question: "Oak?", choices: ["Yes", "No"] });`;
+		const one = await oneThread([WRITE], [script(ask), "I asked.", "Planted."]);
+		const { tea, thread, folder } = one;
+		await say(world, thread, "Go on");
+		await saidIn(world, thread, (text) => text.includes("I asked."), "its question");
+		await notesOf(world, world.owner, tea, ([note]) => note?.asking === true, "asking");
+		ghAnswers({ [folder.branch]: [pullNode("merged")] });
+		await dueNow(folder.branch);
+		await stateOf(tea, "merged");
+		await new Promise((done) => setTimeout(done, 1_000));
+		const [note] = await notesOf(world, world.owner, tea, () => true, "the note");
+		assert.deepEqual([note!.resolved, await there(folder.folder)], [false, true]);
+		const [asked] = await questionsFor(world, world.owner);
+		await as(world, world.owner, async (ctx) => {
+			const ref = withTicks(await ctx.get(Request, { request: asked!.request }), "respond")!;
+			await ref.answer({ answer: { text: "Yes" } }, ctx);
+		});
+		await saidIn(world, thread, (text) => text.includes("Planted."), "its answer");
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
+	});
+
 	it("is not someone else's that its thread looks at: that shows while open, and resolves nothing", async () => {
 		const one = await oneThread(
 			[`${WRITE} && git push -q origin HEAD:ann/other && git fetch -q && git checkout -q ann/other`],
@@ -312,10 +371,20 @@ describe("a thread's pull request", () => {
 		]);
 		ghAnswers({ [folder.branch]: [pullNode("open")] }, { unreadable: ["bob/tea"] });
 		await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Fork", brief: "Set it.", model }, ctx));
-		await workOf(tea, ({ gh }) => gh.startsWith("bob/tea: "), "the trouble");
+		await ghOf(tea, (gh) => gh.startsWith("bob/tea: "), "the trouble");
 		await say(world, thread, "Go on");
 		await stateOf(tea, "open");
-		await workOf(tea, ({ gh }) => gh.startsWith("bob/tea: "), "still the trouble");
+		await ghOf(tea, (gh) => gh.startsWith("bob/tea: "), "still the trouble");
+		// It names a repository: only who sees that thread reads it.
+		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.includes("Fork"), "it");
+		const ben = await person(world.t, { name: "Ben", in: [tea.place], role: "viewer" }, context);
+		await ghOf(tea, (gh) => gh !== "", "Ben's word of it", ben);
+		await as(world, world.owner, async (ctx) => {
+			const at = await ctx.get(Workspace, { workspace: names.get("Fork")! });
+			await withTicks(at, "share")!.setPrivate({ private: true }, ctx);
+		});
+		await ghOf(tea, (gh) => gh === "", "nothing of Ben's", ben);
+		await ghOf(tea, (gh) => gh.startsWith("bob/tea: "), "the owner's");
 	});
 
 	it("is seen by who sees its thread alone", async () => {
@@ -335,7 +404,7 @@ describe("a thread's pull request", () => {
 describe("a thread's task", () => {
 	it("says to open a pull request, a draft where that is set, for a repository at GitHub alone", async () => {
 		const { tea, thread } = await oneThread([]);
-		assert.match(await saidIn(world, thread, () => true, "its task"), /`gh pr create`/);
+		assert.match(await saidIn(world, thread, () => true, "its task"), /`gh pr create --base main`/);
 		await setWork(tea, { drafts: true });
 		assert.equal((await workOf(tea, ({ drafts }) => drafts, "drafts"))?.drafts, true);
 		await git(repo.root, "remote", "set-url", "origin", repo.origin);
@@ -350,8 +419,8 @@ describe("without `gh` signed in", () => {
 	it("threads work as before, and the settings say so until it is", async () => {
 		ghAnswers({}, { signedOut: true });
 		const one = await oneThread([WRITE], ["Opened."]);
-		await workOf(one.tea, ({ gh }) => gh === "signedOut", "the trouble");
+		await ghOf(one.tea, (gh) => gh === "signedOut", "the trouble");
 		await seen(one, pullNode("open"), "open");
-		await workOf(one.tea, ({ gh }) => gh === "", "no trouble");
+		await ghOf(one.tea, (gh) => gh === "", "no trouble");
 	});
 });

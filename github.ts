@@ -111,43 +111,58 @@ const Node = openObject({
 });
 type Node = Static<typeof Node>;
 
+/** What was heard of a repository: a branch's pull request, `null` for none, and what is in the way of others' (`""`). */
+export type Heard = { readonly pulls: ReadonlyMap<string, Pull | null>; readonly trouble: string };
+
 /**
- * The pull requests of the `count` branches asked about at `repository`, in their order, by what `gh` said: of each the
- * open one, else the newest; `null` for none. Only one from the repository asked about: anyone may name a branch of
- * their own copy the same. What GitHub refuses a part of is read as far as it goes. Throws what is in the way, in the
- * words the settings show (`WorkShown.gh`).
+ * The pull requests of the `branches` asked about at `repository`, by what `gh` said: of each the open one, else the
+ * newest. Only one from the repository asked about: anyone may name a branch of their own copy the same. What GitHub
+ * refuses a part of is read as far as it goes. `trouble` is in the words the settings show (`Coordinator.gh`).
  */
-export function pullsIn(ran: Ran, { owner, name }: Repository, count: number): readonly (Pull | null)[] {
+export function pullsIn(ran: Ran, { owner, name }: Repository, branches: readonly string[]): Heard {
 	const trouble = troubleIn(ran);
-	const found = trouble === "missing" ? undefined : answerIn(ran.out, count);
-	if (found !== undefined) return found;
-	if (trouble === "missing" || trouble === "signedOut") throw new Error(trouble);
-	throw new Error(`${owner}/${name}: ${trouble || "GitHub's answer could not be understood"}`);
+	const pulls = new Map<string, Pull | null>();
+	for (const [at, pull] of answersIn(trouble === "missing" ? "" : ran.out, branches.length).entries())
+		if (pull !== undefined) pulls.set(branches[at]!, pull);
+	if (pulls.size === branches.length) return { pulls, trouble: "" };
+	if (trouble === "missing" || trouble === "signedOut") return { pulls, trouble };
+	return { pulls, trouble: `${owner}/${name}: ${trouble || "GitHub's answer could not be understood"}` };
 }
 
-/** What `pullsIn` gives; `undefined` for no answer, or half of one. */
-function answerIn(said: string, count: number): readonly (Pull | null)[] | undefined {
-	let repository: Record<string, unknown> | null | undefined;
+/** Each branch's pull request in GitHub's answer; `undefined` for one it doesn't tell of. */
+function answersIn(said: string, count: number): readonly (Pull | null | undefined)[] {
+	let answer: Partial<Answer> | null = null;
 	try {
 		// Cast: each part is checked below.
-		repository = (JSON.parse(said) as { data?: { repository?: Record<string, unknown> | null } } | null)?.data
-			?.repository;
+		answer = JSON.parse(said) as Partial<Answer> | null;
 	} catch {}
+	const repository = answer?.data?.repository;
 	const own = repository?.nameWithOwner;
-	if (repository === undefined || repository === null || typeof own !== "string") return undefined;
+	if (!repository || typeof own !== "string") return [];
 	const { parent } = repository;
-	const found: (Pull | null)[] = [];
-	for (let at = 0; at < count; at++) {
+	const { errors } = answer!;
+	const isAway = Array.isArray(errors) && errors.some(({ path }) => Array.isArray(path) && path[1] === "parent");
+	return Array.from({ length: count }, (_, at) => {
 		const nodes = nodesOf(repository, at);
 		if (nodes === undefined) return undefined;
-		const all = [...nodes, ...((parent ? nodesOf(parent as Record<string, unknown>, at) : undefined) ?? [])];
-		found.push(pullOf(all.filter((node) => isSame(node.headRepository?.nameWithOwner, own))));
-	}
-	return found;
+		// It has none where it was forked from nothing.
+		const more = parent ? nodesOf(parent, at) : isAway ? undefined : [];
+		const found = pullOf(
+			[...nodes, ...(more ?? [])].filter((node) => isSame(node.headRepository?.nameWithOwner, own)),
+		);
+		return found === null && more === undefined ? undefined : found;
+	});
 }
 
+/** GitHub's answer, no part of it checked yet. */
+type Answer = {
+	readonly data: { readonly repository?: (Asked & { readonly parent?: Asked | null }) | null } | null;
+	readonly errors: readonly { readonly path?: readonly unknown[] }[];
+};
+type Asked = Readonly<Record<string, unknown>>;
+
 /** The pull requests a repository has of branch `at`; `undefined` where one of them can't be read. */
-function nodesOf(repository: Record<string, unknown>, at: number): readonly Node[] | undefined {
+function nodesOf(repository: Asked, at: number): readonly Node[] | undefined {
 	const nodes = (repository[`b${at}`] as { readonly nodes?: unknown } | null | undefined)?.nodes;
 	if (!Array.isArray(nodes) || nodes.some((node) => checkValue(Node, node) !== undefined)) return undefined;
 	// Cast: checked above.
@@ -228,12 +243,15 @@ export function troubleIn({ code, out, err }: Ran): string {
 /** The most kept of what `gh` says went wrong. */
 const TROUBLE_MAX = 300;
 
-/** What a thread reads of its pull request, as it follows `folderText`. */
-export function pullText(drafts: boolean): string {
+/** What a thread reads of its pull request, as it follows `folderText`; `base` the branch at GitHub it goes to. */
+export function pullText(drafts: boolean, base: string): string {
+	// Else it would go to the repository's default branch.
+	const to = /^[\w./-]*$/.test(base) ? base : `'${base.replaceAll("'", "'\\''")}'`;
+	const command = `gh pr create${drafts ? " --draft" : ""}${base === "" ? "" : ` --base ${to}`}`;
 	return (
 		"\n- Unless your task says otherwise, end work that changes the repository with a pull request: push your branch " +
-		`(\`git push -u origin HEAD\`) and open one with \`gh pr create${drafts ? " --draft" : ""}\`, its text saying what ` +
-		"changed and why. Told more later, push to the same branch while it is open. Put its address in your report. Never " +
-		"merge it, unless a person says so: this thread is resolved by itself once it is merged."
+		`(\`git push -u origin HEAD\`) and open one with \`${command}\`, its text saying what changed and why. Told ` +
+		"more later, push to the same branch while it is open. Put its address in your report. Never merge it, unless a " +
+		"person says so: this thread is resolved by itself once it is merged."
 	);
 }

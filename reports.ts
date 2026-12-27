@@ -31,6 +31,7 @@ import { madeIn } from "./made.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import type { Question, Run, Said } from "./run.ts";
+import { scoped } from "./scope.ts";
 import { isBusy, isHome, type Known, type Live, type Own, ownOf, placed, rowsOf, sessionsAt } from "./standing.ts";
 import { CoordinatorStore, type StoredReport, type StoredThread, UNKNOWN } from "./store.ts";
 import type { Turns } from "./turns.ts";
@@ -229,12 +230,10 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 			const row = await wholeOf(store, { coordinator, session }, root);
 			await store.record({ coordinator, session, ...(await told(run, row, root)) }, root);
 		});
-		// With a store of its own: the caller's ends with its call.
+		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
 		const goes = async (own: Ctx<PiRoamPrincipal>) =>
 			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own);
-		const going = host.root(goes, BACKGROUND_CONTEXT);
-		// The sweep tries again.
-		going.catch((error) => reportError("coordinator: delivering reports", error, BACKGROUND_CONTEXT));
+		void scoped(host, goes, "delivering reports", BACKGROUND_CONTEXT);
 		return null;
 	}, BACKGROUND_CONTEXT);
 }

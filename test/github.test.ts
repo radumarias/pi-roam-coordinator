@@ -93,8 +93,8 @@ const answer = (nodes: readonly object[], parent: readonly object[] | null = nul
 		},
 	});
 const said = (out: string, code = 0, err = "") => ({ code, out, err });
-/** The pull request of the one branch asked about. */
-const pullIn = (out: string): Pull | null => pullsIn(said(out), TEA, 1)[0]!;
+/** The pull request of the one branch asked about; `undefined` where that isn't told. */
+const pullIn = (out: string): Pull | null | undefined => pullsIn(said(out), TEA, ["green"]).pulls.get("green");
 const checks = (state: string, runs: readonly object[] = [], statuses: readonly object[] = []) => ({
 	statusCheckRollup: { state, contexts: { checkRunCountsByState: runs, statusContextCountsByState: statuses } },
 });
@@ -159,19 +159,43 @@ describe("a branch's pull request", () => {
 				},
 			},
 		});
+		const { pulls, trouble } = pullsIn(said(text), TEA, ["green", "black", "white", "mint"]);
 		assert.deepEqual(
-			pullsIn(said(text), TEA, 3).map((pull) => pull && [pull.number, pull.state]),
-			[[3, "open"], null, [5, "merged"]],
+			[...pulls].map(([name, pull]) => [name, pull && [pull.number, pull.state]]),
+			[
+				["green", [3, "open"]],
+				["black", null],
+				["white", [5, "merged"]],
+			],
 		);
-		assert.throws(() => pullsIn(said(text), TEA, 4), /GitHub's answer/);
+		// What isn't told of one says nothing against the others.
+		assert.match(trouble, /^ann\/tea: GitHub's answer/);
+	});
+
+	it("is not taken for none where the repository it was forked from can't be read", () => {
+		const refused = "gh: Something went wrong while executing your query";
+		const partly = (nodes: readonly object[], parent: object | null, errors: readonly object[] = []) => {
+			const repository = { nameWithOwner: "ann/tea", b0: { nodes }, parent };
+			return pullsIn(said(JSON.stringify({ data: { repository }, errors }), 1, refused), TEA, ["green"]);
+		};
+		const away = [{ type: "FORBIDDEN", path: ["repository", "parent"] }];
+		for (const heard of [partly([], { b0: null }), partly([], null, away)])
+			assert.deepEqual([heard.pulls.has("green"), heard.trouble], [false, `ann/tea: ${refused}`]);
+		assert.equal(partly([node()], null, away).pulls.get("green")?.number, 12);
+		assert.equal(partly([], null).pulls.get("green"), null);
 	});
 
 	it("is read as far as GitHub tells of it: some may read it, but not its checks", () => {
 		const refused = said(answer([node()]), 1, "gh: Resource not accessible by personal access token");
-		assert.equal(pullsIn(refused, TEA, 1)[0]?.state, "open");
+		const read = pullsIn(refused, TEA, ["green"]);
+		assert.deepEqual([read.pulls.get("green")?.state, read.trouble], ["open", ""]);
 		const none = said('{"data":{"repository":null}}', 1, "gh: Could not resolve to a Repository");
-		assert.throws(() => pullsIn(none, TEA, 1), /^Error: ann\/tea: gh: Could not resolve/);
-		assert.throws(() => pullsIn(said("", 127), TEA, 1), /^Error: missing$/);
+		const heard = (ran: typeof none) => [
+			pullsIn(ran, TEA, ["green"]).pulls.size,
+			pullsIn(ran, TEA, ["green"]).trouble,
+		];
+		assert.deepEqual(heard(none), [0, "ann/tea: gh: Could not resolve to a Repository"]);
+		assert.deepEqual(heard(said("", 127)), [0, "missing"]);
 	});
 
 	it("is refused where the answer is broken, and none where there is none", () => {
@@ -185,8 +209,10 @@ describe("a branch's pull request", () => {
 			answer([{ number: "12" }]),
 			answer([node({ url: "javascript:alert(1)" })]),
 			answer([node({ state: "SOMETHING" })]),
-		])
-			assert.throws(() => pullIn(text), /GitHub's answer/, text);
+		]) {
+			const { pulls, trouble } = pullsIn(said(text), TEA, ["green"]);
+			assert.deepEqual([pulls.size, /GitHub's answer/.test(trouble)], [0, true], text);
+		}
 	});
 });
 
@@ -236,7 +262,8 @@ it("tells what keeps `gh` from answering, a missing or signed out one apart", ()
 });
 
 it("has a thread open its pull request, as a draft where that is set, and merge none", () => {
-	assert.match(pullText(false), /`gh pr create`/);
-	assert.match(pullText(true), /`gh pr create --draft`/);
-	assert.match(pullText(false), /[Nn]ever merge/);
+	assert.match(pullText(false, ""), /`gh pr create`/);
+	assert.match(pullText(true, "develop"), /`gh pr create --draft --base develop`/);
+	assert.match(pullText(false, "it's/$(new)"), /--base 'it'\\''s\/\$\(new\)'`/);
+	assert.match(pullText(false, ""), /[Nn]ever merge/);
 });

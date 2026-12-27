@@ -1,7 +1,7 @@
 // How the plugin's loops work: in a scope of its own each time (`scoped`), and for each Coordinator beside the others
 // (`Beside`).
 
-import { type Ctx, type Host, type PiRoamPrincipal, reportError } from "@earendil-works/pi-roam/v1";
+import { type Context, type Ctx, type Host, type PiRoamPrincipal, reportError } from "@earendil-works/pi-roam/v1";
 
 import type { Bell } from "./bell.ts";
 
@@ -16,7 +16,7 @@ export async function scoped(
 	host: Pick<Host<PiRoamPrincipal>, "root">,
 	act: (root: Root) => Promise<void>,
 	what: string,
-	ctx: Root,
+	ctx: Context,
 ): Promise<void> {
 	let running: Promise<void> | undefined;
 	try {

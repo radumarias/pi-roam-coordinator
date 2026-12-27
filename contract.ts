@@ -27,6 +27,7 @@ import {
 	type ThingId,
 	union,
 	viewer,
+	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
 import { Location, ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
@@ -145,8 +146,7 @@ export type WorkSettings = Static<typeof WorkSettings>;
 
 /**
  * What the settings show; `setupOff`: the set-up command was set for another machine, and runs once saved again.
- * `drafts`: threads open their pull requests as drafts; `gh`: what keeps that from telling of them, `missing` or
- * `signedOut` on the threads' machine, or its own words (`""`: nothing).
+ * `drafts`: threads open their pull requests as drafts.
  */
 export const WorkShown = obj({
 	base: str(),
@@ -154,7 +154,6 @@ export const WorkShown = obj({
 	setup: str(),
 	setupOff: bool(),
 	drafts: bool(),
-	gh: str(),
 });
 
 /** How threads work on code as the settings show it (see `WorkShown`). */
@@ -265,6 +264,11 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		folders: listOf(ThreadFolder),
 		/** The pull requests of threads the caller sees. */
 		pulls: listOf(ThreadPull),
+		/**
+		 * What keeps GitHub's command `gh` from telling of the pull requests of threads the caller sees: `missing` or
+		 * `signedOut` on the threads' machine, or its own words, which name a repository (`""`: nothing).
+		 */
+		gh: whileFollowed(str()),
 		/** What waits for room. */
 		queue: listOf(QueuedWork),
 	},

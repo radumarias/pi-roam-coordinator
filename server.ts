@@ -200,13 +200,17 @@ export default defineFacet((host, self) => {
 				work: () => {
 					const kept = self.liveQuery(work.settings.one, { coordinator }, { first: 1 });
 					const pulls = self.liveQuery(pullStore.settings.one, { coordinator }, { first: 1 });
-					const troubled = self.liveQuery(pullStore.pulls.troubled, { coordinator }, { first: 1 });
-					return self.derive(
-						[theRow(), kept, pulls, troubled],
-						([own, { rows }, { rows: set }, { rows: some }]) =>
-							own === null ? null : shownWork(rows[0], set[0], some[0]?.trouble),
+					return self.derive([theRow(), kept, pulls], ([own, { rows }, { rows: set }]) =>
+						own === null ? null : shownWork(rows[0], set[0]),
 					);
 				},
+				gh: self.derive(
+					[self.liveQuery(pullStore.pulls.troubled, { coordinator }, { first: FOLDERS_MAX }), seenSessions()],
+					([{ rows }, sessions]) => {
+						const visible = new Set(sessions.split(" "));
+						return rows.find(({ session }) => visible.has(session))?.trouble ?? "";
+					},
+				),
 				folders: () => {
 					const kept = self.list("folders", [[work.folders.shown, { coordinator }]], {
 						first: FOLDERS_MAX,

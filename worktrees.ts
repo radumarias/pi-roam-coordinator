@@ -44,6 +44,7 @@ import type { CoordinatorId, ThreadFolder, WorkSettings, WorkShown } from "./con
 import {
 	addFolder,
 	addressesOf,
+	atRemote,
 	baseOf,
 	branchAt,
 	type Fetched,
@@ -288,10 +289,9 @@ export function shownFolders(
 export function shownWork(
 	row: typeof UNSET = UNSET,
 	{ drafts }: { readonly drafts: boolean } = NO_PULLS_SET,
-	gh = "",
 ): WorkShown {
 	const { base, prefix, setup, setupMachine } = row;
-	return { base, prefix, setup, setupOff: setup !== "" && setupMachine === "", drafts, gh };
+	return { base, prefix, setup, setupOff: setup !== "" && setupMachine === "", drafts };
 }
 
 /** How often a thread waiting for its folder looks. */
@@ -535,6 +535,7 @@ export async function repositoryOfRemote(at: MachineHost, root: string, remote: 
 async function hostOf(at: MachineHost, { host }: Repository, ctx: Root): Promise<string> {
 	if (host === "github.com") return host;
 	const ran = await ranOn(at, ["ssh", "-G", host], { cwd: at.home, timeout: ASK_SECONDS, env: {} }, SAID_MAX, ctx);
+	if (ran.code === -1) throw new Error(`ssh: ${ran.err}`);
 	return (ran.code === 0 ? hostIn(ran.out) : undefined) ?? host;
 }
 
@@ -642,7 +643,7 @@ async function madeReady(known: Known & Working, seeing: Seeing, row: StoredFold
 		const back = row.base !== "" && news === "";
 		news = folderText({ folder, root, base, branch: on }, { stale, back, instead: on === row.on ? "" : row.on });
 		if ((await repositoryOfRemote(at, root, (await pushedAs(git, root, [on]))[0]!.remote, ctx)) !== undefined)
-			news += pullText((await pullSettingsOf(coordinator, ctx)).drafts);
+			news += pullText((await pullSettingsOf(coordinator, ctx)).drafts, await atRemote(git, root, base));
 		await work.change({ id, base, added: true, on, prepared: !sets, why: "", news }, ctx);
 	}
 	const works = appendedPath(folder, inside)!;

@@ -21,7 +21,7 @@ import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, SETUP_MAX, type WorkShown } 
 import { messages } from "./messages.ts";
 
 /** What the part reads. */
-export const SETTINGS_READ = ["goal", "limit", "work"] as const;
+export const SETTINGS_READ = ["goal", "limit", "work", "gh"] as const;
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -35,7 +35,7 @@ export function CoordinatorSettings({
 	readOnly,
 }: ThingSettingsProps<typeof CoordinatorKind, typeof SETTINGS_READ>) {
 	const { t } = useMessages(messages);
-	const { goal, limit, work } = held.data;
+	const { goal, limit, work, gh } = held.data;
 	if (goal === null || limit === null || work === null)
 		return <RowNote data={{ "data-coordinator-settings": "" }}>{t("guestNote")}</RowNote>;
 	const configure = readOnly ? undefined : held.can.configure;
@@ -48,7 +48,7 @@ export function CoordinatorSettings({
 				<ValueRow label={t("workPrefix")} value={work.prefix} />
 				<TextRow empty={t("workSetupNone")} text={work.setup} whole />
 				<SwitchRow checked={work.drafts} label={t("workDrafts")} />
-				{work.gh === "" ? null : <GhNote gh={work.gh} />}
+				<GhNote gh={gh} />
 			</RowList>
 		);
 	return (
@@ -56,7 +56,7 @@ export function CoordinatorSettings({
 			<GoalField configure={configure} goal={goal} />
 			<LimitPick configure={configure} limit={limit} />
 			<WorkFields configure={configure} work={work} />
-			<PullFields configure={configure} work={work} />
+			<PullFields configure={configure} drafts={work.drafts} gh={gh} />
 		</Stack>
 	);
 }
@@ -139,31 +139,35 @@ function WorkFields({ work, configure }: { readonly work: WorkShown; readonly co
 	);
 }
 
+/** What `PullFields` takes. */
+type PullFieldsProps = { readonly drafts: boolean; readonly gh: string; readonly configure: Configure };
+
 /** How threads open pull requests, saved at the switch, and what keeps them from showing. */
-function PullFields({ work, configure }: { readonly work: WorkShown; readonly configure: Configure }) {
+function PullFields({ drafts, gh, configure }: PullFieldsProps) {
 	const { t } = useMessages(messages);
 	const action = useAction(configure);
 	return (
 		<div>
 			<RowList>
 				<SwitchRow
-					checked={work.drafts}
+					checked={drafts}
 					data={{ "data-coordinator-drafts": "" }}
 					description={t("workDraftsUse")}
 					label={t("workDrafts")}
-					onChange={(drafts) => void action.run((ctx) => configure.setWork({ drafts }, ctx))}
+					onChange={(on) => void action.run((ctx) => configure.setWork({ drafts: on }, ctx))}
 					disabled={action.pending}
 				/>
-				{work.gh === "" ? null : <GhNote gh={work.gh} />}
+				<GhNote gh={gh} />
 			</RowList>
 			<ErrorLine text={action.error} />
 		</div>
 	);
 }
 
-/** What keeps pull requests from showing, and what to do about it. */
+/** What keeps pull requests from showing (`Coordinator.gh`), and what to do about it; nothing where nothing does. */
 function GhNote({ gh }: { readonly gh: string }) {
 	const { t } = useMessages(messages);
+	if (gh === "") return null;
 	const text = gh === "missing" ? t("ghMissing") : gh === "signedOut" ? t("ghSignedOut") : t("ghTrouble", gh);
 	return <RowNote data={{ "data-coordinator-gh": "" }}>{text}</RowNote>;
 }

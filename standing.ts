@@ -95,13 +95,8 @@ export async function rowsOf(
 	{ store, coordinator }: Known,
 	sessions: readonly SessionId[],
 	root: Ctx<PiRoamPrincipal>,
-): Promise<ReadonlyMap<SessionId, NotedThread>> {
-	const rows = new Map<SessionId, NotedThread>();
-	for (let from = 0; from < sessions.length; from += ROWS) {
-		const args = { coordinator, sessions: sessions.slice(from, from + ROWS) };
-		for (const row of (await store.threads.of.page(args, ROWS, root)).items) rows.set(row.session, row);
-	}
-	return rows;
+): Promise<ReadonlyMap<string, NotedThread>> {
+	return bySession(sessions, (some) => store.threads.of.page({ coordinator, sessions: some }, ROWS, root));
 }
 
 /** What `read` gives of `sessions`, one row of each at most, by session. */
@@ -116,7 +111,7 @@ async function bySession<T extends { readonly session: string }>(
 }
 
 /** The own folders of threads `sessions`, by thread. */
-async function foldersOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
+export async function foldersOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
 	const { folders } = await root.get(WorkStore, {});
 	return bySession(sessions, (some) => folders.of.page({ sessions: some }, ROWS, root));
 }

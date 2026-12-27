@@ -28,10 +28,12 @@ import {
 	coordinating,
 	coordinatorAnswering,
 	eventually,
+	folderIt,
 	foldersOf,
 	limitTo,
 	makePlace,
 	modelAnswering,
+	moveTo,
 	moving,
 	newSession,
 	notesOf,
@@ -614,6 +616,23 @@ describe("a thread's folder once it is archived", () => {
 		const own = await folderIn(next, "ready");
 		await moving(world, world.pi, (at, ctx) => at.removeWorkspace({ workspace: next.place }, ctx));
 		await goneFrom(own.folder);
+	});
+});
+
+describe("threads of a workspace with no folder set", () => {
+	it("get a branch and folder each where the coordinator itself works in a repository", async () => {
+		const model = await modelAnswering(world, ["Done.", "Done."]);
+		const both = `await ${start("Green", model)};\nreturn await ${start("Read", model, ", code: false")};`;
+		const tea = await coordinatorAnswering(world, [script(both), "Started."]);
+		await moveTo(world, tea.session, repo.root);
+		await setWork(tea, { setup: "touch ready.txt" });
+		await say(world, tea.session, "Write it");
+		const { folder } = await folderIn(tea, "ready");
+		assert.notEqual(folder, repo.root);
+		assert.equal(await there(join(folder, "ready.txt")), true);
+		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 3, "both");
+		assert.equal(await folderIt(world, names.get("Green")!), folder);
+		assert.equal(await folderIt(world, names.get("Read")!), repo.root);
 	});
 });
 

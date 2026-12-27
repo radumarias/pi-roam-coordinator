@@ -13,9 +13,12 @@ import {
 	until,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { Machine } from "@earendil-works/pi-roam/v1/environments";
+import type { Location, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { Gives, NEW_AGENTS } from "@earendil-works/pi-roam/v1/server";
+import { machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
-import { AgentKind, type LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import type { Own } from "./standing.ts";
 
 /** How long a thread's worker may take to say that it has its model. */
@@ -44,11 +47,25 @@ export async function modelFor({ place, session }: Own, root: Root): Promise<Mod
 	return (await nearestDefaults(place, root)).model ?? (await agentOf(session, root))?.model ?? null;
 }
 
-/** Where a thread without a folder of its own works, where its workspace has none set; `undefined` where it has. */
-export async function placeFor({ place, session }: Own, root: Root): Promise<LocationChoiceInput | undefined> {
-	if ((await nearestDefaults(place, root)).location?.kind === "folder") return undefined;
-	const location = (await agentOf(session, root))?.location ?? null;
-	return location === null ? undefined : { kind: "folder", location };
+/**
+ * The folder threads work in, or have theirs made from where it is in a repository: what their workspace has set, else
+ * where the coordinator itself works (`own`), on a machine the workspace's agents may use. None where each session gets
+ * an empty one of its own.
+ */
+export async function workPlace(
+	{ place, session }: Own,
+	root: Root,
+): Promise<{ readonly location: Location; readonly own: boolean } | undefined> {
+	const { location: set } = await nearestDefaults(place, root);
+	// New folders may be what people chose.
+	if (set !== null) return set.kind === "folder" ? { location: set.location, own: false } : undefined;
+	const location = session === "" ? null : ((await agentOf(session, root))?.location ?? null);
+	if (location === null) return undefined;
+	// The machine may be there for the coordinator's session alone: what a new session's agents get here decides.
+	const { answers } = await root.get(Gives, { workspace: place, callerKey: NEW_AGENTS });
+	const machine = (await until(answers, () => true, root))[location.machine];
+	const may = machine?.implements === Machine.name && machineAvailable({ kind: "agent", session }, machine);
+	return may ? { location, own: true } : undefined;
 }
 
 /** Gives a thread that began without a model the one a new thread would have by now. */

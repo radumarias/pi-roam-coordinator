@@ -60,8 +60,9 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 ## Threads that change code
 
 Threads at work at once don't get into each other's changes, and none touches your own copy of the code. This needs a
-place whose folder is kept in a git repository, and git 2.31 or newer on that computer. In any other place threads
-share the place's folder, or the coordinator's where the place has none set.
+place whose folder is kept in a git repository, and git 2.31 or newer on that computer. Where the place has no folder
+set, the one the coordinator itself works in counts. In any other place threads share that folder; set to a scratch
+folder in the place's session defaults, each gets an empty one of its own.
 
 - A thread's folder is a git worktree in `~/.pi-coordinator/<repository>/`, on a new branch (`thread/<title>-<id>`).
   It begins at the remote's newest default branch; without a remote, at what your copy has checked out. The list shows
@@ -121,8 +122,10 @@ someone the chat's session alone was shared with. Their role in the place decide
   Those who do see it find it in the list with a lock. Shared again, all of it can be read by everyone here, as in any
   session, and what it had to report is reported. A thread the coordinator started still counts for the
   limit while Private; any other Private session doesn't, as being held back by it would tell that it is there.
-- **Sharing one thread** shows someone that thread and nothing else of the place. Its agent knows the place's goal,
-  though, and may repeat it: share a thread only with people who may know it.
+- **Sharing one thread** shows someone that thread and the folder it works in, and nothing else of the place. Its agent
+  knows the place's goal, though, and may repeat it: share a thread only with people who may know it.
+- **Threads without a folder of their own** work in the same one, also a Private one: who may see one of them, or the
+  chat, may see all files there.
 - The app's list on Home shows every coordinator you can open, wherever it is.
 
 ## Limits

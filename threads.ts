@@ -23,7 +23,7 @@ import {
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { giveModel, modelFor, placeFor } from "./beginning.ts";
+import { giveModel, modelFor } from "./beginning.ts";
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
@@ -43,7 +43,7 @@ import {
 } from "./standing.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
-import { folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
+import { besideOwn, folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
 
 /** What acting for a Coordinator needs: it, the server's host and who calls. */
 export type Acting = Known &
@@ -141,7 +141,7 @@ export async function make(
 	const { work, bell } = acting;
 	const plan = code ? await planned(acting, own, title, root) : undefined;
 	const on = model ?? (await modelFor(own, root));
-	const location = plan?.location ?? (await placeFor(own, root));
+	const location = plan?.location ?? (await besideOwn(acting, own, root));
 	const input = {
 		// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
 		shared: true,

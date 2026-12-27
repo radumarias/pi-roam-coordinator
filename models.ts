@@ -3,9 +3,11 @@
 
 import {
 	type Ctx,
+	epochNow,
 	idOf,
 	type PiRoamPrincipal,
 	type SessionId,
+	sleep,
 	ThingsList,
 	until,
 	withTicks,
@@ -14,6 +16,9 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import type { Own } from "./standing.ts";
+
+/** How long a thread's worker may take to say that it has its model. */
+const KNOWN_MS = 2_000;
 
 type Root = Ctx<PiRoamPrincipal>;
 
@@ -39,5 +44,13 @@ export async function giveModel(own: Own, thread: SessionId, root: Root): Promis
 	const held = await agentOf(thread, root);
 	if (held === undefined || held.model !== null) return;
 	const model = await modelFor(own, root);
-	if (model !== null) await withTicks(held.agent, "configure")?.setModel({ model }, root);
+	if (model === null) return;
+	await withTicks(held.agent, "configure")?.setModel({ model }, root);
+	// A worker that runs is told of it by itself: what is sent before would run without a model once more. One that
+	// doesn't run reads it as it starts, and reports nothing now.
+	const isKnown = async () => {
+		const { rows } = await until(held.agent.conversations, () => true, root);
+		return rows.find(({ conversation }) => conversation === held.agent.main.value)?.model?.model === model.model;
+	};
+	for (const end = epochNow() + KNOWN_MS; !(await isKnown()) && epochNow() < end; ) await sleep(KNOWN_MS / 40, root);
 }

@@ -228,7 +228,9 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 function handingOn(objects: SessionObjects): Hook {
 	return hook(ToolTask, {
 		beforeTool: ({ name }, api) => {
-			const why = heldBack(name, isMain(api.conversationId, objects));
+			// Not known yet whose call it is: taken for the coordinator's own.
+			const isOwn = objects.agent.main.value === null || isMain(api.conversationId, objects);
+			const why = heldBack(name, isOwn);
 			return why === undefined ? undefined : { block: why };
 		},
 	});

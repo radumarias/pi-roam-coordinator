@@ -32,6 +32,7 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 - **A coordinator** is a place. It holds the coordinator's own session, the chat, and its threads: ordinary sessions
   right beside it. So a thread can be opened, written to (also while it works), stopped, given another model or machine,
   renamed, moved, shared and archived as any session. You can start one yourself; the coordinator knows of it.
+  The coordinator itself answers questions and reads files; it can't run commands or change files, which are a thread's.
 - **Threads** is the list, by what each needs from you: ready for review (its pull request is open), waiting for you (it
   asks you something, or it failed), working, landing (its pull request merges by itself), new for you, idle, and
   resolved (marked so by you or the coordinator, its pull request merged, or quiet for a week). A row says in a sentence

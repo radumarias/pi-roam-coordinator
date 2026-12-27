@@ -275,13 +275,18 @@ describe("a report", () => {
 
 	it("is kept through a Stop of the coordinator it waited for", async () => {
 		const threads = await modelAnswering(world, ["The note is written."]);
-		const tea = await coordinatorAnswering(world, [callAnswer("bash", { command: "sleep 60" }), "Heard."]);
+		const tea = await coordinatorAnswering(world, [
+			script("await new Promise((done) => setTimeout(done, 60_000));"),
+			"Heard.",
+		]);
 		await say(world, tea.session, "Work a while");
-		await saidIn(world, tea.session, (text) => text.includes("sleep 60"), "the coordinator at work");
+		await saidIn(world, tea.session, (text) => text.includes("60_000"), "the coordinator at work");
 		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
 		await tellAs(tea, thread, "Write the note");
 		await answeredBy(thread);
 		await eventually(async () => (await pending(tea)) === 0, "the report handed over");
+		const busy = await saidIn(world, tea.session, () => true, "the coordinator still at work");
+		assert.doesNotMatch(busy, /assistant: Heard\./);
 		await steering(world, world.owner, tea.session, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
 		await say(world, tea.session, "Go on");
 		const heard = await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the report");

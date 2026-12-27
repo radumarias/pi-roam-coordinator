@@ -127,12 +127,18 @@ describe("a coordinated workspace", () => {
 		const tea = await coordinatorAnswering(
 			world,
 			// No script: the model is offered the tool itself, as it is those that write files.
-			[write("By itself"), callAnswer(toolName("start"), brief), "Started.", "Heard."],
+			[
+				write("By itself"),
+				callAnswer("bash", { command: `echo Itself > ${path}` }),
+				callAnswer(toolName("start"), brief),
+				"Started.",
+				"Heard.",
+			],
 			{ folder },
 		);
 		await say(world, tea.session, "Write a note on green tea");
 		const said = await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
-		assert.match(said, /you change no files/i);
+		assert.match(said, /you run no commands and change no files/i);
 		assert.equal(await readFile(path, "utf8"), "By a thread");
 		await rm(folder, { recursive: true });
 	});

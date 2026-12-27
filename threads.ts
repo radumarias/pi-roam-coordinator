@@ -218,6 +218,8 @@ export function tell(
 				return wait(acting, thread, task, found, root);
 			}
 			await give(acting, own, thread, message, `coordinator:tell:${crypto.randomUUID()}`, steer === true, root);
+			// At work now, it hears what waited, too.
+			if (waits) acting.next.ring();
 			return {};
 		},
 		ctx,

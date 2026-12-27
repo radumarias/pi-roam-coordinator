@@ -54,7 +54,7 @@ export function serveQueue(
 		const connections = self.registry(MachineConnections);
 		self.onLive(async (ctx) => {
 			// Side by side, so a machine that takes its time holds up its own Coordinator alone. `again`: it was rung meanwhile.
-			const under = new Map<CoordinatorId, { again: boolean; readonly done: Promise<void> }>();
+			const under = new Map<CoordinatorId, { again: boolean }>();
 			const rests: Rests = new Map();
 			const givenBy = async (coordinator: CoordinatorId) => {
 				const { host } = runtime.value;
@@ -75,28 +75,25 @@ export function serveQueue(
 				if (again === true) next.ring();
 			};
 			let rung = false;
-			try {
-				for (let at = 0; ; ) {
-					try {
-						const found = await runtime.value.host.root(
-							async (root) => (await root.get(QueueStore, {})).waiting({}, root),
-							ctx,
-						);
-						for (const coordinator of found) {
-							const one = under.get(coordinator);
-							if (one === undefined) under.set(coordinator, { again: false, done: givenBy(coordinator) });
-							else one.again ||= rung;
-						}
-					} catch (error) {
-						ctx.abortSignal?.throwIfAborted();
-						reportError("coordinator: looking for what waits", error, ctx);
+			for (let at = 0; ; ) {
+				try {
+					const found = await runtime.value.host.root(
+						async (root) => (await root.get(QueueStore, {})).waiting({}, root),
+						ctx,
+					);
+					for (const coordinator of found) {
+						const one = under.get(coordinator);
+						if (one === undefined) {
+							under.set(coordinator, { again: false });
+							void givenBy(coordinator);
+						} else one.again ||= rung;
 					}
-					rung = await next.wait(WAITS_MS[at]!, ctx);
-					at = rung ? 0 : Math.min(at + 1, WAITS_MS.length - 1);
+				} catch (error) {
+					ctx.abortSignal?.throwIfAborted();
+					reportError("coordinator: looking for what waits", error, ctx);
 				}
-			} finally {
-				// None goes on beside the plugin's next version, which would give the same again.
-				await Promise.allSettled([...under.values()].map(({ done }) => done));
+				rung = await next.wait(WAITS_MS[at]!, ctx);
+				at = rung ? 0 : Math.min(at + 1, WAITS_MS.length - 1);
 			}
 		});
 		return {};
@@ -157,7 +154,15 @@ async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root)
 	}
 	const made =
 		thread === ""
-			? await make(acting, own, item, (thread, folder, kept) => queue.made({ id, thread, folder }, kept), root)
+			? await make(
+					acting,
+					own,
+					item,
+					async (thread, folder, kept) =>
+						// Its own reference: the loop's ends with the plugin's version, and the thread is there.
+						(await kept.get(QueueStore, {})).made({ id, thread, folder }, kept),
+					root,
+				)
 			: { thread, folder: item.folder };
 	const text = await queue.text({ id }, root);
 	await handOver(acting, own, { ...made, text, line: item.line, requestId }, root);

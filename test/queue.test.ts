@@ -257,6 +257,7 @@ describe("work beyond the limit", () => {
 			ref.tell({ thread, message: "Another branch.", steer: true }, ctx),
 		);
 		assert.deepEqual(now, {});
+		await queueOf(world, world.owner, tea, (all) => all.length === 0, "what waited given, too");
 		await open("on");
 		const said = await saidIn(world, thread, (text) => text.includes("Then the table."), "both");
 		assert.ok(said.indexOf("Another branch.") < said.indexOf("Then the table."), said);

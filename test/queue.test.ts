@@ -22,6 +22,7 @@ import {
 	coordinating,
 	coordinatingAs,
 	coordinatorAnswering,
+	eventually,
 	limitTo,
 	modelAnswering,
 	moving,
@@ -209,6 +210,10 @@ describe("work beyond the limit", () => {
 		assert.deepEqual(await kept(tea), [away]);
 		// It holds up nothing else: there is room once the last is done.
 		await saidIn(world, tea.session, (text) => text.split("finished a run").length === 3, "both reports");
+		await eventually(
+			async () => (await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx))).working === 0,
+			"the last shown as done",
+		);
 		const more = await coordinatingAs(world, tea, (ref, ctx) =>
 			ref.start({ title: "More", brief: "Do it", model: slow }, ctx),
 		);
@@ -307,7 +312,7 @@ describe("work beyond the limit", () => {
 		const [next] = await queueOf(world, world.owner, tea, ([one]) => one !== undefined && one.why !== "", "why");
 		assert.match(next!.why, /config/);
 		const heard = await saidIn(world, tea.session, (text) => text.includes("could not start"), "word of it");
-		assert.match(heard, /"Next" could not start, though there is room: [^\n]*config/);
+		assert.match(heard, /"Next" could not start, though there is room \(queue id \w+\): [^\n]*config/);
 		await rename(`${config}.kept`, config);
 		await arrange(tea, "Next", "first");
 		const said = await saidIn(world, (await threads(tea, 2)).get("Next")!, (text) => text.includes("Done."), "it");

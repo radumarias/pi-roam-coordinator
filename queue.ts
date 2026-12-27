@@ -22,12 +22,12 @@ import type { CoordinatorId } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore, type StoredQueued } from "./queue-store.ts";
 import { authorNamed } from "./reports.ts";
-import { giving, hasRoom, waiting } from "./room.ts";
+import { giving, hasRoom, nextOf, waiting } from "./room.ts";
 import { isHome, type Own, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, give, handOver, isCoordinator, make } from "./threads.ts";
 import type { Turns } from "./turns.ts";
-import { heldText } from "./words.ts";
+import { type Held, heldText } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
@@ -53,7 +53,7 @@ export function serveQueue(
 		const runtime = self.registry(ServerRuntime);
 		const connections = self.registry(MachineConnections);
 		self.onLive(async (ctx) => {
-			// Side by side, so a machine that takes its time holds up its own Coordinator alone. `true`: look again after.
+			// Side by side, so a machine that takes its time holds up its own Coordinator alone. `true`: it was rung meanwhile, so look again.
 			const under = new Map<CoordinatorId, boolean>();
 			const rests: Rests = new Map();
 			const givenBy = async (coordinator: CoordinatorId) => {
@@ -74,6 +74,7 @@ export function serveQueue(
 				under.delete(coordinator);
 				if (again === true) next.ring();
 			};
+			let rung = false;
 			for (let at = 0; ; ) {
 				try {
 					const found = await runtime.value.host.root(
@@ -82,14 +83,15 @@ export function serveQueue(
 					);
 					for (const coordinator of found) {
 						const isUnder = under.has(coordinator);
-						under.set(coordinator, isUnder);
+						under.set(coordinator, isUnder && (rung || under.get(coordinator) === true));
 						if (!isUnder) void givenBy(coordinator);
 					}
 				} catch (error) {
 					ctx.abortSignal?.throwIfAborted();
 					reportError("coordinator: looking for what waits", error, ctx);
 				}
-				at = (await next.wait(WAITS_MS[at]!, ctx)) ? 0 : Math.min(at + 1, WAITS_MS.length - 1);
+				rung = await next.wait(WAITS_MS[at]!, ctx);
+				at = rung ? 0 : Math.min(at + 1, WAITS_MS.length - 1);
 			}
 		});
 		return {};
@@ -99,23 +101,20 @@ export function serveQueue(
 /** Gives a Coordinator's threads what waits, in its order, while there is room; nothing while its own session is away. */
 async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): Promise<void> {
 	const tried = new Set<string>();
+	const untold: Held[] = [];
 	/** Gives the next that may go; `false` for none. A turn each: others change the queue or start work in between. */
 	const one = async () => {
 		const own = await ownOf(known, root);
 		if (!(await isHome(own, root))) return false;
 		const acting: Acting = { ...known, caller: { kind: "agent", session: own.session } };
 		const found = await standing(acting, own, root);
-		const isFull = !hasRoom(own, found);
-		// A thread at work takes it in its own place.
-		const works = ({ thread }: StoredQueued) => found.working.has(thread as SessionId);
 		const now = Date.now();
-		const isResting = ({ id, why }: StoredQueued) => why !== "" && (rests.get(id)?.until ?? 0) > now;
 		const items = await waiting(acting, found, root);
-		// What kept it from starting may be gone by the time there is room.
-		if (isFull)
-			for (const { id, why } of items.filter((item) => item.why !== "" && !works(item)))
-				if (why !== "") await known.queue.held({ id, why: "" }, root);
-		const item = items.find((item) => !tried.has(item.id) && !isResting(item) && (works(item) || !isFull));
+		const item = nextOf(items, {
+			// A thread at work takes it in its own place.
+			mayGo: ({ thread }) => hasRoom(own, found) || found.working.has(thread as SessionId),
+			rests: ({ id, why }) => tried.has(id) || (why !== "" && (rests.get(id)?.until ?? 0) > now),
+		});
 		if (item === undefined) return false;
 		tried.add(item.id);
 		try {
@@ -130,47 +129,45 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 			if (item.thread !== "" && thread === undefined) return true;
 			const ms = Math.min((rests.get(item.id)?.ms ?? REST_MS.first / 2) * 2, REST_MS.last);
 			rests.set(item.id, { until: Date.now() + ms, ms });
-			await held(acting, own, item, thread?.name, formatThrownValue(error).replace(/^coordinator: /, ""), root);
+			const why = formatThrownValue(error).replace(/^coordinator: /, "");
+			await known.queue.held({ id: item.id, why }, root);
+			if (!item.told) untold.push({ ...item, name: thread?.name ?? "", why });
 		}
 		return true;
 	};
 	while (await giving(known, one));
+	if (untold.length > 0) await tellHeld(known, untold, root);
 }
 
 /** Starts or tells what `item` says, or goes on with it after a stop: what was sent already is known by its name. */
 async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root): Promise<void> {
 	const { queue } = acting;
-	const { id, title, text } = item;
+	const { id, title } = item;
 	const requestId = `coordinator:queue:${id}`;
 	const thread = item.thread as SessionId | "";
 	if (title === "") {
 		await queue.sending({ id }, root);
+		const text = await queue.text({ id }, root);
 		return give(acting, own, thread as SessionId, text, requestId, false, root);
 	}
 	const made =
 		thread === ""
 			? await make(acting, own, item, (thread, folder, kept) => queue.made({ id, thread, folder }, kept), root)
 			: { thread, folder: item.folder };
-	await handOver(acting, own, { ...made, task: item, requestId }, root);
+	const text = await queue.text({ id }, root);
+	await handOver(acting, own, { ...made, text, line: item.line, requestId }, root);
 }
 
-/** Work that couldn't start: why is kept with it, and told the coordinator the first time. */
-async function held(
-	{ queue }: Acting,
-	own: Own,
-	{ id, title, thread, told }: StoredQueued,
-	name: string | undefined,
-	why: string,
-	root: Root,
-): Promise<void> {
-	await queue.held({ id, why }, root);
-	if (told) return;
-	const text = heldText({ id, title, thread, name: name ?? "", why });
+/** Tells the coordinator what couldn't start, once for each and all in one message: often one thing keeps them all. */
+async function tellHeld(known: Omit<Acting, "caller">, untold: readonly Held[], root: Root): Promise<void> {
 	try {
+		const own = await ownOf(known, root);
+		if (!(await isHome(own, root))) return;
 		const control = await root.get(SessionControl, { session: own.session });
+		const requestId = `coordinator:held:${untold[0]!.id}`;
 		const author = authorNamed("Coordinator");
-		await control.send({ text, author, requestId: `coordinator:held:${id}`, whenBusy: "followUp" }, root);
-		await queue.told({ id }, root);
+		await control.send({ text: heldText(untold), author, requestId, whenBusy: "followUp" }, root);
+		for (const { id } of untold) await known.queue.told({ id }, root);
 	} catch (error) {
 		root.abortSignal?.throwIfAborted();
 		reportError("coordinator: telling what could not start", error, root);

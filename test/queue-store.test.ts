@@ -101,10 +101,11 @@ it("takes more for a thread until it is sent, each Coordinator its own, and forg
 	assert.equal(await add("theirs", { thread, coordinator: OTHER }), "theirs");
 	await store.sending({ id: "one" }, context);
 	assert.equal(await add("three", { thread }), "three");
-	assert.deepEqual(
-		(await rows()).map(({ text }) => text),
-		["Do start", "Do one\n\nDo two", "Do three"],
-	);
+	assert.deepEqual(await Promise.all((await items()).map((id) => store.text({ id }, context))), [
+		"Do start",
+		"Do one\n\nDo two",
+		"Do three",
+	]);
 	assert.equal(await store.forget({ thread, coordinator: COORDINATOR }, context), true);
 	assert.deepEqual([await items(), await items(OTHER)], [["start"], ["theirs"]]);
 	assert.equal(await store.forget({ thread }, context), true);

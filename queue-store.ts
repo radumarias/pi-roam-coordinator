@@ -36,7 +36,7 @@ export const Task = { title: str(), text: str(), line: str(), model: union([Mode
 export type Task = Static<ReturnType<typeof obj<typeof Task>>>;
 
 /**
- * Work that waits, the smallest `place` first. `thread` is who hears `text`: `""` for a new thread until that is made;
+ * Work that waits, the smallest `place` first, without its text, which may be long. `thread` is who hears it: `""` for a new thread until that is made;
  * then it goes on from there after a stop, `folder` the one it was planned with (`work-store.ts`). `sent`: it may have
  * been sent, under its id's name, so its text stays as it is. `why`: what kept it from starting though there was room,
  * `told` whether the coordinator knows.
@@ -47,7 +47,10 @@ export const StoredQueued = obj({
 	place: int(),
 	thread: str(),
 	folder: str(),
-	...Task,
+	title: Task.title,
+	line: Task.line,
+	model: Task.model,
+	code: Task.code,
 	sent: bool(),
 	why: str(),
 	told: bool(),
@@ -72,6 +75,8 @@ export const QueueStore = coordinatorPlugin.local("queue", {
 		waiting: method(obj({}), arr(CoordinatorId)),
 		/** Puts work at the end, or its text to what waits for the same thread, which hears both at once; gives its id. */
 		add: method(obj({ id: str(), coordinator: CoordinatorId, thread: str(), ...Task }), str()),
+		/** What its thread is to hear; `""` where it is gone. */
+		text: method(One, str()),
 		/** It is being sent. */
 		sending: method(One, nul()),
 		/** Its thread was made. */
@@ -129,7 +134,7 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				return null;
 			}, ctx);
 		return {
-			items: self.queries(queue, { map: (row) => row }, { of: inOrder }),
+			items: self.queries(queue, { map: ({ text: _text, ...row }) => row }, { of: inOrder }),
 			waiting: async (_args, ctx) => {
 				const found = new Set<CoordinatorId>();
 				for await (const { coordinator } of queue.rows(query(Queue), ctx)) found.add(coordinator);
@@ -148,6 +153,7 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(queue, { id, coordinator, thread, ...task, ...fresh });
 					return id;
 				}, ctx),
+			text: async ({ id }, ctx) => (await queue.get({ id }, ctx))?.text ?? "",
 			sending: ({ id }, ctx) => change(id, { sent: true }, ctx),
 			made: ({ id, thread, folder }, ctx) => change(id, { thread, folder, sent: true }, ctx),
 			held: ({ id, why }, ctx) => change(id, { why }, ctx),

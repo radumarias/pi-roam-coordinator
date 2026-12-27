@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import type { ThingId } from "@earendil-works/pi-roam/v1";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { LINE_MAX } from "../contract.ts";
-import { briefText, cut, keepEnds, lineOf, reportText, saidText, settledLine, wroteLine } from "../words.ts";
+import { briefText, cut, heldText, keepEnds, lineOf, reportText, saidText, settledLine, wroteLine } from "../words.ts";
 
 describe("a thread's line", () => {
 	it("is the first line with words, without Markdown's marks", () => {
@@ -112,4 +112,13 @@ describe("what people said", () => {
 		);
 		assert.match(said, /\n- \[79\] Ann wrote/);
 	});
+});
+
+it("says in one message what could not start, a new thread by its title and a told one by its name and id", () => {
+	const text = heldText([
+		{ id: "q1", title: "Green tea", thread: "", name: "", why: "no machine" },
+		{ id: "q2", title: "", thread: "t2", name: "Black tea", why: "it ended" },
+	]);
+	assert.match(text, /^- "Green tea" could not start, .*q1\): no machine$/m);
+	assert.match(text, /^- What you told thread "Black tea" \(t2\) could not start, .*q2\): it ended$/m);
 });

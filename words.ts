@@ -166,24 +166,25 @@ export function cut(text: string, max: number): string {
 }
 
 /**
- * What the coordinator reads of queued work that couldn't start, and `why`: a new thread called `title`, or what it told
- * `thread`, called `name` (`title` is `""`).
+ * Queued work that couldn't start, and `why`: a new thread called `title`, or what was told `thread`, called `name`
+ * (`title` is `""`).
  */
-export function heldText(work: {
+export type Held = {
 	readonly id: string;
 	readonly title: string;
 	readonly thread: string;
 	readonly name: string;
 	readonly why: string;
-}): string {
-	const { id, title, thread, name, why } = work;
-	const what =
-		title === ""
-			? `What you told thread "${name}" (${thread}) could not be given to it`
-			: `"${title}" could not start`;
+};
+
+/** What the coordinator reads of it. */
+export function heldText(all: readonly Held[]): string {
+	const lines = all.map(({ id, title, thread, name, why }) => {
+		const what = title === "" ? `What you told thread "${name}" (${thread})` : `"${title}"`;
+		return `- ${what} could not start, though there is room (queue id ${id}): ${why}`;
+	});
 	return (
-		`${what}, though there is room: ${why}. It stays in the queue (id ${id}) and is tried again by itself: don't start ` +
-		"or tell it again. Tell people what they must see to. If it can't work as you asked for it, take it out of the " +
-		"queue and start it as it can."
+		`${lines.join("\n")}\n\nIt stays in the queue and is tried again by itself: don't start or tell it again. Tell people ` +
+		"what they must see to. What can't work as you asked for it, take out of the queue and start as it can."
 	);
 }

@@ -25,7 +25,7 @@ export function QueueList({
 				{t("queued")} <span className={styles.count}>{queue.length}</span>
 			</h3>
 			{queue.map((work, at) => (
-				<Queued arrange={arrange} isFirst={at === 0} key={work.id} work={work} />
+				<Queued arrange={arrange} isNext={at === 0 && work.why === ""} key={work.id} work={work} />
 			))}
 		</section>
 	);
@@ -34,11 +34,12 @@ export function QueueList({
 /** One of them, with Start next and Remove for who may. */
 function Queued({
 	work,
-	isFirst,
+	isNext,
 	arrange,
 }: {
 	readonly work: QueuedWork;
-	readonly isFirst: boolean;
+	/** It goes next anyway. */
+	readonly isNext: boolean;
 	readonly arrange: Resolve | undefined;
 }) {
 	const { t } = useMessages(messages);
@@ -53,7 +54,7 @@ function Queued({
 					<span className={styles.why}>{why === "" ? t("queuedTell") : t("queuedHeld", why)}</span>
 				)}
 			</span>
-			{arrange === undefined ? null : <Arrange arrange={arrange} id={id} isFirst={isFirst} title={title} />}
+			{arrange === undefined ? null : <Arrange arrange={arrange} id={id} isNext={isNext} title={title} />}
 		</div>
 	);
 }
@@ -62,12 +63,13 @@ function Queued({
 function Arrange({
 	id,
 	title,
-	isFirst,
+	isNext,
 	arrange,
 }: {
 	readonly id: string;
 	readonly title: string;
-	readonly isFirst: boolean;
+	/** It goes next anyway. */
+	readonly isNext: boolean;
 	readonly arrange: Resolve;
 }) {
 	const { t } = useMessages(messages);
@@ -82,7 +84,7 @@ function Arrange({
 	});
 	return (
 		<>
-			{isFirst ? null : (
+			{isNext ? null : (
 				<IconButton {...button("first")} data-coordinator-queue-first={id}>
 					<MoveUpIcon />
 				</IconButton>

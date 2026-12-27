@@ -42,6 +42,19 @@ export async function waiting(
 	return items.filter(({ thread }) => thread === "" || here.has(thread));
 }
 
+/** The first of what waits that may go now and doesn't rest; none before what the same thread is to hear first. */
+export function nextOf<T extends Pick<StoredQueued, "thread">>(
+	items: readonly T[],
+	{ mayGo, rests }: { readonly mayGo: (item: T) => boolean; readonly rests: (item: T) => boolean },
+): T | undefined {
+	const passed = new Set<string>();
+	return items.find((item) => {
+		if (item.thread !== "" && passed.has(item.thread)) return false;
+		passed.add(item.thread);
+		return mayGo(item) && !rests(item);
+	});
+}
+
 /** Has `task` wait for room behind what waits already, for a new thread (`""`) or with what waits for `thread`. */
 export async function wait(
 	known: Known,

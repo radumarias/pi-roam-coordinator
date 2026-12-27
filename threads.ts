@@ -26,7 +26,7 @@ import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
-import type { Task } from "./queue-store.ts";
+import type { StoredQueued, Task } from "./queue-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, wait, waiting } from "./room.ts";
 import {
 	isHome,
@@ -90,13 +90,19 @@ export function start(
 			const { title, brief, words, model = null, code = true } = args;
 			const task = { title, text: briefText(brief, words), line: lineOf(brief), model, code };
 			const found = await standing(acting, own, root);
-			if (!(await mayBegin(acting, own, found, root))) return wait(acting, "", task, found, root);
+			if (!mayBegin(own, found, await waiting(acting, found, root))) return wait(acting, "", task, found, root);
 			const { thread, folder, branch } = await make(acting, own, task, undefined, root);
 			try {
 				await handOver(
 					acting,
 					own,
-					{ thread, folder, task, requestId: `coordinator:start:${crypto.randomUUID()}` },
+					{
+						thread,
+						folder,
+						text: task.text,
+						line: task.line,
+						requestId: `coordinator:start:${crypto.randomUUID()}`,
+					},
 					root,
 				);
 			} catch (error) {
@@ -113,9 +119,9 @@ export function start(
 }
 
 /** Whether what doesn't work yet may begin: there is room, and nothing else waits for it. */
-async function mayBegin(acting: Acting, own: Own, found: Standing, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+function mayBegin(own: Own, found: Standing, waits: readonly StoredQueued[]): boolean {
 	// What can't start for another reason holds nobody up.
-	return hasRoom(own, found) && (await waiting(acting, found, root)).every(({ why }) => why !== "");
+	return hasRoom(own, found) && waits.every(({ why }) => why !== "");
 }
 
 /**
@@ -125,7 +131,7 @@ async function mayBegin(acting: Acting, own: Own, found: Standing, root: Ctx<PiR
 export async function make(
 	acting: Acting,
 	own: Own,
-	{ title, model, code }: Task,
+	{ title, model, code }: Pick<Task, "title" | "model" | "code">,
 	made: ((thread: SessionId, folder: string, root: Ctx<PiRoamPrincipal>) => Promise<unknown>) | undefined,
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<{ readonly thread: SessionId; readonly folder: string; readonly branch?: string }> {
@@ -153,16 +159,21 @@ export async function make(
 	return { thread, folder, ...(plan === undefined ? {} : { branch: plan.branch }) };
 }
 
-/** Gives a thread made for `task` that, once its folder is ready where it has one. Asked again, it does it once. */
+/** Gives a thread that was made its task, `text`, once its folder is ready where it has one. Asked again, it does it once. */
 export async function handOver(
 	acting: Acting,
 	own: Own,
 	{
 		thread,
 		folder,
-		task: { text, line },
+		text,
+		line,
 		requestId,
-	}: { readonly thread: SessionId; readonly folder: string; readonly task: Task; readonly requestId: string },
+	}: Pick<Task, "text" | "line"> & {
+		readonly thread: SessionId;
+		readonly folder: string;
+		readonly requestId: string;
+	},
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<void> {
 	const { store, work, coordinator, bell } = acting;
@@ -199,9 +210,10 @@ export function tell(
 			await threadAt(own, thread, root);
 			const found = await standing(acting, own, root);
 			const works = found.working.has(thread);
-			const waits = (await waiting(acting, found, root)).some((item) => item.thread === thread);
+			const all = await waiting(acting, found, root);
+			const waits = all.some((item) => item.thread === thread);
 			// It hears what waits for it first, and this with it; only what steers goes past that.
-			if (works ? waits && steer !== true : waits || !(await mayBegin(acting, own, found, root))) {
+			if (works ? waits && steer !== true : waits || !mayBegin(own, found, all)) {
 				const task = { title: "", text: message, line: lineOf(message), model: null, code: false };
 				return wait(acting, thread, task, found, root);
 			}
@@ -239,7 +251,13 @@ export async function give(
 		{ coordinator, session: thread, ...row, ...(await seenFrom(acting, own, thread, root)) },
 		root,
 	);
-	await send(own, control, message, requestId, steer, root);
+	try {
+		await send(own, control, message, requestId, steer, root);
+	} catch (error) {
+		// It holds no place for work it didn't get.
+		await store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
+		throw error;
+	}
 }
 
 /**

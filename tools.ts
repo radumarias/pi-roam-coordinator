@@ -137,7 +137,8 @@ function stop(coordinator: CoordinatorId) {
 		name: toolName("stop"),
 		description:
 			`Stops what a thread does now (${THREAD_FROM}); it keeps what it has and takes more with ${toolName("tell")}. ` +
-			"What it was told and hasn't heard yet, waiting for room or its folder, is off until you tell it again. " +
+			"What it was told and hasn't heard yet is off: what waited for room is gone, so say it again if it still " +
+			"counts; what waited for its folder it hears with what you tell it next. " +
 			"Answers `{ stopped }`: false when there was nothing to stop.",
 		parameters: obj({ thread: SessionId }),
 		structuredOutputSchema: obj({ stopped: bool() }),

@@ -33,6 +33,7 @@ import {
 	say,
 	script,
 	sessionsIn,
+	steering,
 	type Tea,
 	TOOLS,
 	type World,
@@ -261,10 +262,10 @@ describe("work beyond the limit", () => {
 		assert.doesNotMatch(said, /In red/);
 	});
 
-	it("is passed by what steers a thread that a person woke meanwhile", async () => {
+	it("waits behind what a person has the thread do, also when that is stopped or steered", async () => {
 		const slow = await modelAnswering(world, [waitFor("go"), "Slow done."]);
-		const model = await modelAnswering(world, ["Hello.", waitFor("on"), "Done so.", "And that."]);
-		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const model = await modelAnswering(world, ["Hello.", waitFor("never"), "And that."]);
+		const tea = await coordinatorAnswering(world, ["Heard.", "Heard."]);
 		await limitTo(world, tea, 1);
 		const thread = await idleOne(tea, "Woken", model);
 		await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Slow", brief: "Do it", model: slow }, ctx));
@@ -275,10 +276,60 @@ describe("work beyond the limit", () => {
 			ref.tell({ thread, message: "Another branch.", steer: true }, ctx),
 		);
 		assert.deepEqual(now, {});
-		await queueOf(world, world.owner, tea, (all) => all.length === 0, "what waited given, too");
-		await open("on");
-		const said = await saidIn(world, thread, (text) => text.includes("Then the table."), "both");
-		assert.ok(said.indexOf("Another branch.") < said.indexOf("Then the table."), said);
+		// There is room, but a Stop would drop what is sent behind the run.
+		await open("go");
+		await eventually(
+			async () => (await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx))).working === 1,
+			"the slow one done",
+		);
+		await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Last", brief: "Do it", model: slow }, ctx));
+		assert.deepEqual(titles(await queueOf(world, world.owner, tea, () => true, "it")), ["Woken", "Last"]);
+		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
+		assert.match(await saidIn(world, thread, (text) => text.includes("And that."), "it"), /Then the table\./);
+		await queueOf(world, world.owner, tea, (all) => all.length === 0, "the last started, too");
+	});
+
+	it("goes with a thread marked resolved, which stays so", async () => {
+		const slow = await modelAnswering(world, [waitFor("go"), "Slow done."]);
+		const model = await modelAnswering(world, ["Hello.", "Written."]);
+		const tea = await coordinatorAnswering(world, ["Heard.", "Heard."]);
+		await limitTo(world, tea, 1);
+		const thread = await idleOne(tea, "Closed", model);
+		await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Slow", brief: "Do it", model: slow }, ctx));
+		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "Write it." }, ctx));
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.setResolved({ thread, resolved: true }, ctx),
+		);
+		await queueOf(world, world.owner, tea, (all) => all.length === 0, "nothing left");
+		await open("go");
+		await saidIn(world, tea.session, (text) => text.includes("finished a run"), "the slow one's report");
+		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+		assert.equal(threads.find((one) => one.thread === thread)?.resolved, true);
+		assert.doesNotMatch(await saidIn(world, thread, () => true, "all"), /Write it/);
+	});
+
+	it("goes on with a thread it made before a stop, following it from when it was", async () => {
+		const slow = await modelAnswering(world, [waitFor("go"), "Slow done."]);
+		const model = await modelAnswering(world, ["Hello.", "Written."]);
+		const tea = await coordinatorAnswering(world, ["Heard.", "Heard.", "Heard."]);
+		await limitTo(world, tea, 1);
+		await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Slow", brief: "Do it", model: slow }, ctx));
+		const { queued } = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "Made", brief: "Write it.", model }, ctx),
+		);
+		// As if it was made, and the server stopped before it heard its brief: people went on there.
+		const thread = await idleOne(tea, "Made", model);
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.setResolved({ thread, resolved: false }, ctx),
+		);
+		await world.t.host.root(
+			async (ctx) => (await ctx.get(QueueStore, {})).made({ id: queued!.id, thread, folder: "" }, ctx),
+			context,
+		);
+		await open("go");
+		assert.match(await saidIn(world, thread, (text) => text.includes("Written."), "its work"), /Write it\./);
+		const told = await saidIn(world, tea.session, (text) => text.includes("Written."), "its report");
+		assert.doesNotMatch(told, /did something unseen/);
 	});
 
 	it("is off with a stop of its thread, and left alone by who has a role in one thread only", async () => {

@@ -195,9 +195,26 @@ const FOLDERS = ".pi-coordinator";
 export type Planned = { readonly id: string; readonly branch: string; readonly location: LocationChoiceInput };
 
 /**
+ * The repository the workspace's folder is in, and its machine; none where that is in none. Refused where that can't be
+ * told now, which then holds for every new thread that changes code.
+ */
+export async function repositoryFor({ keep }: Pick<Working, "keep">, { place }: Own, ctx: Root) {
+	const { location } = await nearestDefaults(place, ctx);
+	if (location?.kind !== "folder") return undefined;
+	const { machine, folder: people } = location.location;
+	const at = await reached(keep(), place, machine, ctx);
+	if (at === undefined)
+		throw invalid("args", "coordinator: the machine this workspace's folder is on can't be reached now");
+	const repository = await repositoryOf(gitOn(at, ctx), people).catch((error: Error) => {
+		throw invalid("args", `coordinator: git can't tell whether ${people} is in a repository: ${error.message}`);
+	});
+	return repository === undefined ? undefined : { at, machine, ...repository };
+}
+
+/**
  * A branch and an empty folder for a new thread named `title`; none where the workspace's folder is no git repository.
  * Refused where that can't be told now: the thread would work in the people's own copy. Its session is made next, and
- * recorded by `work.begin`: until then the row alone knows of the folder.
+ * recorded by `work.own`: until then the row alone knows of the folder.
  */
 export async function planned(
 	known: Known & Working,
@@ -205,18 +222,10 @@ export async function planned(
 	title: string,
 	ctx: Root,
 ): Promise<Planned | undefined> {
-	const { coordinator, work, keep } = known;
-	const { location } = await nearestDefaults(own.place, ctx);
-	if (location?.kind !== "folder") return undefined;
-	const { machine, folder: people } = location.location;
-	const at = await reached(keep(), own.place, machine, ctx);
-	if (at === undefined)
-		throw invalid("args", "coordinator: the machine this workspace's folder is on can't be reached now");
-	const repository = await repositoryOf(gitOn(at, ctx), people).catch((error: Error) => {
-		throw invalid("args", `coordinator: git can't tell whether ${people} is in a repository: ${error.message}`);
-	});
-	if (repository === undefined) return undefined;
-	const { root, inside } = repository;
+	const { coordinator, work } = known;
+	const found = await repositoryFor(known, own, ctx);
+	if (found === undefined) return undefined;
+	const { at, machine, root, inside } = found;
 	const { prefix } = await settingsOf(work, coordinator, ctx);
 	const id = crypto.randomUUID().slice(0, 8);
 	const branch = branchFor(prefix, title, id);
@@ -244,6 +253,7 @@ export async function planned(
 		saying: 0,
 		texts: [] as string[],
 		sent: 0,
+		took: "",
 	} as const;
 	await work.add({ ...row, ...fresh, folder: real.value, at: epochNow() }, ctx);
 	return { id, branch, location: { kind: "folder", location: { machine, folder: works } } };

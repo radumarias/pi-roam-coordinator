@@ -86,7 +86,7 @@ export const QueueStore = coordinatorPlugin.local("queue", {
 		held: method(obj({ id: str(), why: str() }), nul()),
 		/** The coordinator knows that it didn't start. */
 		told: method(One, nul()),
-		/** Puts it before all others, to be tried at once; `false` where it is gone. */
+		/** Puts it before all others, with what its thread hears before it, to be tried at once; `false` where it is gone. */
 		first: method(OneOf, bool()),
 		/** Takes it out; `false` where it is gone. */
 		remove: method(OneOf, bool()),
@@ -188,10 +188,15 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 			told: ({ id }, ctx) => change(id, { told: true }, ctx),
 			first: ({ id, coordinator }, ctx) =>
 				self.tx(async (tx) => {
-					if ((await tx.get(queue, { id }))?.coordinator !== coordinator) return false;
-					const [first] = (await tx.page(queue, inOrder({ coordinator }), 1)).items;
-					const place = first === undefined || first.id === id ? {} : { place: first.place - 1 };
-					tx.update(queue, { id }, { ...place, why: "" });
+					const row = await tx.get(queue, { id });
+					if (row?.coordinator !== coordinator) return false;
+					const [front] = (await tx.page(queue, inOrder({ coordinator }), 1)).items;
+					const before: { readonly id: string; readonly place: number }[] = [];
+					for await (const one of tx.rows(queue, ofThread(row.thread)))
+						if (one.coordinator === coordinator && one.place < row.place) before.push(one);
+					const moved = [...before.sort((a, b) => a.place - b.place), row];
+					for (const [at, one] of moved.entries())
+						tx.update(queue, { id: one.id }, { place: front!.place - moved.length + at, why: "" });
 					return true;
 				}, ctx),
 			remove: ({ id, coordinator }, ctx) =>

@@ -2,7 +2,7 @@
 // ended, shown to who sees the thread, and the thread done with once its pull request is merged.
 
 import assert from "node:assert/strict";
-import { access, rm } from "node:fs/promises";
+import { access, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
@@ -173,7 +173,10 @@ describe("a thread's pull request", () => {
 	});
 
 	it("merged while its thread works, leaves that to finish first", async () => {
-		const one = await oneThread([WRITE], ["Opened.", bash("sleep 8"), "More."]);
+		const one = await oneThread(
+			[WRITE],
+			["Opened.", bash(`while [ ! -e "${join(world.t.home, "on")}" ]; do sleep 0.1; done`), "More."],
+		);
 		const { tea, thread, folder } = one;
 		await seen(one, pullNode("open"), "open");
 		await say(world, thread, "One more thing");
@@ -188,6 +191,7 @@ describe("a thread's pull request", () => {
 		assert.equal((await notesOf(world, world.owner, tea, () => true, "the note"))[0]!.resolved, false);
 		assert.equal(await there(folder.folder), true);
 		assert.doesNotMatch(await saidIn(world, thread, () => true, "what it says"), /More\./);
+		await writeFile(join(world.t.home, "on"), "");
 		await saidIn(world, thread, (text) => text.includes("More."), "its answer");
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
 	});

@@ -18,10 +18,10 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { CoordinatorId } from "./contract.ts";
-import { PullStore, type StoredPull } from "./pull-store.ts";
+import { PullStore } from "./pull-store.ts";
 import type { CoordinatorStore, NotedThread, StoredCoordinator } from "./store.ts";
 import type { Turns } from "./turns.ts";
-import { type StoredFolder, WorkStore } from "./work-store.ts";
+import { WorkStore } from "./work-store.ts";
 
 /** A Coordinator as the server knows it: its id, the store it is kept in, and the turns its work takes. */
 export type Known = {
@@ -104,32 +104,27 @@ export async function rowsOf(
 	return rows;
 }
 
-/** The own folders of threads `sessions`, by thread. */
-async function foldersOf(
+/** What `read` gives of `sessions`, one row of each at most, by session. */
+async function bySession<T extends { readonly session: string }>(
 	sessions: readonly SessionId[],
-	root: Ctx<PiRoamPrincipal>,
-): Promise<ReadonlyMap<string, StoredFolder>> {
-	const { folders } = await root.get(WorkStore, {});
-	const found = new Map<string, StoredFolder>();
-	for (let from = 0; from < sessions.length; from += ROWS) {
-		const args = { sessions: sessions.slice(from, from + ROWS) };
-		for (const folder of (await folders.of.page(args, ROWS, root)).items) found.set(folder.session, folder);
-	}
+	read: (sessions: SessionId[]) => Promise<{ readonly items: readonly T[] }>,
+): Promise<ReadonlyMap<string, T>> {
+	const found = new Map<string, T>();
+	for (let from = 0; from < sessions.length; from += ROWS)
+		for (const row of (await read(sessions.slice(from, from + ROWS))).items) found.set(row.session, row);
 	return found;
 }
 
+/** The own folders of threads `sessions`, by thread. */
+async function foldersOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
+	const { folders } = await root.get(WorkStore, {});
+	return bySession(sessions, (some) => folders.of.page({ sessions: some }, ROWS, root));
+}
+
 /** The pull requests of threads `sessions`, by thread. */
-export async function pullsOf(
-	sessions: readonly SessionId[],
-	root: Ctx<PiRoamPrincipal>,
-): Promise<ReadonlyMap<string, StoredPull>> {
+export async function pullsOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
 	const { pulls } = await root.get(PullStore, {});
-	const found = new Map<string, StoredPull>();
-	for (let from = 0; from < sessions.length; from += ROWS) {
-		const args = { sessions: sessions.slice(from, from + ROWS) };
-		for (const pull of (await pulls.ofSessions.page(args, ROWS, root)).items) found.set(pull.session, pull);
-	}
-	return found;
+	return bySession(sessions, (some) => pulls.ofSessions.page({ sessions: some }, ROWS, root));
 }
 
 /** How long work given counts as under way before the thread's session says it works. */

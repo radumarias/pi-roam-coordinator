@@ -90,9 +90,12 @@ otherwise. The coordinator reads GitHub's side of it through `gh`, GitHub's comm
   conflicts, changes requested, approved, merges by itself, merged or closed.
 - An open one puts its thread in **Ready for review**, once that rests; one that merges by itself (it is in the merge
   queue, or set to merge once its checks pass) in **Landing**. A draft stays where its thread would be without one.
-- It is asked for when a thread's run ends, every minute while checks run, and every five minutes while it waits.
+- It is asked for when a thread's run ends and every minute while checks run or the thread was just at work; the longer
+  nothing happened there, the less often, but at least every half hour.
 - Once it is merged, its thread is resolved and its folder removed, unless something in it isn't committed. Nobody but
   you, or a thread you told to, merges anything.
+- The pull request is the one of the thread's own branch, or of one it went on to. Someone else's that it only looks at
+  shows where it has none of its own open.
 - Only pull requests from the repository a branch was pushed to count, not one from a stranger's copy. A server of your
   own counts as GitHub when its name begins with `github.` or ends in `.ghe.com`.
 - An Editor can have them opened as drafts, in the settings.

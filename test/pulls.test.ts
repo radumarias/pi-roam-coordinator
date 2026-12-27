@@ -142,7 +142,7 @@ describe("a thread's pull request", () => {
 				failed: 2,
 			},
 		]);
-		assert.match(ghAsked().at(-1)!, new RegExp(`"github.com".*"owner=ann".*"name=tea".*"branch=${folder.branch}"`));
+		assert.match(ghAsked().at(-1)!, new RegExp(`"github.com".*"owner=ann".*"name=tea".*"b0=${folder.branch}"`));
 		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
 		assert.deepEqual(threads[0]!.pull, { number: 12, url: "https://github.com/ann/tea/pull/12", state: "failed" });
 		assert.equal(await there(folder.folder), true);
@@ -209,7 +209,54 @@ describe("a thread's pull request", () => {
 		ghAnswers({ better: [pullNode("draft", 14)], main: [pullNode("merged", 3)] });
 		await say(world, one.thread, "Go on");
 		assert.equal((await stateOf(one.tea, "draft"))[0]!.number, 14);
-		assert.ok(!ghAsked().some((line) => line.includes("branch=main")));
+		assert.ok(!ghAsked().some((line) => line.includes("=main")));
+	});
+
+	it("is still followed once its thread went on from its branch, and never hidden by someone else's", async () => {
+		const one = await oneThread(
+			[`git checkout -qb better && ${WRITE}`],
+			[
+				"Opened.",
+				bash("git checkout -qb next && git branch ann/other"),
+				"More.",
+				bash("git checkout -q ann/other"),
+				"Read.",
+			],
+		);
+		const { tea, thread, folder } = one;
+		ghAnswers({ better: [pullNode("open", 14)] });
+		await say(world, thread, "Go on");
+		await stateOf(tea, "open");
+		const asked = ghAsked().length;
+		await say(world, thread, "Go on");
+		await saidIn(world, thread, (text) => text.includes("More."), "it on the next branch");
+		await eventually(async () => ghAsked().length > asked, "asked again");
+		assert.match(ghAsked().at(-1)!, /=better"/);
+		assert.equal((await stateOf(tea, "open"))[0]!.number, 14);
+		// It looks at a colleague's, which was merged long ago: its own comes first, and that one is no news of it.
+		ghAnswers({ better: [pullNode("draft", 14)], "ann/other": [pullNode("merged", 3)] });
+		await say(world, thread, "Look at the other");
+		assert.equal((await stateOf(tea, "draft"))[0]!.number, 14);
+		ghAnswers({ "ann/other": [pullNode("merged", 3)] });
+		await dueNow(folder.branch);
+		await pullsOf(tea, (rows) => rows.length === 0, "none of its own");
+		assert.equal((await notesOf(world, world.owner, tea, () => true, "the note"))[0]!.resolved, false);
+	});
+
+	it("is known though another thread's repository can't be read, which the settings name", async () => {
+		const one = await oneThread([WRITE], ["Opened."]);
+		const { tea, thread, folder } = one;
+		const fork = "https://github.com/bob/tea.git";
+		const model = await modelAnswering(world, [
+			bash(`git config branch.$(git branch --show-current).pushRemote ${fork}`),
+			"Set.",
+		]);
+		ghAnswers({ [folder.branch]: [pullNode("open")] }, { unreadable: ["bob/tea"] });
+		await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Fork", brief: "Set it.", model }, ctx));
+		await workOf(tea, ({ gh }) => gh.startsWith("bob/tea: "), "the trouble");
+		await say(world, thread, "Go on");
+		await stateOf(tea, "open");
+		await workOf(tea, ({ gh }) => gh.startsWith("bob/tea: "), "still the trouble");
 	});
 
 	it("is seen by who sees its thread alone", async () => {
@@ -242,7 +289,7 @@ describe("a thread's task", () => {
 
 describe("without `gh` signed in", () => {
 	it("threads work as before, and the settings say so until it is", async () => {
-		ghAnswers({}, true);
+		ghAnswers({}, { signedOut: true });
 		const one = await oneThread([WRITE], ["Opened."]);
 		await workOf(one.tea, ({ gh }) => gh === "signedOut", "the trouble");
 		await seen(one, pullNode("open"), "open");

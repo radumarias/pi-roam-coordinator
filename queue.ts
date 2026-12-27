@@ -23,6 +23,7 @@ import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore, type StoredQueued } from "./queue-store.ts";
 import { authorNamed } from "./reports.ts";
 import { giving, hasRoom, nextOf, waiting } from "./room.ts";
+import { scoped } from "./scope.ts";
 import { isHome, type Own, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, give, handOver, isCoordinator, make } from "./threads.ts";
@@ -59,7 +60,6 @@ export function serveQueue(
 			const rests: Rests = new Map();
 			const givenBy = async (coordinator: CoordinatorId) => {
 				const { host } = runtime.value;
-				let running: Promise<void> | undefined;
 				const gives = async (root: Root) => {
 					const known = { store: await root.get(CoordinatorStore, {}), coordinator, turns };
 					const work = await root.get(WorkStore, {});
@@ -67,17 +67,7 @@ export function serveQueue(
 					const keep = () => connections.value;
 					await given({ ...known, work, queue, bell, next, keep, host: () => host }, rests, root);
 				};
-				try {
-					// In a scope of its own: what it reaches would keep sessions' workers up.
-					await host.root((root) => {
-						running = gives(root);
-						return running;
-					}, ctx);
-				} catch (error) {
-					if (ctx.abortSignal?.aborted !== true) reportError("coordinator: giving what waited", error, ctx);
-				}
-				// The scope ends at once with the plugin's version, what runs in it a little later.
-				await running?.catch(() => {});
+				await scoped(host, gives, "giving what waited", ctx);
 				const again = under.get(coordinator)?.again;
 				under.delete(coordinator);
 				if (again === true) next.ring();

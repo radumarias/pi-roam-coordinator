@@ -60,8 +60,14 @@ it("keeps what is to be asked, the first due first, and what was answered", asyn
 		["f2", 20],
 	]);
 	assert.deepEqual(await shown(), []);
-	assert.equal(await store.answered({ id: "f1", asked: at(10), pull: pull("running"), next: at(70) }, context), false);
-	assert.equal(await store.answered({ id: "f2", asked: at(20), pull: null, next: at(90) }, context), false);
+	assert.equal(
+		await store.answered({ id: "f1", asked: at(10), pull: pull("running"), head: "green", next: at(70) }, context),
+		false,
+	);
+	assert.equal(
+		await store.answered({ id: "f2", asked: at(20), pull: null, head: "green", next: at(90) }, context),
+		false,
+	);
 	await close();
 	await open();
 	assert.deepEqual(await due(), [
@@ -69,12 +75,19 @@ it("keeps what is to be asked, the first due first, and what was answered", asyn
 		["f2", 90],
 	]);
 	assert.deepEqual(await shown(), [["f1", 12, "running"]]);
+	assert.deepEqual(
+		(await store.pulls.due.page({}, 9, context)).items.map(({ head }) => head),
+		["green", ""],
+	);
 });
 
 it("says that one was merged until that was seen to, and asks no more of it", async () => {
 	await ask("f1", 10);
 	const merged = (asked: number, next: number, number = 12) =>
-		store.answered({ id: "f1", asked: at(asked), pull: pull("merged", number), next: at(next) }, context);
+		store.answered(
+			{ id: "f1", asked: at(asked), pull: pull("merged", number), head: "green", next: at(next) },
+			context,
+		);
 	assert.equal(await merged(10, 70), true);
 	assert.equal(await merged(70, 130), true);
 	await store.settle({ id: "f1", number: 12, asked: at(130) }, context);
@@ -93,14 +106,14 @@ it("says that one was merged until that was seen to, and asks no more of it", as
 
 it("asks again what was to be asked anew meanwhile, and later what got no answer, keeping what it knew", async () => {
 	await ask("f1", 10);
-	await store.answered({ id: "f1", asked: at(10), pull: pull("running"), next: at(70) }, context);
+	await store.answered({ id: "f1", asked: at(10), pull: pull("running"), head: "green", next: at(70) }, context);
 	await ask("f1", 40);
-	await store.answered({ id: "f1", asked: at(70), pull: pull("open"), next: at(370) }, context);
+	await store.answered({ id: "f1", asked: at(70), pull: pull("open"), head: "green", next: at(370) }, context);
 	assert.deepEqual(await due(), [["f1", 40]]);
 	await store.later({ id: "f1", asked: at(40), next: at(340) }, context);
 	assert.deepEqual([await due(), await shown()], [[["f1", 340]], [["f1", 12, "open"]]]);
 	assert.equal(
-		await store.answered({ id: "gone", asked: at(1), pull: pull("merged"), next: NO_TIME }, context),
+		await store.answered({ id: "gone", asked: at(1), pull: pull("merged"), head: "green", next: NO_TIME }, context),
 		false,
 	);
 	const of = async (sessions: string[]) => (await store.pulls.ofSessions.page({ sessions }, 9, context)).items.length;
@@ -123,4 +136,15 @@ it("forgets a thread's with it and a Coordinator's with that, and keeps what is 
 	assert.deepEqual(await settings(), { coordinator: COORDINATOR, drafts: true, trouble: "missing" });
 	await store.clear({ coordinator: COORDINATOR }, context);
 	assert.deepEqual([await due(), await settings()], [[["f3", 30]], undefined]);
+});
+
+it("shows the newest threads' first: a list cut off lacks the oldest", async () => {
+	for (const [at_, session] of [T1, ids.session("t3"), T2].entries()) {
+		await ask(`f${at_}`, 10, session);
+		await store.answered({ id: `f${at_}`, asked: at(10), pull: pull("open"), head: "green", next: at(70) }, context);
+	}
+	assert.deepEqual(
+		(await shown()).map(([id]) => id),
+		["f1", "f2", "f0"],
+	);
 });

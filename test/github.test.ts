@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { epochOf, NO_TIME } from "@earendil-works/pi-roam/v1";
-import { askFor, hostIn, isGitHub, nextAsk, type Pull, pullIn, pullText, repositoryAt, troubleIn } from "../github.ts";
+import { askFor, hostIn, isGitHub, nextAsk, type Pull, pullsIn, pullText, repositoryAt, troubleIn } from "../github.ts";
 
 const TEA = { host: "github.com", owner: "ann", name: "tea", ssh: false };
 
@@ -14,6 +14,7 @@ describe("the repository a remote names", () => {
 			"https://github.com/ann/tea",
 			"https://ann:secret@github.com/ann/tea.git/",
 			"git://github.com/ann/tea.git",
+			"https://GitHub.com/ann/tea.git",
 		])
 			assert.deepEqual(repositoryAt(url), TEA, url);
 		for (const url of [
@@ -28,6 +29,7 @@ describe("the repository a remote names", () => {
 			name: "tea.js",
 			ssh: true,
 		});
+		assert.equal(repositoryAt("https://github.com/ann/.github.git")?.name, ".github");
 	});
 
 	it("is none for a folder, or what could be read as something else", () => {
@@ -39,6 +41,7 @@ describe("the repository a remote names", () => {
 			"https://github.com/tea",
 			"https://github.com/a/b/c",
 			"git@github.com:-x/tea",
+			"https://github.com/ann/..",
 			"git@-host:ann/tea",
 			"",
 		])
@@ -54,10 +57,10 @@ it("knows a server as GitHub by its name, also behind a name of ssh's own", () =
 	assert.equal(hostIn(""), undefined);
 });
 
-it("asks about one branch, its name never part of the question's own text", () => {
-	const argv = askFor(TEA, 'thread/a"b');
+it("asks about branches in one question, their names never part of its own text", () => {
+	const argv = askFor(TEA, ['thread/a"b', "thread/c"]);
 	assert.deepEqual(argv.slice(0, 5), ["gh", "api", "graphql", "--hostname", "github.com"]);
-	assert.ok(argv.includes('branch=thread/a"b'));
+	assert.ok(argv.includes('b0=thread/a"b') && argv.includes("b1=thread/c"));
 	assert.ok(!argv.find((one) => one.startsWith("query="))!.includes("thread/"));
 	// Text as it is: `-F` would read a file for `@…` and take a number for one.
 	assert.ok(!argv.includes("-F"));
@@ -84,11 +87,14 @@ const answer = (nodes: readonly object[], parent: readonly object[] | null = nul
 		data: {
 			repository: {
 				nameWithOwner: "ann/tea",
-				pullRequests: { nodes },
-				parent: parent === null ? null : { pullRequests: { nodes: parent } },
+				b0: { nodes },
+				parent: parent === null ? null : { b0: { nodes: parent } },
 			},
 		},
 	});
+const said = (out: string, code = 0, err = "") => ({ code, out, err });
+/** The pull request of the one branch asked about. */
+const pullIn = (out: string): Pull | null => pullsIn(said(out), TEA, 1)[0]!;
 const checks = (state: string, runs: readonly object[] = [], statuses: readonly object[] = []) => ({
 	statusCheckRollup: { state, contexts: { checkRunCountsByState: runs, statusContextCountsByState: statuses } },
 });
@@ -141,6 +147,33 @@ describe("a branch's pull request", () => {
 		assert.equal(pullIn(answer([node({ headRepository: { nameWithOwner: "Ann/Tea" } })]))?.number, 12);
 	});
 
+	it("is told apart from the other branches' asked about with it", () => {
+		const text = JSON.stringify({
+			data: {
+				repository: {
+					nameWithOwner: "ann/tea",
+					b0: { nodes: [node({ number: 3 })] },
+					b1: { nodes: [] },
+					b2: { nodes: [node({ number: 5, state: "MERGED" })] },
+					parent: null,
+				},
+			},
+		});
+		assert.deepEqual(
+			pullsIn(said(text), TEA, 3).map((pull) => pull && [pull.number, pull.state]),
+			[[3, "open"], null, [5, "merged"]],
+		);
+		assert.throws(() => pullsIn(said(text), TEA, 4), /GitHub's answer/);
+	});
+
+	it("is read as far as GitHub tells of it: some may read it, but not its checks", () => {
+		const refused = said(answer([node()]), 1, "gh: Resource not accessible by personal access token");
+		assert.equal(pullsIn(refused, TEA, 1)[0]?.state, "open");
+		const none = said('{"data":{"repository":null}}', 1, "gh: Could not resolve to a Repository");
+		assert.throws(() => pullsIn(none, TEA, 1), /^Error: ann\/tea: gh: Could not resolve/);
+		assert.throws(() => pullsIn(said("", 127), TEA, 1), /^Error: missing$/);
+	});
+
 	it("is refused where the answer is broken, and none where there is none", () => {
 		assert.equal(pullIn(answer([])), null);
 		for (const text of [
@@ -162,13 +195,27 @@ describe("when to ask next", () => {
 	const after = (state: Pull["state"] | undefined, quiet = 3_600_000) =>
 		nextAsk(state, epochOf(NOW - quiet), NOW) - NOW;
 
-	it("is soon while something runs, later while it waits, and not once it is closed", () => {
-		for (const state of ["running", "landing", "merged"] as const) assert.equal(after(state), 60_000);
-		for (const state of ["draft", "failed", "conflict", "changes", "approved", "open"] as const)
-			assert.equal(after(state), 300_000);
-		assert.equal(nextAsk("closed", NOW, NOW), NO_TIME);
-		// Someone may open one by hand.
-		assert.equal(after(undefined), 1_800_000);
+	it("is soon while something runs, else later the longer nothing happened", () => {
+		for (const state of ["running", "landing"] as const) assert.equal(after(state, 36_000_000), 60_000);
+		// Someone may open one by hand, or open a closed one again.
+		for (const state of [
+			"draft",
+			"failed",
+			"conflict",
+			"changes",
+			"approved",
+			"open",
+			"closed",
+			undefined,
+		] as const) {
+			assert.equal(after(state), 360_000);
+			assert.equal(after(state, 36_000_000), 1_800_000);
+		}
+	});
+
+	it("is not once its thread is resolved without an open one", () => {
+		for (const state of ["closed", undefined] as const) assert.equal(nextAsk(state, NOW, NOW, true), NO_TIME);
+		assert.notEqual(nextAsk("open", NOW, NOW, true), NO_TIME);
 	});
 
 	it("is soon right after its thread did something: GitHub takes a moment to start checks and see conflicts", () => {

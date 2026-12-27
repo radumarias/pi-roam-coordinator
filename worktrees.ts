@@ -539,8 +539,12 @@ async function followed({ store }: Known, work: Store, { id }: StoredFolder, pla
 }
 
 /** Notes that the thread of folder `row` was brought back; it goes on in what was kept. */
-async function isBack(work: Store, { id, state }: StoredFolder, resolved: boolean, ctx: Root): Promise<void> {
+async function isBack(work: Store, row: StoredFolder, resolved: boolean, ctx: Root): Promise<void> {
+	const { id, coordinator, state } = row;
 	const to = state === "kept" && !resolved ? "ready" : state;
+	// Nobody asked while it was away.
+	const session = row.session as SessionId;
+	await (await ctx.get(PullStore, {})).ask({ id, coordinator, session, at: epochNow() }, ctx);
 	await work.move({ id, from: state, to, archived: false }, ctx);
 }
 

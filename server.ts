@@ -2,7 +2,14 @@
 // Coordinator and session defaults), the Coordinator (its session made right after it) and the list of what a workspace
 // and its threads made.
 
-import { ArchivedList, defineFacet, forbidden, type SessionId, Workspace } from "@earendil-works/pi-roam/v1";
+import {
+	ArchivedList,
+	BACKGROUND_CONTEXT,
+	defineFacet,
+	forbidden,
+	type SessionId,
+	Workspace,
+} from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -282,11 +289,16 @@ export default defineFacet((host, self) => {
 				note: ({ line }, ctx) => note(acting, line, ctx),
 				ready: async ({ at }, ctx) =>
 					caller.kind === "agent" ? host().root((root) => ready(acting, caller.session, at, root), ctx) : "",
-				ended: async (run, ctx) => {
+				ended: async (run) => {
 					if (caller.kind !== "agent") return null;
-					await ended(host(), known, caller.session, run);
-					next.ring();
-					if (await host().root((root) => askSoon(known, caller.session, root), ctx)) pulls.ring();
+					try {
+						await ended(host(), known, caller.session, run);
+					} finally {
+						next.ring();
+						// Also where the report couldn't be told, or the caller's worker stopped meanwhile.
+						const isAsked = await host().root((root) => askSoon(known, caller.session, root), BACKGROUND_CONTEXT);
+						if (isAsked) pulls.ring();
+					}
 					return null;
 				},
 			};

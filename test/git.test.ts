@@ -189,6 +189,15 @@ describe("where a branch is pushed", () => {
 			"https://github.com/ann/tea.git",
 			"short:ann/tea.git",
 		]);
+		// Where someone's copy is no remote here, `gh pr checkout` sets its address itself.
+		await git(repo.root, "config", "branch.green.pushRemote", "short:bob/tea.git");
+		assert.deepEqual(await pushedTo(run, repo.root, "green"), [
+			"https://github.com/bob/tea.git",
+			"short:bob/tea.git",
+		]);
+		await git(repo.root, "config", "branch.green.pushRemote", ".");
+		assert.deepEqual(await pushedTo(run, repo.root, "green"), [repo.origin, repo.origin]);
+		await git(repo.root, "config", "branch.green.pushRemote", "mine");
 		await git(repo.root, "remote", "remove", "mine");
 		await git(repo.root, "remote", "remove", "origin");
 		assert.deepEqual(await pushedTo(run, repo.root, "green"), []);

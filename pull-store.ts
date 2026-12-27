@@ -6,7 +6,6 @@ import {
 	and,
 	arr,
 	bool,
-	type Ctx,
 	EpochMs,
 	eq,
 	type FacetHost,
@@ -31,10 +30,17 @@ import { CoordinatorId, PullFacts, type PullState } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 
 /**
- * A thread's pull request as stored, by its folder's id: `number` 0 while none is known, `next` when to ask about it
- * (`NO_TIME`: not until its thread did more).
+ * A thread's pull request as stored, by its folder's id: `number` 0 while none is known, `head` the branch it is of,
+ * `next` when to ask about it (`NO_TIME`: not until its thread did more).
  */
-const StoredPull = obj({ id: str(), coordinator: CoordinatorId, next: EpochMs, session: SessionId, ...PullFacts });
+const StoredPull = obj({
+	id: str(),
+	coordinator: CoordinatorId,
+	next: EpochMs,
+	session: SessionId,
+	head: str(),
+	...PullFacts,
+});
 
 /** A thread's pull request as stored (see `StoredPull`). */
 export type StoredPull = Static<typeof StoredPull>;
@@ -50,7 +56,7 @@ export const PullStore = coordinatorPlugin.local("pulls", {
 	params: {},
 	members: {
 		pulls: queries(StoredPull, {
-			/** A Coordinator's threads' that there are. */
+			/** A Coordinator's threads' that there are, the newest threads' first. */
 			of: Of,
 			/** Those of some threads. */
 			ofSessions: obj({ sessions: arr(str()) }),
@@ -61,10 +67,13 @@ export const PullStore = coordinatorPlugin.local("pulls", {
 		/** Has a thread's pull request asked about at `at`, whatever was planned. */
 		ask: method(obj({ id: str(), coordinator: CoordinatorId, session: SessionId, at: EpochMs }), nul()),
 		/**
-		 * Keeps what GitHub said, asked as planned for `asked`: a time planned meanwhile stays. `true` for one that was
-		 * merged, until that is seen to (`settle`).
+		 * Keeps what GitHub said, of branch `head`, asked as planned for `asked`: a time planned meanwhile stays. `true` for
+		 * one that was merged, until that is seen to (`settle`).
 		 */
-		answered: method(obj({ id: str(), asked: EpochMs, pull: union([obj(PullFacts), nul()]), next: EpochMs }), bool()),
+		answered: method(
+			obj({ id: str(), asked: EpochMs, pull: union([obj(PullFacts), nul()]), head: str(), next: EpochMs }),
+			bool(),
+		),
 		/** Its thread is done with, now that pull request `number` is merged: that is no news from now on. */
 		settle: method(obj({ id: str(), number: int(), asked: EpochMs }), nul()),
 		/** Nothing was heard: what is known stays, to be asked about at `next`. */
@@ -83,6 +92,7 @@ const Pulls = coordinatorPlugin.table("pulls", {
 		coordinator: CoordinatorId,
 		session: SessionId,
 		next: EpochMs,
+		head: str(),
 		number: int(),
 		url: str(),
 		title: str(),
@@ -92,7 +102,7 @@ const Pulls = coordinatorPlugin.table("pulls", {
 		settled: int(),
 	},
 	key: ["id"],
-	indexes: { by_next: ["next", "id"], by_coordinator: ["coordinator", "id"], by_session: ["session"] },
+	indexes: { by_next: ["next", "id"], by_coordinator: ["coordinator", "session", "id"], by_session: ["session"] },
 });
 
 /** What is set and wrong where nothing is. */
@@ -106,30 +116,28 @@ const Settings = coordinatorPlugin.table("pull-settings", {
 });
 
 /** What is known where there is no pull request. */
-const NONE = { number: 0, url: "", title: "", state: "open", failed: 0 } as const;
+const NONE = { head: "", number: 0, url: "", title: "", state: "open", failed: 0 } as const;
 
 /** Serves `PullStore` on `host`. */
 export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(PullStore, (_params, self) => {
 		const pulls = self.table(Pulls);
 		const settings = self.table(Settings);
-		/** Plans to ask at `next` unless another time than `asked` was planned meanwhile. */
-		const plan = (id: string, asked: EpochMs, next: EpochMs, ctx: Ctx<PiRoamPrincipal>) =>
-			self.tx(async (tx) => {
-				if ((await tx.get(pulls, { id }))?.next === asked) tx.update(pulls, { id }, { next });
-				return null;
-			}, ctx);
+		/** When a row is asked about next that was asked as planned for `asked`: at `next`, but a time planned meanwhile stays. */
+		const planned = (row: { readonly next: EpochMs }, asked: EpochMs, next: EpochMs) =>
+			row.next === asked ? next : row.next;
 		return {
 			pulls: self.queries(
 				pulls,
 				// Cast: written by `answered` alone, whose schema checked it.
 				{ map: ({ settled: _settled, ...row }) => ({ ...row, state: row.state as PullState }) },
 				{
-					// Index `by_coordinator`.
+					// Index `by_coordinator`. A session's id begins with when it was made.
 					of: ({ coordinator }: { coordinator: CoordinatorId }) =>
 						query(Pulls)
 							.where((row) => and(eq(row.coordinator, coordinator), ne(row.number, 0)))
-							.orderBy((row) => row.id),
+							.orderBy((row) => row.session, "desc")
+							.orderBy((row) => row.id, "desc"),
 					// Index `by_session`.
 					ofSessions: ({ sessions }: { sessions: string[] }) =>
 						// Casts: ids compared as the text they are.
@@ -157,24 +165,28 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(pulls, { ...row, coordinator, session, next: at });
 					return null;
 				}, ctx),
-			answered: ({ id, asked, pull, next }, ctx) =>
+			answered: ({ id, asked, pull, head, next }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(pulls, { id });
 					if (row === undefined) return false;
 					const isMerged = pull?.state === "merged";
 					const isNews = isMerged && row.settled !== pull.number;
-					const planned = isMerged && !isNews ? NO_TIME : next;
-					tx.update(pulls, { id }, { ...(pull ?? NONE), next: row.next === asked ? planned : row.next });
+					const facts = pull === null ? NONE : { ...pull, head };
+					tx.update(pulls, { id }, { ...facts, next: planned(row, asked, isMerged && !isNews ? NO_TIME : next) });
 					return isNews;
 				}, ctx),
 			settle: ({ id, number, asked }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(pulls, { id });
-					if (row !== undefined)
-						tx.update(pulls, { id }, { settled: number, next: row.next === asked ? NO_TIME : row.next });
+					if (row !== undefined) tx.update(pulls, { id }, { settled: number, next: planned(row, asked, NO_TIME) });
 					return null;
 				}, ctx),
-			later: ({ id, asked, next }, ctx) => plan(id, asked, next, ctx),
+			later: ({ id, asked, next }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(pulls, { id });
+					if (row !== undefined) tx.update(pulls, { id }, { next: planned(row, asked, next) });
+					return null;
+				}, ctx),
 			drop: (key, ctx) =>
 				self.tx(async (tx) => {
 					tx.delete(pulls, key);

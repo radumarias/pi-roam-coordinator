@@ -126,7 +126,8 @@ export async function baseOf(run: Run, root: string, wanted: string, reached = t
 }
 
 /** What git says of a folder that is none of a repository's, or not there. */
-const NO_COPY = /not a git repository|cannot change to .*(No such file|Not a directory)/i;
+const NO_COPY =
+	/not a git repository|gitfile does not point to a valid repository|cannot change to .*(No such file|Not a directory)/i;
 
 /**
  * Whether `folder` is a working copy of the repository at `root`, not merely inside one around it. Throws git's words

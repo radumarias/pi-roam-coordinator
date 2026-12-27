@@ -211,6 +211,12 @@ describe("a thread's folder", () => {
 		assert.equal(await isFolderOf(run, repo.root, folder), true);
 		assert.equal(await isFolderOf(run, repo.root, join(repo.root, "nowhere")), false);
 		assert.equal(await isFolderOf(run, repo.root, repo.origin), false);
+		// As git 2.56 says it of one whose repository was made anew.
+		const newer: Run = async (argv, cwd) =>
+			argv.includes(folder)
+				? { code: 128, out: "", err: `fatal: gitfile does not point to a valid repository: ${folder}/.git` }
+				: run(argv, cwd);
+		assert.equal(await isFolderOf(newer, repo.root, folder), false);
 		const slow: Run = async (argv, cwd) =>
 			argv.includes(folder) ? { code: -1, out: "", err: "took too long" } : run(argv, cwd);
 		await assert.rejects(isFolderOf(slow, repo.root, folder), /took too long/);

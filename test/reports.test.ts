@@ -27,6 +27,7 @@ import { deliver, type Looks, sweep } from "../reports.ts";
 import { ownOf, sessionsAt } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { Turns } from "../turns.ts";
+import { WorkStore } from "../work-store.ts";
 import {
 	as,
 	coordinating,
@@ -335,7 +336,8 @@ describe("a report", () => {
 							}
 						: Reflect.get(target, name),
 			});
-			await deliver({ store: moved, coordinator: tea.coordinator, turns: new Turns() }, ctx);
+			const work = await ctx.get(WorkStore, {});
+			await deliver({ store: moved, work, coordinator: tea.coordinator, turns: new Turns() }, ctx);
 		}, context);
 		assert.equal(await pending(tea), 1);
 		assert.equal(await reportsHeard(tea), 1);
@@ -780,7 +782,7 @@ async function manyThreads({ place, coordinator }: Tea, count: number): Promise<
 	});
 	await world.t.host.root(async (ctx) => {
 		const store = await ctx.get(CoordinatorStore, {});
-		const own = await ownOf({ store, coordinator, turns: new Turns() }, ctx);
+		const own = await ownOf({ store, coordinator }, ctx);
 		const touchedAt = new Map((await sessionsAt(own, ctx)).map((live) => [live.session, live.touchedAt]));
 		for (const session of made) {
 			const row = { line: "Done", taken: 1, touchedAt: touchedAt.get(session) ?? epochOf(1) };

@@ -85,7 +85,7 @@ a.goal:hover {
 	flex-direction: column;
 }
 
-.frame > *,
+.frame > :not(.branch),
 .guest > * {
 	flex: 1;
 	min-block-size: 0;
@@ -460,6 +460,41 @@ a.goal:hover {
 
 .goalField > button {
 	align-self: flex-end;
+}
+
+.branch {
+	flex: none;
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--edge);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.branch code,
+.path {
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+
+.kept {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	font: var(--semantic-typography-ui-primary);
+}
+
+.why,
+.path {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.path {
+	font-family: monospace;
 }
 
 .page {

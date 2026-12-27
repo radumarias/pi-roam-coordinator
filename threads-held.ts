@@ -30,7 +30,7 @@ const CHILDREN = ["children"] as const;
 export function useThreads(workspace: WorkspaceId, held: CoordinatorHeld): ThreadsHeld {
 	const hold = useWorkspace(workspace, CHILDREN);
 	const requests = useWaiting();
-	const { session: own, threads: notes } = held.data;
+	const { session: own, threads: notes, folders } = held.data;
 	return useMemo(() => {
 		if (hold.kind !== "ready") return hold;
 		const rows = hold.held.data.children.rows.flatMap((row): ThreadRow[] => {
@@ -42,6 +42,10 @@ export function useThreads(workspace: WorkspaceId, held: CoordinatorHeld): Threa
 		const groups = groupThreads(rows, {
 			notes: new Map(notes.rows.map((note): [SessionId, typeof note] => [note.session, note])),
 			requests,
+			// Cast: a folder's session is a thread's id, or `""`, which no row has.
+			preparing: new Set(
+				folders.rows.flatMap(({ session, state }) => (state === "preparing" ? [session as SessionId] : [])),
+			),
 			markOf,
 			readAt,
 			now: Date.now(),
@@ -50,7 +54,7 @@ export function useThreads(workspace: WorkspaceId, held: CoordinatorHeld): Threa
 		const quiet =
 			chat?.kind === "present" && chat.attention === "none" && (chat.summary?.answeredAt ?? NO_TIME) === NO_TIME;
 		return { kind: "ready", groups, count: rows.length, fresh: rows.length === 0 && quiet };
-	}, [hold, notes, own, requests]);
+	}, [hold, notes, own, requests, folders]);
 }
 
 /** The reader's read mark on a session's row; `undefined`: none stored, never opened. */

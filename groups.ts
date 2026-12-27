@@ -28,6 +28,8 @@ export type Thread<R = unknown> = ThreadRow & {
 	/** It waits for an answer, the reader's or someone else's. */
 	readonly asking: boolean;
 	readonly requests: readonly R[];
+	/** Its own folder is being made ready: it hears its task after that. */
+	readonly preparing: boolean;
 };
 
 /** A thread nothing happened in for this long is out of the way, as a resolved one is. */
@@ -44,6 +46,8 @@ export function groupThreads<R>(
 	facts: {
 		readonly notes: ReadonlyMap<SessionId, ThreadNote>;
 		readonly requests: ReadonlyMap<SessionId, readonly R[]>;
+		/** The threads whose folders are being made ready. */
+		readonly preparing: ReadonlySet<SessionId>;
 		readonly markOf: (row: RowStatus) => SessionStatus;
 		/** The reader's read mark on a row; `undefined`: never opened. */
 		readonly readAt: (row: RowStatus) => number | undefined;
@@ -53,7 +57,8 @@ export function groupThreads<R>(
 	const groups = new Map<Group, Thread<R>[]>(GROUPS.map((group) => [group, []]));
 	for (const row of rows) {
 		const note = facts.notes.get(row.session);
-		const mark = isNew(row.status, facts.readAt) ? "unread" : facts.markOf(row.status);
+		const preparing = facts.preparing.has(row.session);
+		const mark = preparing ? "working" : isNew(row.status, facts.readAt) ? "unread" : facts.markOf(row.status);
 		const resumed = note?.asking === true && mark === "working";
 		const thread: Thread<R> = {
 			...row,
@@ -63,6 +68,7 @@ export function groupThreads<R>(
 			resolved: note?.resolved ?? false,
 			asking: note?.asking === true && !resumed,
 			requests: facts.requests.get(row.session) ?? NONE,
+			preparing,
 		};
 		groups.get(groupOf(thread, facts.now))!.push(thread);
 	}

@@ -16,23 +16,26 @@ import {
 	type PiRoamPrincipal,
 	type Reference,
 	type SessionId,
+	type Static,
 	sessionOf,
 	sleep,
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import type { ThreadLook } from "./contract.ts";
+import type { Started, ThreadLook } from "./contract.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
 import { isHome, type Known, type Own, ownOf, placed, rowsOf, sessionsAt, standing } from "./standing.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
+import { folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
 
 /** What acting for a Coordinator needs: it, the server's host and who calls. */
-export type Acting = Known & {
-	readonly host: () => Pick<Host<PiRoamPrincipal>, "root">;
-	readonly caller: Caller;
-};
+export type Acting = Known &
+	Working & {
+		readonly host: () => Pick<Host<PiRoamPrincipal>, "root">;
+		readonly caller: Caller;
+	};
 
 /** How long a start at the limit waits for a thread that just ended to be shown as done, and how often it looks. */
 const SETTLE_MS = 3_000;
@@ -68,21 +71,33 @@ export function start(
 		readonly brief: string;
 		readonly words?: string;
 		readonly model?: ModelChoice;
+		readonly code?: boolean;
 	},
 	ctx: Ctx<PiRoamPrincipal>,
-): Promise<{ thread: SessionId }> {
-	const { store, coordinator } = acting;
+): Promise<Static<typeof Started>> {
+	const { store, work, coordinator, bell } = acting;
 	return inTurn(
 		acting,
 		async (own, root) => {
 			await needRoom(acting, own, undefined, root);
 			// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
-			const input = { shared: true, ...(args.model === undefined ? {} : { model: args.model }) };
+			const plan = args.code === false ? undefined : await planned(acting, own, args.title, root);
+			const input = {
+				shared: true,
+				...(args.model === undefined ? {} : { model: args.model }),
+				...(plan === undefined ? {} : { location: plan.location }),
+			};
 			const make = { workspace: own.place, name: args.title, input, by: MAKER };
 			const { workspace } = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, make, root);
 			const thread = sessionOf(workspace);
 			const row = { started: true, givenAt: epochNow(), line: lineOf(args.brief), touchedAt: BEFORE_ALL };
 			await store.setThread({ coordinator, session: thread, ...row }, root);
+			if (plan !== undefined) {
+				await work.change({ id: plan.id, session: thread }, root);
+				await work.say({ id: plan.id, text: briefText(args.brief, args.words) }, root);
+				bell.ring();
+				return { thread, branch: plan.branch };
+			}
 			try {
 				const control = await root.get(SessionControl, { session: thread });
 				await stillHere(acting, thread, root);
@@ -107,12 +122,19 @@ export function tell(
 	{ thread, message, steer }: { readonly thread: SessionId; readonly message: string; readonly steer?: boolean },
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<null> {
-	const { store, coordinator } = acting;
+	const { store, work, coordinator, bell } = acting;
 	return inTurn(
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
 			await needRoom(acting, own, thread, root);
+			const folder = await folderOf(work, thread, root);
+			if (folder !== undefined && mustPrepare(folder)) {
+				await store.setThread({ coordinator, session: thread, resolved: false, line: lineOf(message) }, root);
+				await work.say({ id: folder.id, text: message }, root);
+				bell.ring();
+				return null;
+			}
 			const control = await root.get(SessionControl, { session: thread });
 			// Again after both waits: neither may have left meanwhile.
 			await stillHere(acting, thread, root);
@@ -145,6 +167,10 @@ export function stop(acting: Acting, thread: SessionId, ctx: Ctx<PiRoamPrincipal
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
+			const folder = await folderOf(acting.work, thread, root);
+			// Not begun: what it was to hear waits until it is told more.
+			if (folder !== undefined && (await acting.work.move({ id: folder.id, from: "preparing", to: "ready" }, root)))
+				return { stopped: true };
 			return (await root.get(SessionControl, { session: thread })).stop({}, root);
 		},
 		ctx,
@@ -197,15 +223,18 @@ export function look(
 	return asCoordinator(
 		acting,
 		async (own, root) => {
-			const { threads, rows, working } = await standing(acting, own, root);
+			const { threads, rows, folders, working } = await standing(acting, own, root);
 			const looks = threads
 				.map(({ session, name, summary, touchedAt }): ThreadLook => {
 					const row = rows.get(session);
+					const folder = folders.get(session);
+					const works = folder?.state === "preparing" ? "preparing" : "working";
 					return {
 						thread: session,
 						name,
-						state: working.has(session) ? "working" : row?.asking === true ? "asking" : stateOf(summary),
+						state: working.has(session) ? works : row?.asking === true ? "asking" : stateOf(summary),
 						line: row?.line ?? "",
+						...(folder === undefined ? {} : { branch: folder.branch }),
 						resolved: row?.resolved ?? false,
 						startedBy: row?.started === true ? "coordinator" : "person",
 						lastActivityAt: touchedAt,

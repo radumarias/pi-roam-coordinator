@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Added
+
+- Each thread the coordinator starts in a git repository works on a branch and in a folder of its own. An Editor sets
+  the branch they begin at, what their names begin with and a set-up command. The folders of finished threads are
+  removed, but never one with work that is nowhere else.
+
+### Fixed
+
+- A thread waiting for a person's answer was at times reported as done, when Pi recorded its question a moment late.
+
 ### Changed
 
 - A fork of [badlogic's Coordinator](https://github.com/badlogic/pi-roam-coordinator) 0.2.0 under its own name,

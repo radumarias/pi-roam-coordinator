@@ -23,7 +23,10 @@ function row(name: string, over: Partial<ThreadRow["status"]> & { readonly age?:
 }
 
 /** The names in each group that has any, `resolved` and `asking` naming the threads marked so or with a request. */
-function grouped(rows: readonly ThreadRow[], { resolved = [] as string[], asking = [] as string[] } = {}) {
+function grouped(
+	rows: readonly ThreadRow[],
+	{ resolved = [] as string[], asking = [] as string[], preparing = [] as string[] } = {},
+) {
 	const of = (names: readonly string[]) =>
 		rows.filter(({ name }) => names.includes(name)).map(({ session }) => session);
 	const notes = of(resolved).map(
@@ -32,6 +35,7 @@ function grouped(rows: readonly ThreadRow[], { resolved = [] as string[], asking
 	const groups = groupThreads(rows, {
 		notes: new Map(notes),
 		requests: new Map(of(asking).map((session) => [session, ["a request"]])),
+		preparing: new Set(of(preparing)),
 		markOf,
 		// The marks are an open map: this one is a number.
 		readAt: (status) => status.marks[ReadAt.name] as number | undefined,
@@ -45,6 +49,14 @@ function grouped(rows: readonly ThreadRow[], { resolved = [] as string[], asking
 }
 
 describe("the overview's groups", () => {
+	it("counts one whose folder is being made ready as at work", () => {
+		const rows = [row("idle"), row("ready soon"), row("went on", { attention: "working" })];
+		assert.deepEqual(grouped(rows, { preparing: ["ready soon"], resolved: ["ready soon"] }), {
+			working: ["ready soon", "went on"],
+			idle: ["idle"],
+		});
+	});
+
 	it("puts each thread where it says what it needs", () => {
 		const rows = [
 			row("asks", { attention: "working" }),
@@ -96,6 +108,7 @@ describe("the overview's groups", () => {
 				threads.map(({ session }) => [session, { session, line: "I asked", resolved: false, asking: true }]),
 			),
 			requests: new Map(),
+			preparing: new Set(),
 			markOf,
 			readAt: () => 5,
 			now: NOW,

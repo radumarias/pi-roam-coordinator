@@ -26,6 +26,7 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import {
@@ -46,7 +47,13 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/web";
-import { CoordinatedWorkspace, type CoordinatorId, CoordinatorKind, type ThreadNote } from "../contract.ts";
+import {
+	CoordinatedWorkspace,
+	type CoordinatorId,
+	CoordinatorKind,
+	type ThreadFolder,
+	type ThreadNote,
+} from "../contract.ts";
 import { coordinatorPlugin } from "../plugin.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -118,10 +125,31 @@ export async function startOn(world: World, model: ModelChoice): Promise<void> {
 export async function coordinatorAnswering(
 	world: World,
 	answers: readonly string[],
-	{ in: parent, ...input }: { readonly in?: WorkspaceId; readonly goal?: string; readonly private?: boolean } = {},
+	{
+		in: parent,
+		folder,
+		...input
+	}: {
+		readonly in?: WorkspaceId;
+		readonly goal?: string;
+		readonly private?: boolean;
+		/** Where its threads work, on the server's own machine. */
+		readonly folder?: string;
+	} = {},
 ): Promise<Tea> {
 	await startOn(world, await modelAnswering(world, answers));
-	return teaAt(world, await makePlace(world, parent ?? world.pi, CoordinatedWorkspace.name, "Tea", input));
+	const location =
+		folder === undefined
+			? {}
+			: { location: { kind: "folder", location: { machine: await thisMachine(world), folder } } };
+	const made = { ...input, ...location };
+	return teaAt(world, await makePlace(world, parent ?? world.pi, CoordinatedWorkspace.name, "Tea", made));
+}
+
+/** The server's own machine. */
+export async function thisMachine({ t }: World): Promise<MachineId> {
+	const one = await t.host.get(OneThing, { kind: ThisDevice.name }, context);
+	return ids.thing(await until(one.thing, (id) => id !== "", within("this machine", context)), ThisDevice);
 }
 
 /** A place of `kind` named `name` in `parent`, made by the owner over their page's link. */
@@ -179,6 +207,23 @@ export function notesOf(
 		tea,
 		async (ref, ctx) =>
 			(await until(withTicks(ref, "read")!.threads, ({ rows }) => test(rows), within(what, ctx))).rows,
+	);
+}
+
+/** The threads' own folders as `who` reads them on `tea`, once `test` holds. */
+export function foldersOf(
+	world: World,
+	who: PagePerson,
+	tea: Tea,
+	test: (folders: readonly ThreadFolder[]) => boolean,
+	what: string,
+): Promise<readonly ThreadFolder[]> {
+	return coordinating(
+		world,
+		who,
+		tea,
+		async (ref, ctx) =>
+			(await until(withTicks(ref, "read")!.folders, ({ rows }) => test(rows), within(what, ctx))).rows,
 	);
 }
 

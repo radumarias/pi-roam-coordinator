@@ -48,8 +48,7 @@ export default defineFacet((host, self) => {
 	const turns = new Turns();
 	/** The whole arguments of the calls that asked a person something, by the call: the history cuts long ones. */
 	const questions = new Map<string, string>();
-	const whole = (call: string) => questions.get(call);
-	serveThreadMessages(host, whole);
+	serveThreadMessages(host, (call) => questions.get(call));
 	const asked = hook(ToolTask, {
 		beforeTool: (call) => {
 			if (call.name !== ASK) return undefined;
@@ -58,6 +57,8 @@ export default defineFacet((host, self) => {
 			return undefined;
 		},
 	});
+	/** The run under way has its folder: asked once per run, before its first tool. */
+	const folder: { ready?: Promise<null> } = {};
 	let here: SessionObjects["here"] | undefined;
 	switchedTools(self, CoordinatorToolsKind, [makeTool(() => here)], COORDINATORS);
 	switchesTools(self, CoordinatorToolsKind, {
@@ -75,17 +76,17 @@ export default defineFacet((host, self) => {
 		const held = things.at(-1);
 		return held === undefined || held.depth !== 1
 			? {}
-			: partOf(held, objects, asked, ending(held, objects, whole, turns));
+			: partOf(held, objects, [asked, readying(held, folder)], ending(held, objects, questions, turns, folder));
 	});
 });
 
 type Hook = NonNullable<HarnessPart["hooks"]>[number];
 
 /**
- * What a session right below the Coordinator `held` gets, by its role there; `asked` remembers a thread's questions,
- * `ending` tells of its runs.
+ * What a session right below the Coordinator `held` gets, by its role there; `before` are a thread's hooks on its tools
+ * (its questions remembered, its folder seen to), `ending` tells of its runs.
  */
-function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Hook, ending: Hook): HarnessPart {
+function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], ending: Hook): HarnessPart {
 	const session = withTicks(held.ref, "read")?.session;
 	// Not read yet, or taken away: nothing until the grant gives it.
 	if (session === undefined) return {};
@@ -100,7 +101,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Hook, end
 			return { again };
 		case "private":
 			// Its runs too: the coordinator hears of them once the session is shared again.
-			return { again, prompt: [sectionOf(held, objects)], hooks: [asked, ending] };
+			return { again, prompt: [sectionOf(held, objects)], hooks: [...before, ending] };
 		case "coordinator":
 			return {
 				again,
@@ -115,7 +116,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Hook, end
 				description: "The workspace's coordinator: note in one line where your work stands.",
 				tools: [noteTool(held.thing)],
 				prompt: [sectionOf(held, objects)],
-				hooks: [asked, ending],
+				hooks: [...before, ending],
 			};
 	}
 }
@@ -154,17 +155,41 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 	};
 }
 
+/**
+ * Has a thread's own folder there before a tool runs in it: it may have been taken away since the last run. A tool that
+ * can't have it is refused with why.
+ */
+function readying(held: HeldCoordinator, folder: { ready?: Promise<null> }): Hook {
+	return hook(ToolTask, {
+		beforeTool: async (_call, _api, context) => {
+			folder.ready ??= chord(
+				async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ready({}, ctx),
+				context,
+			);
+			try {
+				await folder.ready;
+			} catch (error) {
+				folder.ready = undefined;
+				throw error;
+			}
+			return undefined;
+		},
+	});
+}
+
 /** Tells the server of each run of the session's main conversation as it ends. */
 function ending(
 	held: HeldCoordinator,
 	objects: SessionObjects,
-	whole: (call: string) => string | undefined,
+	questions: ReadonlyMap<string, string>,
 	turns: Turns,
+	folder: { ready?: Promise<null> },
 ): Hook {
 	return hook(GenerationTask, {
 		onRunEnd: async (end, api, context) => {
 			if (!isMain(api.conversationId, objects)) return;
-			const reading = runEnded(end, api, whole, context);
+			folder.ready = undefined;
+			const reading = runEnded(end, api, questions, context);
 			await turns.in("ended", async () => {
 				const run = await reading;
 				if (run === undefined) return;

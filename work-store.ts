@@ -1,0 +1,269 @@
+// The store of threads' own branches and folders (`WorkStore`): one row per folder made for a thread, and how each
+// Coordinator's threads work on code. Tables of their own, beside the Coordinator's (`store.ts`): what a later version
+// of that brings never meets them. A folder's row outlives its Coordinator, until the folder is seen to.
+
+import {
+	and,
+	arr,
+	bool,
+	EpochMs,
+	eq,
+	type FacetHost,
+	int,
+	json,
+	method,
+	ne,
+	nul,
+	obj,
+	opt,
+	type PiRoamPrincipal,
+	queries,
+	query,
+	type Static,
+	str,
+	WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { CoordinatorId, FolderState } from "./contract.ts";
+import { coordinatorPlugin } from "./plugin.ts";
+import { FIRST_WORK } from "./work.ts";
+
+/**
+ * A thread's folder as stored. `session` is `""` until its session is made; `place` and `machine` where that works,
+ * `root` the people's own copy, `inside` where in it the thread works (`""`: at its top), `base` what the branch began at (`""` until it did). `prepared`: the set-up command had
+ * its turn. `archived`: the thread was away when the folder was last looked at. `texts` is what the thread is still to
+ * hear, `sent` how much it heard before; `why` the reason in state `kept` or `failed`, `at` when the state last changed.
+ */
+export const StoredFolder = obj({
+	id: str(),
+	coordinator: CoordinatorId,
+	place: WorkspaceId,
+	session: str(),
+	name: str(),
+	machine: MachineId,
+	root: str(),
+	inside: str(),
+	folder: str(),
+	branch: str(),
+	base: str(),
+	state: FolderState,
+	why: str(),
+	prepared: bool(),
+	archived: bool(),
+	texts: arr(str()),
+	sent: int(),
+	at: EpochMs,
+});
+
+/** A thread's folder as stored (see `StoredFolder`). */
+export type StoredFolder = Static<typeof StoredFolder>;
+
+/** How a Coordinator's threads work on code (see `WorkSettings`); `setupMachine`: where its set-up command may run. */
+const StoredWork = obj({ coordinator: CoordinatorId, base: str(), prefix: str(), setup: str(), setupMachine: str() });
+
+const One = obj({ id: str() });
+const Of = obj({ coordinator: CoordinatorId });
+
+export const WorkStore = coordinatorPlugin.local("work", {
+	version: 1,
+	params: {},
+	members: {
+		folders: queries(StoredFolder, {
+			one: One,
+			ofSession: obj({ session: str() }),
+			ofCoordinator: Of,
+			/** Those there is something to do about: all but the ones gone. */
+			standing: obj({}),
+		}),
+		settings: queries(StoredWork, { one: Of }),
+		add: method(StoredFolder, nul()),
+		change: method(
+			obj({
+				id: str(),
+				session: opt(str()),
+				base: opt(str()),
+				state: opt(FolderState),
+				why: opt(str()),
+				prepared: opt(bool()),
+				archived: opt(bool()),
+				at: opt(EpochMs),
+			}),
+			nul(),
+		),
+		/** Changes the state from the one seen; `false` where it is another by now. */
+		move: method(obj({ id: str(), from: FolderState, to: FolderState }), bool()),
+		/** Adds what the thread is to hear once its folder is ready, and has that seen to. */
+		say: method(obj({ id: str(), text: str() }), nul()),
+		/** The first `count` were said; `true` when that was all: the thread is ready. */
+		said: method(obj({ id: str(), count: int() }), bool()),
+		drop: method(One, nul()),
+		/** A session is gone for good, and with it what is known of a folder that is gone too. */
+		forget: method(obj({ session: str() }), nul()),
+		set: method(
+			obj({
+				coordinator: CoordinatorId,
+				base: opt(str()),
+				prefix: opt(str()),
+				setup: opt(str()),
+				setupMachine: opt(str()),
+			}),
+			nul(),
+		),
+		clear: method(Of, nul()),
+	},
+});
+
+const Folders = coordinatorPlugin.table("work-folders", {
+	version: 1,
+	columns: {
+		id: str(),
+		coordinator: CoordinatorId,
+		place: WorkspaceId,
+		session: str(),
+		name: str(),
+		machine: str(),
+		root: str(),
+		inside: str(),
+		folder: str(),
+		branch: str(),
+		base: str(),
+		state: str(),
+		why: str(),
+		prepared: bool(),
+		archived: bool(),
+		texts: json(arr(str()), { version: 1 }),
+		sent: int(),
+		at: EpochMs,
+	},
+	key: ["id"],
+	indexes: { by_session: ["session"], by_coordinator: ["coordinator", "id"], by_state: ["state", "id"] },
+});
+
+const Settings = coordinatorPlugin.table("work-settings", {
+	version: 1,
+	columns: { coordinator: CoordinatorId, base: str(), prefix: str(), setup: str(), setupMachine: str() },
+	key: ["coordinator"],
+	indexes: {},
+});
+
+/** Serves `WorkStore` on `host`. */
+export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(WorkStore, (_params, self) => {
+		const folders = self.table(Folders);
+		const settings = self.table(Settings);
+		return {
+			folders: self.queries(
+				folders,
+				// Casts: written by the methods below alone, whose schemas checked them.
+				{
+					map: (row) => ({ ...row, machine: row.machine as MachineId, state: row.state as FolderState }),
+					reads: FOLDER_COLUMNS,
+				},
+				{
+					// The key.
+					one: ({ id }: { id: string }) => query(Folders).where((row) => eq(row.id, id)),
+					// Index `by_session`.
+					ofSession: ({ session }: { session: string }) =>
+						query(Folders).where((row) => and(eq(row.session, session), ne(row.session, ""))),
+					// Index `by_coordinator`.
+					ofCoordinator: ({ coordinator }: { coordinator: CoordinatorId }) =>
+						query(Folders)
+							.where((row) => eq(row.coordinator, coordinator))
+							.orderBy((row) => row.id),
+					standing: (_args: Record<never, never>) =>
+						query(Folders)
+							.where((row) => ne(row.state, "gone"))
+							.orderBy((row) => row.id),
+				},
+			),
+			settings: self.queries(
+				settings,
+				{ map: (row) => row, reads: ["coordinator", "base", "prefix", "setup", "setupMachine"] },
+				{
+					// The key.
+					one: ({ coordinator }: { coordinator: CoordinatorId }) =>
+						query(Settings).where((row) => eq(row.coordinator, coordinator)),
+				},
+			),
+			add: (row, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(folders, row);
+					return null;
+				}, ctx),
+			change: ({ id, ...changes }, ctx) =>
+				self.tx(async (tx) => {
+					if ((await tx.get(folders, { id })) !== undefined) tx.update(folders, { id }, changes);
+					return null;
+				}, ctx),
+			move: ({ id, from, to }, ctx) =>
+				self.tx(async (tx) => {
+					if ((await tx.get(folders, { id }))?.state !== from) return false;
+					tx.update(folders, { id }, { state: to });
+					return true;
+				}, ctx),
+			say: ({ id, text }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(folders, { id });
+					if (row !== undefined)
+						tx.update(folders, { id }, { texts: [...row.texts, text], state: "preparing", why: "" });
+					return null;
+				}, ctx),
+			said: ({ id, count }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(folders, { id });
+					if (row === undefined) return true;
+					const texts = row.texts.slice(count);
+					const done = texts.length === 0;
+					const state = done && row.state === "preparing" ? "ready" : row.state;
+					tx.update(folders, { id }, { texts, sent: row.sent + count, state });
+					return done;
+				}, ctx),
+			drop: (key, ctx) =>
+				self.tx(async (tx) => {
+					tx.delete(folders, key);
+					return null;
+				}, ctx),
+			forget: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					tx.deleteWhere(folders, (row) => and(eq(row.session, session), eq(row.state, "gone")));
+					return null;
+				}, ctx),
+			set: ({ coordinator, ...changes }, ctx) =>
+				self.tx(async (tx) => {
+					const row = (await tx.get(settings, { coordinator })) ?? {
+						coordinator,
+						...FIRST_WORK,
+						setupMachine: "",
+					};
+					tx.put(settings, { ...row, ...changes });
+					return null;
+				}, ctx),
+			clear: (key, ctx) =>
+				self.tx(async (tx) => {
+					tx.delete(settings, key);
+					return null;
+				}, ctx),
+		};
+	});
+}
+
+const FOLDER_COLUMNS = [
+	"id",
+	"coordinator",
+	"place",
+	"session",
+	"name",
+	"machine",
+	"root",
+	"inside",
+	"folder",
+	"branch",
+	"base",
+	"state",
+	"why",
+	"prepared",
+	"archived",
+	"texts",
+	"sent",
+	"at",
+] as const;

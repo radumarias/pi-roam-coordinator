@@ -8,7 +8,7 @@ import type { Asked, Question, Run, Said } from "./run.ts";
 import { keepEnds, quoted } from "./words.ts";
 
 /** Roam's own entries for a question: raised, and settled. */
-const RAISED = "pi.things.request";
+export const RAISED = "pi.things.request";
 const SETTLED = "pi.things.reply";
 
 /** The longest message of a person's a run carries; of a longer one its start and end. */
@@ -70,7 +70,7 @@ type RequestData = {
 	readonly answer?: { readonly text: string };
 };
 
-function requestIn(entry: EntryRecord): RequestData {
+export function requestIn(entry: EntryRecord): RequestData {
 	// Cast: only the sessions plugin writes these kinds, with the request's id and the call that raised it, and once
 	// settled how, with the answer.
 	return entry.data as RequestData;

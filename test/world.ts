@@ -51,7 +51,7 @@ import { coordinatorPlugin } from "../plugin.ts";
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 /** The tools' names in a script, up to their verb. */
-export const TOOLS = "tools.badlogic__coordinator__coordinator__";
+export const TOOLS = "tools.radumarias__coordinator__coordinator__";
 
 /**
  * The plugin's own files in a folder of their own: the repository can't be a test server's plugin, as Pi Roam's

@@ -212,7 +212,7 @@ describe("the app", () => {
 		await b.click(`[data-coordinator-tab="context"]`);
 		await b.wait(shown("[data-coordinator-result]"));
 		await shot(b, "14-phone-context");
-		await page.open("/?app=badlogic.coordinator.app");
+		await page.open("/?app=radumarias.coordinator.app");
 		await b.wait(shown("[data-coordinator-waits]"));
 		await shot(b, "15-phone-home");
 	});
@@ -222,10 +222,10 @@ describe("the app", () => {
 		const tea = await busy(world);
 		const b = page.browser;
 		await page.open("/");
-		await b.wait(shown(`[data-app-tile="badlogic.coordinator.tile"]`));
-		await b.settled(`[data-app-tile="badlogic.coordinator.tile"]`);
+		await b.wait(shown(`[data-app-tile="radumarias.coordinator.tile"]`));
+		await b.settled(`[data-app-tile="radumarias.coordinator.tile"]`);
 		await shot(b, "21-home-tile");
-		await b.click(`[data-app-tile="badlogic.coordinator.tile"]`);
+		await b.click(`[data-app-tile="radumarias.coordinator.tile"]`);
 		await b.wait(shown(`[data-coordinator-place="${tea.place}"] [data-coordinator-waits="1"]`));
 		await b.wait(shown(`[data-coordinator-place="${tea.place}"] [data-coordinator-works="1"]`));
 		await b.settled("[data-coordinator-make-new]");

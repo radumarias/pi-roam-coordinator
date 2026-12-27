@@ -143,7 +143,11 @@ describe("a coordinated workspace", () => {
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Noted."), "the report");
 		assert.match(heard, /Thread "My own" .*finished a run\.\n\nLight it is\./);
 		// What people said there comes along as the app recorded it; the two quiet runs made no report of their own.
-		assert.match(heard, /- \[\d+\] Badlogic wrote: Hello\n- \[\d+\] Badlogic wrote: Write the note\n/);
+		const { name } = world.owner;
+		assert.match(
+			heard,
+			new RegExp(`- \\[\\d+\\] ${name} wrote: Hello\\n- \\[\\d+\\] ${name} wrote: Write the note\\n`),
+		);
 		assert.match(heard, /- \[\d+\] Ann answered the thread's question "Which one\? \[Light \/ Strong\]": Light/);
 		assert.equal(heard.split("finished a run").length, 2, heard);
 		assert.doesNotMatch(heard, /Hello yourself/);
@@ -359,7 +363,7 @@ describe("a coordinated workspace", () => {
 	});
 
 	it("is made by an agent asked to, where it may make places", async () => {
-		const make = `return await tools.badlogic__coordinator__workspace__make({ workspace: ${JSON.stringify(world.pi)}, name: 'Tea', goal: 'Good tea' });`;
+		const make = `return await tools.radumarias__coordinator__workspace__make({ workspace: ${JSON.stringify(world.pi)}, name: 'Tea', goal: 'Good tea' });`;
 		await startOn(world, await modelAnswering(world, [script(make), "Made."]));
 		const session = await newSession(world, world.pi, "Setup");
 		await as(world, world.owner, async (ctx) => {
@@ -372,7 +376,7 @@ describe("a coordinated workspace", () => {
 	});
 
 	it("is not made by agents where the tool for it is switched off", async () => {
-		const typed = "return typeof tools.badlogic__coordinator__workspace__make;";
+		const typed = "return typeof tools.radumarias__coordinator__workspace__make;";
 		await startOn(world, await modelAnswering(world, [script(typed), "Before.", script(typed), "After."]));
 		const session = await newSession(world, world.pi, "Setup");
 		await say(world, session, "Is there a tool?");

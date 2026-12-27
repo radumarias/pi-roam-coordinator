@@ -1,0 +1,67 @@
+# The checks every change passes: types, lint and the plugin's own check, then the tests, split so none waits for another.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+
+  test:
+    name: test (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: e2e
+            files: test/e2e.test.ts
+          - part: reports
+            files: test/reports.test.ts
+          - part: units
+            files: test/groups.test.ts test/plugin.test.ts test/route.test.ts test/store.test.ts test/words.test.ts
+          - part: browser
+            files: test/hot-swap.test.ts test/shots.test.ts
+            chromium: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Every test file belongs to a part: one that is in none would never run.
+      - name: Every test file is in a part
+        run: |
+          for file in test/*.test.ts; do grep -qF "$file" .github/workflows/checks.yml || { echo "$file runs nowhere"; exit 1; }; done
+      - name: Tests
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          if [ -n "${{ matrix.chromium }}" ]; then export CHROMIUM_BIN="${{ matrix.chromium }}"; fi
+          node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register \
+            --test --test-timeout=120000 $FILES

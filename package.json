@@ -1,5 +1,5 @@
 {
-	"name": "badlogic-coordinator",
+	"name": "radumarias-coordinator",
 	"version": "0.2.0",
 	"private": true,
 	"description": "One conversation that coordinates your work: it splits it into threads, each a session of its own, and everyone there sees which threads work, wait for them or are done.",
@@ -8,9 +8,12 @@
 	],
 	"license": "MIT",
 	"author": "Mario Zechner <badlogicgames@gmail.com>",
+	"contributors": [
+		"Radu Marias"
+	],
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/badlogic/pi-roam-coordinator.git"
+		"url": "git+https://github.com/radumarias/pi-roam-coordinator.git"
 	},
 	"type": "module",
 	"exports": {

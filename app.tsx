@@ -1,4 +1,4 @@
-// The app (`badlogic.coordinator.app`). In a coordinated workspace, wherever it is: the chat with its coordinator beside
+// The app (`radumarias.coordinator.app`). In a coordinated workspace, wherever it is: the chat with its coordinator beside
 // its threads (`workspace-screen.tsx`). At home, or at Pi: the coordinators the reader sees anywhere (`home.tsx`).
 // Anywhere else it says that it can't show the place.
 

@@ -4,6 +4,9 @@ One conversation that never ends, with a coordinator: you write everything there
 starts a thread for each piece of work, several at once. Beside the chat you see which threads work, which are done and
 which wait for you, and you answer a thread's question right there. Experimental: it changes as we use it.
 
+A fork of [badlogic's Coordinator](https://github.com/badlogic/pi-roam-coordinator) by Mario Zechner, under a name of its
+own (`radumarias.coordinator`): both can be installed in one Pi, and neither reads what the other keeps.
+
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/coordinator-still.png">
   <img src="docs/coordinator.webp" alt="One message asks for two tea notes and a price comparison. Three threads start beside the chat, one asks how strong black tea should be and is answered in the list, their reports come into the chat, and the finished price table is opened.">
@@ -17,7 +20,7 @@ Into a running Pi (Pi Roam 1.12 or newer): **Add plugin** on the Plugins page wi
 terminal on the Pi's machine:
 
 ```sh
-pi-roam plugin install https://github.com/badlogic/pi-roam-coordinator
+pi-roam plugin install https://github.com/radumarias/pi-roam-coordinator
 ```
 
 It makes no coordinator by itself, only the **Coordinator tools** in the Global settings: the switch for the tool with
@@ -86,10 +89,10 @@ someone the chat's session alone was shared with. Their role in the place decide
 
 ## For agents
 
-`badlogic__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
+`radumarias__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
 session; a place's **Coordinator tools** switch it off for the agents there. A coordinator's own session has `start`,
-`tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `badlogic__coordinator__coordinator`, a thread
-has `note`; `api("badlogic__coordinator__coordinator")` describes them.
+`tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `radumarias__coordinator__coordinator`, a thread
+has `note`; `api("radumarias__coordinator__coordinator")` describes them.
 
 ## Develop
 

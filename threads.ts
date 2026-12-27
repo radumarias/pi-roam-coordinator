@@ -23,9 +23,9 @@ import {
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { giveModel, modelFor, placeFor } from "./beginning.ts";
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
 import { MAKER } from "./maker.ts";
-import { giveModel, modelFor } from "./models.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredQueued, Task } from "./queue-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, wait, waiting } from "./room.ts";
@@ -141,11 +141,12 @@ export async function make(
 	const { work, bell } = acting;
 	const plan = code ? await planned(acting, own, title, root) : undefined;
 	const on = model ?? (await modelFor(own, root));
+	const location = plan?.location ?? (await placeFor(own, root));
 	const input = {
 		// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
 		shared: true,
 		...(on === null ? {} : { model: on }),
-		...(plan === undefined ? {} : { location: plan.location }),
+		...(location === undefined ? {} : { location }),
 	};
 	const wanted = { workspace: own.place, name: title, input, by: MAKER };
 	const { workspace } = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, wanted, root).catch(

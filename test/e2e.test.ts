@@ -162,6 +162,27 @@ describe("a coordinated workspace", () => {
 		assert.deepEqual(await steering(world, world.owner, thread, async ({ agent }) => agent.model.value), model);
 	});
 
+	it("has threads work in the coordinator's folder where the workspace has none set", async () => {
+		const threads = await modelAnswering(world, [
+			callAnswer("write", { path: "green.md", content: "Green" }),
+			"Written.",
+		]);
+		const read = callAnswer("read", { path: "green.md" });
+		const tea = await coordinatorAnswering(world, [starting("Green tea", threads), "Started.", read, "Heard."]);
+		await say(world, tea.session, "Write a note on green tea");
+		const said = await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
+		assert.match(said, /toolResult: Green/);
+		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
+		const [own, thread] = await Promise.all(
+			[tea.session, names.get("Green tea")!].map((session) =>
+				steering(world, world.owner, session, async ({ agent }) => agent.location.value),
+			),
+		);
+		assert.notEqual(own, null);
+		// What its Files show.
+		assert.deepEqual(thread, own);
+	});
+
 	it("gives a thread that began without a model one with its next message", async () => {
 		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
 		const thread = await newSession(world, tea.place, "Green tea");

@@ -208,16 +208,25 @@ describe("a thread's pull request", () => {
 	it("merged, leaves its thread open until the last run there was heard of", async () => {
 		const one = await oneThread([WRITE], ["Opened.", "More."]);
 		const { tea, thread, folder } = one;
+		const { coordinator } = tea;
+		const heard = () =>
+			world.t.host.root(async (ctx) => {
+				const { threads } = await ctx.get(CoordinatorStore, {});
+				return (await threads.of.page({ coordinator, sessions: [thread] }, 1, ctx)).items[0]!.touchedAt;
+			}, context);
+		const first = await heard();
 		await seen(one, pullNode("open"), "open");
+		// It may show from what was asked after the first run.
+		await eventually(async () => (await heard()) > first, "its second run heard of");
 		// As if its last run ended while the plugin was off: hearing of that opens it again.
-		await world.t.host.root(async (ctx) => {
-			const { items } = await (await ctx.get(PullStore, {})).pulls.due.page({}, 1, ctx);
-			const { coordinator } = items[0]!;
-			await (await ctx.get(CoordinatorStore, {})).setThread(
-				{ coordinator, session: thread, touchedAt: epochOf(1) },
-				ctx,
-			);
-		}, context);
+		await world.t.host.root(
+			async (ctx) =>
+				(await ctx.get(CoordinatorStore, {})).setThread(
+					{ coordinator, session: thread, touchedAt: epochOf(1) },
+					ctx,
+				),
+			context,
+		);
 		ghAnswers({ [folder.branch]: [pullNode("merged")] });
 		await dueNow(folder.branch);
 		await stateOf(tea, "merged");

@@ -40,7 +40,7 @@ export default defineFacet((_host, self) => {
 			locale: "de",
 			plugins: {
 				[coordinatorPlugin.name]: {
-					title: "Koordinator",
+					title: "Projektkoordinator",
 					description:
 						"Eine Unterhaltung, die die Arbeit koordiniert: Sie teilt sie in Threads auf, jeder eine eigene Sitzung, " +
 						"und alle sehen, welche arbeiten, auf sie warten oder fertig sind.",

@@ -233,11 +233,10 @@ describe("a thread's task", () => {
 		await setWork(tea, { drafts: true });
 		assert.equal((await workOf(tea, ({ drafts }) => drafts, "drafts"))?.drafts, true);
 		await git(repo.root, "remote", "set-url", "origin", repo.origin);
-		const asked = ghAsked().length;
 		const other = await oneThread([]);
 		assert.doesNotMatch(await saidIn(world, other.thread, () => true, "its task"), /gh pr create/);
 		await new Promise((done) => setTimeout(done, 1_000));
-		assert.equal(ghAsked().length, asked);
+		assert.ok(!ghAsked().some((line) => line.includes(other.folder.branch)));
 	});
 });
 

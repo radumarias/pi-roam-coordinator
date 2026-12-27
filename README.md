@@ -46,7 +46,8 @@ Project coordinator. An agent makes one when asked to, where it may make places.
   runs. The line under the name opens the limit and the goal, which every thread reads.
 - **The queue:** work there is no room for waits on the server, listed under **Queued** in the order it goes, and starts
   by itself when a thread is done, also after a restart. Who may resolve threads may put work first or take it out, and
-  so may the coordinator. What can't start though there is room stays in the list with why, holds up nothing behind it
+  so may the coordinator. What waits for a thread is given once that is done with what it does, also for a person, and
+  goes with it when it is stopped by the coordinator or marked resolved. What can't start though there is room stays in the list with why, holds up nothing behind it
   and is tried again, less often each time; the coordinator is told once.
 - **A branch and folder per thread:** where the place's folder is in a git repository, each thread the coordinator starts
   works on a branch of its own, in a folder of its own. See [Threads that change code](#threads-that-change-code).

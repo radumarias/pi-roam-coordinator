@@ -117,8 +117,14 @@ describe("what people said", () => {
 it("says in one message what could not start, a new thread by its title and a told one by its name and id", () => {
 	const text = heldText([
 		{ id: "q1", title: "Green tea", thread: "", name: "", why: "no machine" },
+		{ id: "q3", title: "White tea", thread: "t3", name: "White", why: "no worker" },
 		{ id: "q2", title: "", thread: "t2", name: "Black tea", why: "it ended" },
 	]);
 	assert.match(text, /^- "Green tea" could not start, .*q1\): no machine$/m);
+	// It is there: another start would make a second one.
+	assert.match(
+		text,
+		/^- Thread "White" \(t3\) was made but could not take its brief yet \(queue id q3\): no worker$/m,
+	);
 	assert.match(text, /^- What you told thread "Black tea" \(t2\) could not start, .*q2\): it ended$/m);
 });

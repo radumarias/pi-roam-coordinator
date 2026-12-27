@@ -86,6 +86,24 @@ it("keeps the order work came in, one put first before all, and still does after
 	assert.deepEqual(await store.waiting({}, context), [OTHER]);
 });
 
+it("puts what a thread is to hear first along with one put first for it", async () => {
+	const thread = ids.session("t1");
+	await add("a");
+	await add("brief", { thread });
+	await add("theirs", { thread, coordinator: OTHER });
+	await store.sending({ id: "brief" }, context);
+	await store.held({ id: "brief", why: "no machine" }, context);
+	await add("b");
+	await add("more", { thread });
+	await store.sending({ id: "more" }, context);
+	await add("last", { thread });
+	await store.first(of("more"), context);
+	assert.deepEqual(await items(), ["brief", "more", "a", "b", "last"]);
+	assert.equal((await rows())[0]?.why, "");
+	await store.first(of("last"), context);
+	assert.deepEqual(await items(), ["brief", "more", "last", "a", "b"]);
+});
+
 it("is changed by its own Coordinator alone", async () => {
 	await add("a");
 	assert.equal(await store.first(of("a", OTHER), context), false);

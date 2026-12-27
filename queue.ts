@@ -29,6 +29,7 @@ import { type Acting, give, handOver, isCoordinator, make } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 import { type Held, heldText } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
+import { repositoryFor } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
@@ -54,46 +55,56 @@ export function serveQueue(
 		const connections = self.registry(MachineConnections);
 		self.onLive(async (ctx) => {
 			// Side by side, so a machine that takes its time holds up its own Coordinator alone. `again`: it was rung meanwhile.
-			const under = new Map<CoordinatorId, { again: boolean }>();
+			const under = new Map<CoordinatorId, { again: boolean; readonly done: Promise<void> }>();
 			const rests: Rests = new Map();
 			const givenBy = async (coordinator: CoordinatorId) => {
 				const { host } = runtime.value;
+				let running: Promise<void> | undefined;
+				const gives = async (root: Root) => {
+					const known = { store: await root.get(CoordinatorStore, {}), coordinator, turns };
+					const work = await root.get(WorkStore, {});
+					const queue = await root.get(QueueStore, {});
+					const keep = () => connections.value;
+					await given({ ...known, work, queue, bell, next, keep, host: () => host }, rests, root);
+				};
 				try {
 					// In a scope of its own: what it reaches would keep sessions' workers up.
-					await host.root(async (root) => {
-						const known = { store: await root.get(CoordinatorStore, {}), coordinator, turns };
-						const work = await root.get(WorkStore, {});
-						const queue = await root.get(QueueStore, {});
-						const keep = () => connections.value;
-						await given({ ...known, work, queue, bell, next, keep, host: () => host }, rests, root);
+					await host.root((root) => {
+						running = gives(root);
+						return running;
 					}, ctx);
 				} catch (error) {
 					if (ctx.abortSignal?.aborted !== true) reportError("coordinator: giving what waited", error, ctx);
 				}
+				// The scope ends at once with the plugin's version, what runs in it a little later.
+				await running?.catch(() => {});
 				const again = under.get(coordinator)?.again;
 				under.delete(coordinator);
 				if (again === true) next.ring();
 			};
 			let rung = false;
-			for (let at = 0; ; ) {
-				try {
-					const found = await runtime.value.host.root(
-						async (root) => (await root.get(QueueStore, {})).waiting({}, root),
-						ctx,
-					);
-					for (const coordinator of found) {
-						const one = under.get(coordinator);
-						if (one === undefined) {
-							under.set(coordinator, { again: false });
-							void givenBy(coordinator);
-						} else one.again ||= rung;
+			try {
+				for (let at = 0; ; ) {
+					try {
+						const found = await runtime.value.host.root(
+							async (root) => (await root.get(QueueStore, {})).waiting({}, root),
+							ctx,
+						);
+						for (const coordinator of found) {
+							const one = under.get(coordinator);
+							if (one === undefined) under.set(coordinator, { again: false, done: givenBy(coordinator) });
+							else one.again ||= rung;
+						}
+					} catch (error) {
+						ctx.abortSignal?.throwIfAborted();
+						reportError("coordinator: looking for what waits", error, ctx);
 					}
-				} catch (error) {
-					ctx.abortSignal?.throwIfAborted();
-					reportError("coordinator: looking for what waits", error, ctx);
+					rung = await next.wait(WAITS_MS[at]!, ctx);
+					at = rung ? 0 : Math.min(at + 1, WAITS_MS.length - 1);
 				}
-				rung = await next.wait(WAITS_MS[at]!, ctx);
-				at = rung ? 0 : Math.min(at + 1, WAITS_MS.length - 1);
+			} finally {
+				// The plugin's next version begins once this ends: beside it, it would start the same again.
+				await Promise.allSettled([...under.values()].map(({ done }) => done));
 			}
 		});
 		return {};
@@ -104,7 +115,12 @@ export function serveQueue(
 async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): Promise<void> {
 	const tried = new Set<string>();
 	const untold: Held[] = [];
-	/** Gives the next that may go; `false` for none. A turn each: others change the queue or start work in between. */
+	/** What keeps every new thread that changes code from starting, `undefined` until that was asked: once for all. */
+	let trouble: { readonly error?: unknown } | undefined;
+	/**
+	 * Gives the next that may go; `false` for none, `"ask"` where `trouble` must be known first. A turn each: others
+	 * change the queue or start work in between.
+	 */
 	const one = async () => {
 		const own = await ownOf(known, root);
 		if (!(await isHome(own, root))) return false;
@@ -113,32 +129,52 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 		const now = Date.now();
 		const items = await waiting(acting, found, root);
 		const item = nextOf(items, {
-			// A thread at work takes it in its own place.
-			mayGo: ({ thread }) => hasRoom(own, found) || found.working.has(thread as SessionId),
+			// Not behind what its thread does now: a Stop of that would drop it.
+			mayGo: ({ thread }) => hasRoom(own, found) && !found.working.has(thread as SessionId),
 			rests: ({ id, why }) => tried.has(id) || (why !== "" && (rests.get(id)?.until ?? 0) > now),
 		});
 		if (item === undefined) return false;
+		const plans = item.thread === "" && item.code;
+		if (plans && trouble === undefined) return "ask";
 		tried.add(item.id);
 		try {
+			if (plans && trouble?.error !== undefined) throw trouble.error;
 			await giveOne(acting, own, item, root);
 			await known.queue.remove({ id: item.id, coordinator: known.coordinator }, root);
 			rests.delete(item.id);
 		} catch (error) {
 			root.abortSignal?.throwIfAborted();
+			// Its thread may have been made, or have left just now: then it waits for that.
 			const { threads } = await standing(acting, own, root);
-			const thread = threads.find(({ session }) => session === item.thread);
-			// Its thread left just now: it waits for that.
-			if (item.thread !== "" && thread === undefined) return true;
+			const row = (await waiting(acting, { ...found, threads }, root)).find(({ id }) => id === item.id);
+			if (row === undefined) return true;
+			const name = threads.find(({ session }) => session === row.thread)?.name ?? "";
 			const ms = Math.min((rests.get(item.id)?.ms ?? REST_MS.first / 2) * 2, REST_MS.last);
 			rests.set(item.id, { until: Date.now() + ms, ms });
 			const why = formatThrownValue(error).replace(/^coordinator: /, "");
 			await known.queue.held({ id: item.id, why }, root);
-			if (!item.told) untold.push({ ...item, name: thread?.name ?? "", why });
+			if (!item.told) untold.push({ ...row, name, why });
 		}
 		return true;
 	};
-	while (await giving(known, one));
+	for (;;) {
+		const next = await giving(known, one);
+		if (next === false) break;
+		// Outside the turn: a machine that takes its time would hold up what the coordinator and people do meanwhile.
+		if (next === "ask") trouble = await troubleWith(known, root);
+	}
 	if (untold.length > 0) await tellHeld(known, untold, root);
+}
+
+/** What keeps threads that change code from starting in a Coordinator's workspace now. */
+async function troubleWith(known: Omit<Acting, "caller">, root: Root): Promise<{ readonly error?: unknown }> {
+	try {
+		await repositoryFor(known, await ownOf(known, root), root);
+		return {};
+	} catch (error) {
+		root.abortSignal?.throwIfAborted();
+		return { error };
+	}
 }
 
 /** Starts or tells what `item` says, or goes on with it after a stop: what was sent already is known by its name. */

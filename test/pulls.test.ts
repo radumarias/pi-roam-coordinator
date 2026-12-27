@@ -1,0 +1,248 @@
+// Threads' pull requests, on a real server with a real repository and a stand-in for `gh`: found once a thread's run
+// ended, shown to who sees the thread, and the thread done with once its pull request is merged.
+
+import assert from "node:assert/strict";
+import { access, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import {
+	BACKGROUND_CONTEXT as context,
+	epochNow,
+	type SessionId,
+	until,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import type { ThreadPull, WorkShown } from "../contract.ts";
+import { PullStore } from "../pull-store.ts";
+import { WorkStore } from "../work-store.ts";
+import { ghAnswers, ghAsked, pullNode } from "./gh.ts";
+import { git, type TestRepo, testRepo } from "./repo.ts";
+import {
+	as,
+	coordinating,
+	coordinatingAs,
+	coordinatorAnswering,
+	eventually,
+	foldersOf,
+	modelAnswering,
+	notesOf,
+	pluginCopy,
+	saidIn,
+	say,
+	script,
+	sessionsIn,
+	type Tea,
+	TOOLS,
+	type World,
+	worldOf,
+} from "./world.ts";
+
+let world: World;
+let plugin: string;
+let repo: TestRepo;
+
+beforeEach(async () => {
+	ghAnswers({});
+	plugin = await pluginCopy();
+	world = await worldOf(await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context));
+	repo = await testRepo(world.t.home);
+	// Git reaches the one beside it; to `gh` it is GitHub's.
+	await git(repo.root, "remote", "set-url", "origin", "https://github.com/ann/tea.git");
+	await git(repo.root, "config", `url.${repo.origin}.insteadOf`, "https://github.com/ann/tea.git");
+});
+
+afterEach(async () => {
+	const { errors } = world.t;
+	await world.t.close(context);
+	await rm(plugin, { recursive: true, force: true });
+	assert.deepEqual(errors, []);
+});
+
+const bash = (command: string) => callAnswer("bash", { command });
+const WRITE = `echo green > green.md && git add -A && git -c user.name=Tea -c user.email=tea@example.com commit -qm green && git push -q origin HEAD`;
+
+const start = (model: ModelChoice) =>
+	script(`return await ${TOOLS}start({ title: "Green", brief: "Write the note.", model: ${JSON.stringify(model)} });`);
+
+/** What the owner sees once `test` holds of it. */
+const pullsOf = (tea: Tea, test: (pulls: readonly ThreadPull[]) => boolean, what: string, who = world.owner) =>
+	coordinating(
+		world,
+		who,
+		tea,
+		async (ref, ctx) =>
+			(await until(withTicks(ref, "read")!.pulls, ({ rows }) => test(rows), within(what, ctx))).rows,
+	);
+const stateOf = (tea: Tea, state: ThreadPull["state"]) =>
+	pullsOf(tea, ([one]) => one?.state === state, `the pull request ${state}`);
+const workOf = (tea: Tea, test: (work: WorkShown) => boolean, what: string) =>
+	coordinating(world, world.owner, tea, (ref, ctx) =>
+		until(withTicks(ref, "read")!.work, (work) => work !== null && test(work), within(what, ctx)),
+	);
+const setWork = (tea: Tea, work: { readonly drafts?: boolean; readonly prefix?: string; readonly setup?: string }) =>
+	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setWork(work, ctx));
+
+/** A thread, "Green", that ran `commands` and reported, `pulls` being those of its branch. */
+async function oneThread(commands: readonly string[], more: readonly string[] = []) {
+	const model = await modelAnswering(world, [...commands.map(bash), "Written.", ...more]);
+	const tea = await coordinatorAnswering(world, [start(model), "Started.", "Heard."], {
+		folder: repo.root,
+	});
+	await say(world, tea.session, "Write it");
+	await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
+	const thread = (await sessionsIn(world, world.owner, tea.place, (names) => names.length === 2, "it")).get("Green")!;
+	const [folder] = await foldersOf(world, world.owner, tea, ([one]) => one?.state === "ready", "the folder");
+	return { tea, thread, folder: folder! };
+}
+
+/** Has `gh` answer `state` for the thread's branch, and the thread's person say something, whose answer has it asked. */
+async function seen(
+	{ tea, thread, folder }: Awaited<ReturnType<typeof oneThread>>,
+	node: object,
+	state: ThreadPull["state"],
+) {
+	ghAnswers({ [folder.branch]: [node] });
+	await say(world, thread, "Go on");
+	return stateOf(tea, state);
+}
+
+/** Has the pull request of `branch` due to be asked about now, as it is after a while. */
+const dueNow = (branch: string) =>
+	world.t.host.root(async (ctx) => {
+		const { folders } = await ctx.get(WorkStore, {});
+		const row = (await folders.standing.page({}, 9, ctx)).items.find((one) => one.on === branch)!;
+		const { id, coordinator } = row;
+		const session = row.session as SessionId;
+		await (await ctx.get(PullStore, {})).ask({ id, coordinator, session, at: epochNow() }, ctx);
+	}, context);
+
+const there = (path: string) =>
+	access(path).then(
+		() => true,
+		() => false,
+	);
+
+describe("a thread's pull request", () => {
+	it("shows once the thread's run ended; merged, the thread is resolved and its folder goes", async () => {
+		const one = await oneThread([WRITE], ["Opened.", "More."]);
+		const { tea, thread, folder } = one;
+		const failed = {
+			statusCheckRollup: { state: "FAILURE", contexts: { checkRunCountsByState: [{ state: "FAILURE", count: 2 }] } },
+		};
+		assert.deepEqual(await seen(one, pullNode("open", 12, failed), "failed"), [
+			{
+				session: thread,
+				number: 12,
+				url: "https://github.com/ann/tea/pull/12",
+				title: "Green tea",
+				state: "failed",
+				failed: 2,
+			},
+		]);
+		assert.match(ghAsked().at(-1)!, new RegExp(`"github.com".*"owner=ann".*"name=tea".*"branch=${folder.branch}"`));
+		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+		assert.deepEqual(threads[0]!.pull, { number: 12, url: "https://github.com/ann/tea/pull/12", state: "failed" });
+		assert.equal(await there(folder.folder), true);
+
+		ghAnswers({ [folder.branch]: [pullNode("merged")] });
+		await say(world, thread, "Is it in?");
+		await stateOf(tea, "merged");
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
+		await eventually(async () => !(await there(folder.folder)), "the folder gone");
+		assert.equal(await git(repo.root, "show", `${folder.branch}:green.md`), "green");
+	});
+
+	it("is asked about again by itself while its thread rests, and is no news twice", async () => {
+		const one = await oneThread([WRITE], ["Opened.", "More."]);
+		const { tea, thread, folder } = one;
+		await seen(one, pullNode("open"), "open");
+		ghAnswers({ [folder.branch]: [pullNode("merged")] });
+		await dueNow(folder.branch);
+		await stateOf(tea, "merged");
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
+		// Someone has more: it stays open though its pull request is merged still.
+		const asked = ghAsked().length;
+		await say(world, thread, "One more thing");
+		await saidIn(world, thread, (text) => text.includes("More."), "its answer");
+		await eventually(async () => ghAsked().length > asked, "asked again");
+		await new Promise((done) => setTimeout(done, 1_000));
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === false, "open still");
+	});
+
+	it("merged while its thread works, leaves that to finish first", async () => {
+		const one = await oneThread([WRITE], ["Opened.", bash("sleep 8"), "More."]);
+		const { tea, thread, folder } = one;
+		await seen(one, pullNode("open"), "open");
+		await say(world, thread, "One more thing");
+		const works = async () => {
+			const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+			return threads[0]!.state === "working";
+		};
+		await eventually(works, "it at work");
+		ghAnswers({ [folder.branch]: [pullNode("merged")] });
+		await dueNow(folder.branch);
+		await stateOf(tea, "merged");
+		assert.equal((await notesOf(world, world.owner, tea, () => true, "the note"))[0]!.resolved, false);
+		assert.equal(await there(folder.folder), true);
+		assert.doesNotMatch(await saidIn(world, thread, () => true, "what it says"), /More\./);
+		await saidIn(world, thread, (text) => text.includes("More."), "its answer");
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
+	});
+
+	it("merged, never takes work along that isn't committed", async () => {
+		const one = await oneThread([`${WRITE} && echo more > more.md`], ["Opened."]);
+		await seen(one, pullNode("merged"), "merged");
+		const [kept] = await foldersOf(world, world.owner, one.tea, ([row]) => row?.state === "kept", "it kept");
+		assert.equal(kept!.why, "changed");
+		assert.equal(await there(join(one.folder.folder, "more.md")), true);
+	});
+
+	it("is found on the branch its thread went on to, and never on the one threads begin at", async () => {
+		const one = await oneThread([`git checkout -qb better && ${WRITE}`], ["Opened."]);
+		ghAnswers({ better: [pullNode("draft", 14)], main: [pullNode("merged", 3)] });
+		await say(world, one.thread, "Go on");
+		assert.equal((await stateOf(one.tea, "draft"))[0]!.number, 14);
+		assert.ok(!ghAsked().some((line) => line.includes("branch=main")));
+	});
+
+	it("is seen by who sees its thread alone", async () => {
+		const one = await oneThread([WRITE], ["Opened."]);
+		const { tea, thread } = one;
+		await seen(one, pullNode("open"), "open");
+		const ben = await person(world.t, { name: "Ben", in: [tea.place], role: "viewer" }, context);
+		assert.equal((await pullsOf(tea, (rows) => rows.length === 1, "Ben's", ben)).length, 1);
+		await as(world, world.owner, async (ctx) => {
+			await withTicks(await ctx.get(Workspace, { workspace: thread }), "share")!.setPrivate({ private: true }, ctx);
+		});
+		assert.deepEqual(await pullsOf(tea, (rows) => rows.length === 0, "nothing of Ben's", ben), []);
+		assert.equal((await pullsOf(tea, (rows) => rows.length === 1, "the owner's")).length, 1);
+	});
+});
+
+describe("a thread's task", () => {
+	it("says to open a pull request, a draft where that is set, for a repository at GitHub alone", async () => {
+		const { tea, thread } = await oneThread([]);
+		assert.match(await saidIn(world, thread, () => true, "its task"), /`gh pr create`/);
+		await setWork(tea, { drafts: true });
+		assert.equal((await workOf(tea, ({ drafts }) => drafts, "drafts"))?.drafts, true);
+		await git(repo.root, "remote", "set-url", "origin", repo.origin);
+		const asked = ghAsked().length;
+		const other = await oneThread([]);
+		assert.doesNotMatch(await saidIn(world, other.thread, () => true, "its task"), /gh pr create/);
+		await new Promise((done) => setTimeout(done, 1_000));
+		assert.equal(ghAsked().length, asked);
+	});
+});
+
+describe("without `gh` signed in", () => {
+	it("threads work as before, and the settings say so until it is", async () => {
+		ghAnswers({}, true);
+		const one = await oneThread([WRITE], ["Opened."]);
+		await workOf(one.tea, ({ gh }) => gh === "signedOut", "the trouble");
+		await seen(one, pullNode("open"), "open");
+		await workOf(one.tea, ({ gh }) => gh === "", "no trouble");
+	});
+});

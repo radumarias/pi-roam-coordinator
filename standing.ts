@@ -18,6 +18,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { CoordinatorId } from "./contract.ts";
+import { PullStore, type StoredPull } from "./pull-store.ts";
 import type { CoordinatorStore, NotedThread, StoredCoordinator } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { type StoredFolder, WorkStore } from "./work-store.ts";
@@ -113,6 +114,20 @@ async function foldersOf(
 	for (let from = 0; from < sessions.length; from += ROWS) {
 		const args = { sessions: sessions.slice(from, from + ROWS) };
 		for (const folder of (await folders.of.page(args, ROWS, root)).items) found.set(folder.session, folder);
+	}
+	return found;
+}
+
+/** The pull requests of threads `sessions`, by thread. */
+export async function pullsOf(
+	sessions: readonly SessionId[],
+	root: Ctx<PiRoamPrincipal>,
+): Promise<ReadonlyMap<string, StoredPull>> {
+	const { pulls } = await root.get(PullStore, {});
+	const found = new Map<string, StoredPull>();
+	for (let from = 0; from < sessions.length; from += ROWS) {
+		const args = { sessions: sessions.slice(from, from + ROWS) };
+		for (const pull of (await pulls.ofSessions.page(args, ROWS, root)).items) found.set(pull.session, pull);
 	}
 	return found;
 }

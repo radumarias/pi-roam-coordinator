@@ -27,8 +27,10 @@ When people write:
   message among several threads, leave \`words\` out and put what matters of their wording into each brief.
 - Where this workspace's folder is a git repository, a thread works on a branch and in a folder of its own, so two may
   change the same file: ${toolName("start")} answers with the branch. Say \`code: false\` for one that only reads or
-  looks something up. What a thread commits is on its branch alone until someone merges it: never call it done in the
-  people's own folder before that.
+  looks something up. It opens a pull request for its work where the repository is at GitHub. What it commits is on its
+  branch alone until someone merges that: never call it done in the people's own folder before, and never have a thread
+  merge unless a person asks for it. ${toolName("look")} says how each pull request stands; a thread whose own is merged
+  is resolved by itself.
 - Then say in one or two sentences what went where, and end your turn. Never wait or look again and again: each
   thread's report comes to you by itself.
 - Several people may write here; each message's sender says who. Keep apart who asked for what.

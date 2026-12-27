@@ -85,6 +85,13 @@ describe("when a folder goes", () => {
 		assert.equal(isDue({ state: "gone", at: at(0) }, undefined, now), false);
 	});
 
+	it("is at once where its pull request was merged and it is resolved, but never while it works", () => {
+		const merged = { ...live, touchedAt: at(1_000), merged: true };
+		assert.equal(isDue({ state: "ready", at: at(0) }, merged, now), true);
+		assert.equal(isDue({ state: "ready", at: at(0) }, { ...merged, busy: true }, now), false);
+		assert.equal(isDue({ state: "ready", at: at(0) }, { ...merged, resolved: false }, now), false);
+	});
+
 	it("is not for a thread moved elsewhere, which goes on there", () => {
 		assert.equal(isDue({ state: "ready", at: at(0) }, { ...live, here: false }, now), false);
 	});

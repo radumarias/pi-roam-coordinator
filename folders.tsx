@@ -3,11 +3,18 @@
 
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import styles from "./app.module.css";
-import type { ThreadFolder } from "./contract.ts";
+import type { ThreadFolder, ThreadPull } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { PullLink } from "./pull-link.tsx";
 
-/** A thread's branch and what it began at; nothing for a thread without one. */
-export function Branch({ folder }: { readonly folder: ThreadFolder | undefined }) {
+/** A thread's branch, what it began at and its pull request; nothing for a thread without a branch. */
+export function Branch({
+	folder,
+	pull,
+}: {
+	readonly folder: ThreadFolder | undefined;
+	readonly pull: ThreadPull | undefined;
+}) {
 	const { t } = useMessages(messages);
 	if (folder === undefined) return null;
 	const { branch, base, folder: path, state, why } = folder;
@@ -15,6 +22,7 @@ export function Branch({ folder }: { readonly folder: ThreadFolder | undefined }
 		<p className={styles.branch} data-coordinator-branch="" title={path}>
 			<code>{branch}</code>
 			{base === "" ? null : <span>{t("branchFrom", base)}</span>}
+			{pull === undefined ? null : <PullLink pull={pull} />}
 			{state === "failed" ? <span>{t("folderFailed", why)}</span> : null}
 		</p>
 	);

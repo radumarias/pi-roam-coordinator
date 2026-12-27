@@ -1,6 +1,5 @@
-// The Coordinator's Settings part: its goal and how threads work on code, each saved with its Save, and how many threads
-// may work at once, saved at the pick;
-// read only for a reader who doesn't configure it.
+// The Coordinator's Settings part: its goal and how threads work on code, each saved with its Save, how many threads may
+// work at once and whether they open pull requests as drafts, saved at the pick; read only for a reader who doesn't configure it.
 
 import { Button, Field, Input, Stack, TextArea } from "@earendil-works/elanor-react";
 import {
@@ -9,6 +8,7 @@ import {
 	PickRow,
 	RowList,
 	RowNote,
+	SwitchRow,
 	TextRow,
 	type ThingSettingsProps,
 	useAction,
@@ -47,6 +47,8 @@ export function CoordinatorSettings({
 				<ValueRow label={t("workBase")} value={work.base === "" ? t("workBaseNone") : work.base} />
 				<ValueRow label={t("workPrefix")} value={work.prefix} />
 				<TextRow empty={t("workSetupNone")} text={work.setup} whole />
+				<SwitchRow checked={work.drafts} label={t("workDrafts")} />
+				{work.gh === "" ? null : <GhNote gh={work.gh} />}
 			</RowList>
 		);
 	return (
@@ -54,6 +56,7 @@ export function CoordinatorSettings({
 			<GoalField configure={configure} goal={goal} />
 			<LimitPick configure={configure} limit={limit} />
 			<WorkFields configure={configure} work={work} />
+			<PullFields configure={configure} work={work} />
 		</Stack>
 	);
 }
@@ -134,6 +137,35 @@ function WorkFields({ work, configure }: { readonly work: WorkShown; readonly co
 			) : null}
 		</div>
 	);
+}
+
+/** How threads open pull requests, saved at the switch, and what keeps them from showing. */
+function PullFields({ work, configure }: { readonly work: WorkShown; readonly configure: Configure }) {
+	const { t } = useMessages(messages);
+	const action = useAction(configure);
+	return (
+		<div>
+			<RowList>
+				<SwitchRow
+					checked={work.drafts}
+					data={{ "data-coordinator-drafts": "" }}
+					description={t("workDraftsUse")}
+					label={t("workDrafts")}
+					onChange={(drafts) => void action.run((ctx) => configure.setWork({ drafts }, ctx))}
+					disabled={action.pending}
+				/>
+				{work.gh === "" ? null : <GhNote gh={work.gh} />}
+			</RowList>
+			<ErrorLine text={action.error} />
+		</div>
+	);
+}
+
+/** What keeps pull requests from showing, and what to do about it. */
+function GhNote({ gh }: { readonly gh: string }) {
+	const { t } = useMessages(messages);
+	const text = gh === "missing" ? t("ghMissing") : gh === "signedOut" ? t("ghSignedOut") : t("ghTrouble", gh);
+	return <RowNote data={{ "data-coordinator-gh": "" }}>{text}</RowNote>;
 }
 
 const WORK_FIELDS = ["base", "prefix", "setup"] as const;

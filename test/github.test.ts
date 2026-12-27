@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { epochOf, NO_TIME } from "@earendil-works/pi-roam/v1";
-import { askFor, nextAsk, type Pull, pullIn, pullText, repositoryAt, troubleIn } from "../github.ts";
+import { askFor, hostIn, isGitHub, nextAsk, type Pull, pullIn, pullText, repositoryAt, troubleIn } from "../github.ts";
 
-const TEA = { host: "github.com", owner: "ann", name: "tea" };
+const TEA = { host: "github.com", owner: "ann", name: "tea", ssh: false };
 
 describe("the repository a remote names", () => {
 	it("is read of every way GitHub writes one, with no password kept", () => {
@@ -13,16 +13,20 @@ describe("the repository a remote names", () => {
 			"https://github.com/ann/tea.git",
 			"https://github.com/ann/tea",
 			"https://ann:secret@github.com/ann/tea.git/",
-			"git@github.com:ann/tea.git",
-			"ssh://git@github.com/ann/tea.git",
-			"ssh://git@github.com:22/ann/tea",
 			"git://github.com/ann/tea.git",
 		])
 			assert.deepEqual(repositoryAt(url), TEA, url);
+		for (const url of [
+			"git@github.com:ann/tea.git",
+			"ssh://git@github.com/ann/tea.git",
+			"ssh://git@github.com:22/ann/tea",
+		])
+			assert.deepEqual(repositoryAt(url), { ...TEA, ssh: true }, url);
 		assert.deepEqual(repositoryAt("git@git.example.com:ann/tea.js"), {
 			host: "git.example.com",
 			owner: "ann",
 			name: "tea.js",
+			ssh: true,
 		});
 	});
 
@@ -42,10 +46,18 @@ describe("the repository a remote names", () => {
 	});
 });
 
+it("knows a server as GitHub by its name, also behind a name of ssh's own", () => {
+	for (const host of ["github.com", "github.example.com", "tea.ghe.com"]) assert.equal(isGitHub(host), true, host);
+	for (const host of ["gitlab.com", "codeberg.org", "notgithub.com"]) assert.equal(isGitHub(host), false, host);
+	assert.equal(hostIn("user git\nhostname github.com\nport 22\n"), "github.com");
+	assert.equal(hostIn("hostname ssh.github.com\n"), "github.com");
+	assert.equal(hostIn(""), undefined);
+});
+
 it("asks about one branch, its name never part of the question's own text", () => {
-	const argv = askFor(TEA, "thread/a\"b");
+	const argv = askFor(TEA, 'thread/a"b');
 	assert.deepEqual(argv.slice(0, 5), ["gh", "api", "graphql", "--hostname", "github.com"]);
-	assert.ok(argv.includes("branch=thread/a\"b"));
+	assert.ok(argv.includes('branch=thread/a"b'));
 	assert.ok(!argv.find((one) => one.startsWith("query="))!.includes("thread/"));
 	// Text as it is: `-F` would read a file for `@…` and take a number for one.
 	assert.ok(!argv.includes("-F"));
@@ -146,23 +158,31 @@ describe("a branch's pull request", () => {
 });
 
 describe("when to ask next", () => {
-	const NOW = epochOf(1_000_000);
-	const after = (state: Pull["state"] | undefined) => nextAsk(state, NOW) - NOW;
+	const NOW = epochOf(100_000_000);
+	const after = (state: Pull["state"] | undefined, quiet = 3_600_000) =>
+		nextAsk(state, epochOf(NOW - quiet), NOW) - NOW;
 
-	it("is soon while something runs, later while it waits, and not once it is over", () => {
-		for (const state of ["running", "landing"] as const) assert.equal(after(state), 60_000);
+	it("is soon while something runs, later while it waits, and not once it is closed", () => {
+		for (const state of ["running", "landing", "merged"] as const) assert.equal(after(state), 60_000);
 		for (const state of ["draft", "failed", "conflict", "changes", "approved", "open"] as const)
 			assert.equal(after(state), 300_000);
-		for (const state of ["merged", "closed"] as const) assert.equal(nextAsk(state, NOW), NO_TIME);
+		assert.equal(nextAsk("closed", NOW, NOW), NO_TIME);
 		// Someone may open one by hand.
 		assert.equal(after(undefined), 1_800_000);
+	});
+
+	it("is soon right after its thread did something: GitHub takes a moment to start checks and see conflicts", () => {
+		for (const state of ["open", "approved", undefined] as const) assert.equal(after(state, 60_000), 60_000);
 	});
 });
 
 it("tells what keeps `gh` from answering, a missing or signed out one apart", () => {
 	assert.equal(troubleIn({ code: 0, out: "{}", err: "" }), "");
 	assert.equal(troubleIn({ code: 127, out: "", err: "spawn gh ENOENT" }), "missing");
-	assert.equal(troubleIn({ code: 4, out: "", err: "To get started with GitHub CLI, please run:  gh auth login" }), "signedOut");
+	assert.equal(
+		troubleIn({ code: 4, out: "", err: "To get started with GitHub CLI, please run:  gh auth login" }),
+		"signedOut",
+	);
 	assert.equal(troubleIn({ code: 1, out: "", err: "gh: Bad credentials (HTTP 401)\n" }), "signedOut");
 	assert.equal(troubleIn({ code: 1, out: "", err: "\ngh: Something went wrong\nmore\n" }), "gh: Something went wrong");
 	assert.equal(troubleIn({ code: -1, out: "", err: "" }), "gh did not answer");

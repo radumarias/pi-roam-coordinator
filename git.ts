@@ -78,6 +78,22 @@ export async function remoteOf(run: Run, root: string, wanted: string): Promise<
 	return named ?? (remotes.includes("origin") ? "origin" : remotes[0]);
 }
 
+/**
+ * Where branch `name` is pushed, as git reaches it and as people wrote it: they may have git take one address for
+ * another. Nothing without a remote.
+ */
+export async function pushedTo(run: Run, root: string, name: string): Promise<readonly string[]> {
+	const set = await git(run, root, ["for-each-ref", "--format=%(push:remotename)", `refs/heads/${name}`]);
+	const remote = set.out.trim() || (await remoteOf(run, root, ""));
+	if (remote === undefined) return [];
+	const asked = [
+		["remote", "get-url", "--push", remote],
+		["config", "--get", `remote.${remote}.url`],
+	];
+	const said = await Promise.all(asked.map((args) => git(run, root, args)));
+	return said.flatMap(({ code, out }) => (code === 0 ? [out.trim()] : []));
+}
+
 /** Whether a remote has the branch wanted: `there` (also with none wanted), `gone`, or `away`: it can't be reached now. */
 export type Fetched = "there" | "gone" | "away";
 

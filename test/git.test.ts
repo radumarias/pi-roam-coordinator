@@ -12,6 +12,7 @@ import {
 	branchAt,
 	fetched,
 	isFolderOf,
+	pushedTo,
 	type Run,
 	remoteOf,
 	removeFolder,
@@ -174,6 +175,23 @@ describe("the branch a thread starts from", () => {
 		await rm(repo.origin, { recursive: true });
 		assert.equal(await fetched(run, run, repo.root, "origin", ""), "away");
 		assert.equal(await baseOf(run, repo.root, ""), "origin/main");
+	});
+});
+
+describe("where a branch is pushed", () => {
+	it("is the remote set for it, else the one work goes to, by the address people wrote and what git makes of it", async () => {
+		await git(repo.root, "branch", "--no-track", "green");
+		assert.deepEqual(await pushedTo(run, repo.root, "green"), [repo.origin, repo.origin]);
+		await git(repo.root, "remote", "add", "mine", "short:ann/tea.git");
+		await git(repo.root, "config", "url.https://github.com/.insteadOf", "short:");
+		await git(repo.root, "config", "branch.green.pushRemote", "mine");
+		assert.deepEqual(await pushedTo(run, repo.root, "green"), [
+			"https://github.com/ann/tea.git",
+			"short:ann/tea.git",
+		]);
+		await git(repo.root, "remote", "remove", "mine");
+		await git(repo.root, "remote", "remove", "origin");
+		assert.deepEqual(await pushedTo(run, repo.root, "green"), []);
 	});
 });
 

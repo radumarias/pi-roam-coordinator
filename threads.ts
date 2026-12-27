@@ -34,6 +34,7 @@ import {
 	type Own,
 	ownOf,
 	placed,
+	pullsOf,
 	rowsOf,
 	type Standing,
 	sessionsAt,
@@ -350,10 +351,15 @@ export function look(
 		async (own, root) => {
 			const found = await standing(acting, own, root);
 			const { threads, rows, folders, working } = found;
+			const pulls = await pullsOf(
+				threads.map(({ session }) => session),
+				root,
+			);
 			const looks = threads
 				.map(({ session, name, summary, touchedAt }): ThreadLook => {
 					const row = rows.get(session);
 					const folder = folders.get(session);
+					const pull = pulls.get(session);
 					const works = folder?.state === "preparing" ? "preparing" : "working";
 					const calledOff = folder !== undefined && folder.texts.length > 0 && !folder.due;
 					const rests = folder?.state === "failed" ? "failed" : calledOff ? "stopped" : stateOf(summary);
@@ -363,6 +369,7 @@ export function look(
 						state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
 						line: row?.line ?? "",
 						...(folder === undefined ? {} : { branch: folder.on }),
+						...(pull === undefined ? {} : { pull: { number: pull.number, url: pull.url, state: pull.state } }),
 						resolved: row?.resolved ?? false,
 						startedBy: row?.started === true ? "coordinator" : "person",
 						lastActivityAt: touchedAt,
@@ -404,7 +411,7 @@ export function resolve(
 	{ thread, resolved }: { readonly thread: SessionId; readonly resolved: boolean },
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<null> {
-	const { caller, coordinator, store } = acting;
+	const { caller } = acting;
 	return acting.host().root(async (root) => {
 		const own = await ownOf(acting, root);
 		if (caller.kind === "agent") {
@@ -412,9 +419,19 @@ export function resolve(
 				throw forbidden("coordinator: only the workspace's coordinator resolves threads");
 			await threadAt(own, thread, root);
 		} else if (thread === own.session || (await placed(thread, root))?.parent !== own.place) throw notThread(thread);
-		const seen = await seenFrom(acting, own, thread, root);
-		return store.setThread({ coordinator, session: thread, resolved, ...seen }, root);
+		return marked(acting, own, { thread, resolved }, root);
 	}, ctx);
+}
+
+/** Keeps whether `thread` is resolved, whoever says so. */
+export async function marked(
+	known: Known,
+	own: Own,
+	{ thread, resolved }: { readonly thread: SessionId; readonly resolved: boolean },
+	root: Ctx<PiRoamPrincipal>,
+): Promise<null> {
+	const seen = await seenFrom(known, own, thread, root);
+	return known.store.setThread({ coordinator: known.coordinator, session: thread, resolved, ...seen }, root);
 }
 
 /** Refuses a session that is no thread of the Coordinator: elsewhere, archived, the coordinator's own, or Private. */

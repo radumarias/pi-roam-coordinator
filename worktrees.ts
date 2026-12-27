@@ -39,7 +39,7 @@ import {
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { type LocationChoiceInput, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { Bell } from "./bell.ts";
-import type { CoordinatorId, ThreadFolder, WorkShown } from "./contract.ts";
+import type { CoordinatorId, ThreadFolder, WorkSettings, WorkShown } from "./contract.ts";
 import {
 	addFolder,
 	baseOf,
@@ -49,14 +49,17 @@ import {
 	hasBranch,
 	heldIn,
 	isFolderOf,
+	pushedTo,
 	type Ran,
 	type Run,
 	remoteOf,
 	removeFolder,
 	repositoryOf,
 } from "./git.ts";
+import { hostIn, isGitHub, pullText, type Repository, repositoryAt } from "./github.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { isBusy, type Known, type Own, ownOf, placed, rowsOf, sessionsAt } from "./standing.ts";
+import { NO_PULLS_SET, PullStore } from "./pull-store.ts";
+import { isBusy, type Known, type Own, ownOf, placed, pullsOf, rowsOf, sessionsAt } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import type { send } from "./threads.ts";
 import type { Turns } from "./turns.ts";
@@ -93,7 +96,7 @@ const SETUP_SAID = 2_000;
 const SAID_MAX = 1_000_000;
 
 /** Runs `command` on a machine (`Ran` says how it ended). `last`: only so much of the end of what it says is kept. */
-async function ranOn(
+export async function ranOn(
 	{ env }: MachineHost,
 	command: string | readonly string[],
 	options: { readonly cwd: string; readonly timeout: number; readonly env: Record<string, string> },
@@ -116,7 +119,7 @@ async function ranOn(
 }
 
 /** Git on machine `at`: it never asks for a password, as nobody would see it. */
-function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS): Run {
+export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS): Run {
 	const env = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", LC_ALL: "C" };
 	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, SAID_MAX, ctx);
 }
@@ -125,7 +128,7 @@ function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS): Run {
  * A machine as the server reaches it from `place`; none where it can't, also since the machine is not to be used there.
  * To take folders away (`clearing`) it may be reached from Pi too: the place may be archived or gone.
  */
-async function reached(
+export async function reached(
 	keep: MachineKeep,
 	place: WorkspaceId,
 	machine: StoredFolder["machine"],
@@ -157,7 +160,7 @@ export async function folderOf(store: Store, session: SessionId, ctx: Root): Pro
 }
 
 /** Folder `id`, where it is still known. */
-async function folderRow(store: Store, id: string, ctx: Root): Promise<StoredFolder | undefined> {
+export async function folderRow(store: Store, id: string, ctx: Root): Promise<StoredFolder | undefined> {
 	return (await store.folders.one.page({ id }, 1, ctx)).items[0];
 }
 
@@ -165,10 +168,11 @@ async function folderRow(store: Store, id: string, ctx: Root): Promise<StoredFol
 export async function setWork(
 	{ coordinator, work, caller }: Pick<Known, "coordinator"> & Pick<Working, "work"> & { readonly caller: Caller },
 	own: Own,
-	changes: { readonly base?: string; readonly prefix?: string; readonly setup?: string },
+	{ drafts, ...changes }: Partial<WorkSettings> & { readonly drafts?: boolean },
 	ctx: Root,
 ): Promise<null> {
 	if (caller.kind !== "person") throw forbidden("coordinator: a person sets how threads work on code");
+	if (drafts !== undefined) await (await ctx.get(PullStore, {})).set({ coordinator, drafts }, ctx);
 	const { base, prefix, setup } = changes;
 	if (base !== undefined && base !== "" && !isRefText(base))
 		throw invalid("args", `coordinator: "${base}" is no name for a branch`);
@@ -269,9 +273,12 @@ export function shownFolders(
 }
 
 /** How threads work on code as `Coordinator.work` gives it. */
-export function shownWork(row: typeof UNSET = UNSET): WorkShown {
+export function shownWork(
+	row: typeof UNSET = UNSET,
+	{ drafts, trouble }: { readonly drafts: boolean; readonly trouble: string } = NO_PULLS_SET,
+): WorkShown {
 	const { base, prefix, setup, setupMachine } = row;
-	return { base, prefix, setup, setupOff: setup !== "" && setupMachine === "" };
+	return { base, prefix, setup, setupOff: setup !== "" && setupMachine === "", drafts, gh: trouble };
 }
 
 /** How often a thread waiting for its folder looks. */
@@ -456,7 +463,7 @@ async function standingFolders(root: Root): Promise<readonly StoredFolder[]> {
 type Thread = ThreadNow & { readonly private: boolean; readonly place: WorkspaceId | null };
 
 /** The threads folders `rows` are for, by the folder's id, as `isDue` asks; none for one archived, deleted or never made. */
-async function threadsOf(known: Known, rows: readonly StoredFolder[], ctx: Root) {
+export async function threadsOf(known: Known, rows: readonly StoredFolder[], ctx: Root) {
 	const own = await coordinatorRow(known, ctx);
 	// Its Coordinator deleted, or its workspace archived: each is looked for by itself.
 	const there = own !== undefined && (await placed(own.place, ctx)) !== undefined;
@@ -464,7 +471,7 @@ async function threadsOf(known: Known, rows: readonly StoredFolder[], ctx: Root)
 	const live = there ? await sessionsAt({ ...own, session: own.session as SessionId }, ctx) : [];
 	const here = new Map(live.map((one) => [one.session as string, one]));
 	const theirs = rows.flatMap(({ session }) => here.get(session)?.session ?? []);
-	const notes = await rowsOf(known, theirs, ctx);
+	const [notes, merged] = await Promise.all([rowsOf(known, theirs, ctx), mergedOf(theirs, ctx)]);
 	const threads = new Map<string, Thread>();
 	for (const { id, session } of rows) {
 		const one = here.get(session);
@@ -473,9 +480,40 @@ async function threadsOf(known: Known, rows: readonly StoredFolder[], ctx: Root)
 		const resolved = one !== undefined && notes.get(one.session)?.resolved === true;
 		const [busy, touchedAt] = one === undefined ? [false, NO_TIME] : [isBusy(one), one.touchedAt];
 		const place = "parent" in at ? at.parent : own!.place;
-		threads.set(id, { here: one !== undefined, private: at.private, place, resolved, busy, touchedAt });
+		const state = { resolved, busy, touchedAt, merged: merged.has(session) };
+		threads.set(id, { here: one !== undefined, private: at.private, place, ...state });
 	}
 	return threads;
+}
+
+/** Which of `sessions` have a pull request that is merged. */
+async function mergedOf(sessions: readonly SessionId[], ctx: Root): Promise<ReadonlySet<string>> {
+	const pulls = await pullsOf(sessions, ctx);
+	return new Set([...pulls.values()].flatMap(({ session, state }) => (state === "merged" ? [session] : [])));
+}
+
+/** What is set, and wrong, about `coordinator`'s threads' pull requests. */
+export async function pullSettingsOf(coordinator: CoordinatorId, ctx: Root) {
+	const { settings } = await ctx.get(PullStore, {});
+	return (await settings.one.page({ coordinator }, 1, ctx)).items[0] ?? NO_PULLS_SET;
+}
+
+/** The repository at GitHub that branch `name` is pushed to; none where that is elsewhere, or nowhere. */
+export async function repositoryOfBranch(at: MachineHost, root: string, name: string, ctx: Root) {
+	for (const url of await pushedTo(gitOn(at, ctx), root, name)) {
+		const found = repositoryAt(url);
+		if (found === undefined) continue;
+		const host = found.ssh ? await hostOf(at, found, ctx) : found.host;
+		if (isGitHub(host)) return { ...found, host };
+	}
+	return undefined;
+}
+
+/** The server a repository is at: people give one other names in ssh's settings. */
+async function hostOf(at: MachineHost, { host }: Repository, ctx: Root): Promise<string> {
+	if (host === "github.com") return host;
+	const ran = await ranOn(at, ["ssh", "-G", host], { cwd: at.home, timeout: ASK_SECONDS, env: {} }, SAID_MAX, ctx);
+	return (ran.code === 0 ? hostIn(ran.out) : undefined) ?? host;
 }
 
 /** The Coordinator's row; none once it was deleted, which its folders outlive. */
@@ -576,6 +614,8 @@ async function madeReady(known: Known & Working, seeing: Seeing, row: StoredFold
 		// One it never heard of is its first.
 		const back = row.base !== "" && news === "";
 		news = folderText({ folder, root, base, branch: on }, { stale, back, instead: on === row.on ? "" : row.on });
+		if ((await repositoryOfBranch(at, root, on, ctx)) !== undefined)
+			news += pullText((await pullSettingsOf(coordinator, ctx)).drafts);
 		await work.change({ id, base, added: true, on, prepared: !sets, why: "", news }, ctx);
 	}
 	const works = appendedPath(folder, inside)!;

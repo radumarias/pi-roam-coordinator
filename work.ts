@@ -47,6 +47,8 @@ export type ThreadNow = {
 	readonly resolved: boolean;
 	readonly busy: boolean;
 	readonly touchedAt: EpochMs;
+	/** Its pull request is merged: nobody is waited for. */
+	readonly merged?: boolean;
 };
 
 /**
@@ -61,7 +63,8 @@ export function isDue(
 	if (state === "preparing" || state === "gone") return false;
 	if ((state === "making" && at >= now - MAKING_MS) || (state === "kept" && at >= now - RETRY_MS)) return false;
 	if (thread === undefined) return !moved;
-	return thread.here && thread.resolved && !thread.busy && thread.touchedAt < now - QUIET_FOLDER_MS;
+	const isQuiet = thread.merged === true || thread.touchedAt < now - QUIET_FOLDER_MS;
+	return thread.here && thread.resolved && !thread.busy && isQuiet;
 }
 
 /** How the set-up command ended (-1: it didn't start or took too long) and the end of what it said. */

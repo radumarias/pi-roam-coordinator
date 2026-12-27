@@ -32,8 +32,9 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 - **A coordinator** is a place. It holds the coordinator's own session, the chat, and its threads: ordinary sessions
   right beside it. So a thread can be opened, written to (also while it works), stopped, given another model or machine,
   renamed, moved, shared and archived as any session. You can start one yourself; the coordinator knows of it.
-- **Threads** is the list, by what each needs from you: waiting for you (it asks you something, or it failed), working,
-  new for you, idle, and resolved (marked so by you or the coordinator, or quiet for a week). A row says in a sentence
+- **Threads** is the list, by what each needs from you: ready for review (its pull request is open), waiting for you (it
+  asks you something, or it failed), working, landing (its pull request merges by itself), new for you, idle, and
+  resolved (marked so by you or the coordinator, its pull request merged, or quiet for a week). A row says in a sentence
   where the thread stands.
 - **Context** lists the documents, widgets and boards made here and in the threads.
 - **Reports:** when a thread's run ends, the coordinator reads its answer and checks it against what was asked. The chat
@@ -76,6 +77,25 @@ share the place's folder.
   it goes on from it on a new one.
 - Threads you start yourself, and those the coordinator says need no code, work in the place's own folder.
 
+## Pull requests
+
+Where the repository is at GitHub, a thread that changes code ends its work with a pull request, unless its task says
+otherwise. The coordinator reads GitHub's side of it through `gh`, GitHub's command, on the computer threads work on.
+
+- **It needs `gh` installed and signed in there**: get it at [cli.github.com](https://cli.github.com), then run
+  `gh auth login`. Without it threads work as before, and the Coordinator's settings say what is missing. Threads and
+  the list act on GitHub as whoever is signed in there.
+- The list shows the pull request under its thread, with a link and one state: draft, checks running or failed, has
+  conflicts, changes requested, approved, merges by itself, merged or closed.
+- An open one puts its thread in **Ready for review**, once that rests; one that merges by itself (it is in the merge
+  queue, or set to merge once its checks pass) in **Landing**. A draft stays where its thread would be without one.
+- It is asked for when a thread's run ends, every minute while checks run, and every five minutes while it waits.
+- Once it is merged, its thread is resolved and its folder removed, unless something in it isn't committed. Nobody but
+  you, or a thread you told to, merges anything.
+- Only pull requests from the repository a branch was pushed to count, not one from a stranger's copy. A server of your
+  own counts as GitHub when its name begins with `github.` or ends in `.ghe.com`.
+- An Editor can have them opened as drafts, in the settings.
+
 ## Who sees and does what
 
 Everybody in the place shares one coordinator. Who may read the chat reads the reports of all threads there, also
@@ -101,7 +121,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 ## Limits
 
 - A thread's own folder is no sandbox: it keeps threads apart, but an agent can still change files elsewhere.
-- It knows nothing of pull requests, and it sends no notifications.
+- It sends no notifications, and tells no thread of failed checks or review comments: tell it yourself.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to.
 - Only a run whose end the plugin saw is reported. What a thread did while the plugin was off, or in another place, isn't
   pieced together: within about a minute the coordinator gets one line saying when it missed something, and is told to

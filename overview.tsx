@@ -25,6 +25,7 @@ import { KeptFolders } from "./folders.tsx";
 import { GROUPS, type Group, type Thread } from "./groups.ts";
 import { HoldState } from "./hold-state.tsx";
 import { messages } from "./messages.ts";
+import { PullLink } from "./pull-link.tsx";
 import { QueueList } from "./queue-list.tsx";
 import { ClosedThread, ResolvedOpen } from "./slots.ts";
 import { StatusMark } from "./status-mark.tsx";
@@ -198,6 +199,11 @@ function Row({
 				</span>
 				<TimeAgo at={thread.touchedAt} className={styles.time} />
 			</a>
+			{thread.pull === undefined ? null : (
+				<p className={styles.pullLine}>
+					<PullLink pull={thread.pull} />
+				</p>
+			)}
 			{resolve === undefined ? null : <ResolveInRow resolve={resolve} thread={thread} />}
 			{thread.requests.map((request) => (
 				<Asked key={request.request} request={request} />

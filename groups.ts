@@ -3,10 +3,10 @@
 
 import { type EpochMs, NO_TIME, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { RowStatus, SessionStatus } from "@earendil-works/pi-roam/v1/web/sessions";
-import type { FolderState, ThreadNote } from "./contract.ts";
+import type { FolderState, PullState, ThreadNote, ThreadPull } from "./contract.ts";
 
 /** The groups, in the order they show. */
-export const GROUPS = ["waiting", "working", "unread", "idle", "resolved"] as const;
+export const GROUPS = ["ready", "waiting", "working", "landing", "unread", "idle", "resolved"] as const;
 
 /** A group of threads (see `groupThreads`). */
 export type Group = (typeof GROUPS)[number];
@@ -30,16 +30,20 @@ export type Thread<R = unknown> = ThreadRow & {
 	readonly requests: readonly R[];
 	/** Its own folder is being made ready: it hears its task after that. */
 	readonly preparing: boolean;
+	/** The pull request of its branch. */
+	readonly pull: ThreadPull | undefined;
 };
 
 /** A thread nothing happened in for this long is out of the way, as a resolved one is. */
 export const QUIET_MS = 7 * 24 * 60 * 60_000;
 
 /**
- * `rows` by group, each group the last active first: waiting for the reader (an open request they may answer, or it
- * failed), working, new to them, idle, and resolved (marked so, or idle for a week). An open request comes before all
- * else, work before being resolved (someone gave it more), and being resolved before a failure or news: the
- * coordinator told what came of it in the chat, and its row keeps the mark of an answer not read.
+ * `rows` by group, each group the last active first: ready for review (its pull request is open), waiting for the reader
+ * (an open request they may answer, or it failed), working, landing (its pull request merges by itself), new to them,
+ * idle, and resolved (marked so, or idle for a week without an open pull request). An open request comes before all
+ * else, work before being resolved (someone gave it more), being resolved before a failure or news (the coordinator told
+ * what came of it in the chat, and its row keeps the mark of an answer not read), and a failure before how its pull
+ * request stands.
  */
 export function groupThreads<R>(
 	rows: readonly ThreadRow[],
@@ -48,6 +52,7 @@ export function groupThreads<R>(
 		readonly requests: ReadonlyMap<SessionId, readonly R[]>;
 		/** How the threads' own folders stand. */
 		readonly folders: ReadonlyMap<string, FolderState>;
+		readonly pulls: ReadonlyMap<string, ThreadPull>;
 		readonly markOf: (row: RowStatus) => SessionStatus;
 		/** The reader's read mark on a row; `undefined`: never opened. */
 		readonly readAt: (row: RowStatus) => number | undefined;
@@ -72,6 +77,7 @@ export function groupThreads<R>(
 			asking: note?.asking === true && !resumed,
 			requests: facts.requests.get(row.session) ?? NONE,
 			preparing,
+			pull: facts.pulls.get(row.session),
 		};
 		groups.get(groupOf(thread, facts.now))!.push(thread);
 	}
@@ -81,13 +87,27 @@ export function groupThreads<R>(
 
 const NONE: readonly never[] = [];
 
+/** Where a pull request puts a thread at rest; left out: where it would be without one. */
+const PULL_GROUPS: Partial<Record<PullState, Group>> = {
+	landing: "landing",
+	conflict: "ready",
+	failed: "ready",
+	changes: "ready",
+	running: "ready",
+	approved: "ready",
+	open: "ready",
+};
+
 /** The group of `thread` at `now`. */
 function groupOf(thread: Thread, now: number): Group {
 	if (thread.requests.length > 0) return "waiting";
 	if (thread.mark === "working") return "working";
 	if (thread.resolved) return "resolved";
 	if (thread.mark === "failed") return "waiting";
-	if (now - thread.touchedAt > QUIET_MS) return "resolved";
+	const { state } = thread.pull ?? {};
+	const group = state === undefined ? undefined : PULL_GROUPS[state];
+	if (group !== undefined) return group;
+	if (state !== "draft" && now - thread.touchedAt > QUIET_MS) return "resolved";
 	return thread.mark === "unread" ? "unread" : "idle";
 }
 

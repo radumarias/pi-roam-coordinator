@@ -5,10 +5,17 @@ import assert from "node:assert/strict";
 import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	type SessionId,
+	until,
+	Workspace,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { CoordinatorKind, type ThreadFolder } from "../contract.ts";
+import { CoordinatedWorkspace, CoordinatorKind, type ThreadFolder } from "../contract.ts";
 import { ownOf, sessionsAt } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { Turns } from "../turns.ts";
@@ -20,6 +27,7 @@ import {
 	coordinatorAnswering,
 	eventually,
 	foldersOf,
+	makePlace,
 	modelAnswering,
 	moving,
 	newSession,
@@ -96,7 +104,7 @@ const stored = () =>
 	}, context);
 
 /** Archives or brings back a thread. */
-const archive = (tea: Tea, thread: SessionId, archived = true) =>
+const archive = (tea: Tea, thread: WorkspaceId, archived = true) =>
 	moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: thread, archived }, ctx));
 
 /** A coordinator over the repository with one thread, "Green", that ran `commands` and then answered. */
@@ -240,7 +248,7 @@ describe("threads that work on code", () => {
 	});
 
 	it("wait for a stop's end: told more, they go on with their task and that", async () => {
-		const model = await modelAnswering(world, [bash("cat ready.txt"), "Written."]);
+		const model = await modelAnswering(world, [bash("ls"), bash("ls"), "A file.", bash("cat ready.txt"), "Written."]);
 		const tea = await coordinatorAnswering(
 			world,
 			[
@@ -257,14 +265,61 @@ describe("threads that work on code", () => {
 		);
 		await setWork(tea, { setup: "sleep 1; echo all set > ready.txt" });
 		await say(world, tea.session, "Write it");
-		const { session } = await folderIn(tea, "stopped");
+		await eventually(async () => (await stored())?.due === false && (await stored())!.texts.length > 0, "the stop");
+		const { session } = (await stored())!;
 		assert.match(
 			await saidIn(world, tea.session, (text) => text.includes("Stopped."), "it"),
 			/"stopped":true.*"stopped"/,
 		);
+		// A person does something else there meanwhile: that is no word to begin.
+		await say(world, session as SessionId, "What is here?");
+		const other = await saidIn(world, session as SessionId, (text) => text.includes("A file."), "what is there");
+		assert.match(other, /set-up command ran without an error[\s\S]*toolResult: [^\n]*ready\.txt|ready\.txt/);
+		assert.doesNotMatch(other, /Write the note\./);
 		await say(world, tea.session, "Go on after all");
 		const said = await saidIn(world, session as SessionId, (text) => text.includes("Written."), "the thread");
 		assert.match(said, /Write the note\.[\s\S]*In blue\.[\s\S]*toolResult: all set/);
+	});
+
+	it("made Private before their task work for their person, and hear it once they are shared again", async () => {
+		const model = await modelAnswering(world, [bash("ls"), bash("ls"), "A file.", "Written."]);
+		const tea = await coordinatorAnswering(
+			world,
+			[script(`return await ${start("Green", model)};`), "Started.", "Heard."],
+			{ folder: repo.root },
+		);
+		await setWork(tea, { setup: "sleep 2; echo all set > ready.txt" });
+		await say(world, tea.session, "Write it");
+		const session = (await folderIn(tea, "preparing")).session as SessionId;
+		const setPrivate = (to: boolean) =>
+			as(world, world.owner, async (ctx) => {
+				await withTicks(await ctx.get(Workspace, { workspace: session }), "share")!.setPrivate(
+					{ private: to },
+					ctx,
+				);
+			});
+		await setPrivate(true);
+		await say(world, session, "What is here?");
+		const own = await saidIn(world, session, (text) => text.includes("A file."), "what is there");
+		assert.match(own, /toolResult: [\s\S]*ready\.txt/);
+		assert.doesNotMatch(own, /Write the note\./);
+		await setPrivate(false);
+		const said = await saidIn(world, session, (text) => text.includes("Written."), "its task");
+		assert.equal(said.split("Write the note.").length, 2, said);
+		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "the coordinator"), /could not be made ready/);
+	});
+
+	it("hear what another workspace's coordinator tells them once they moved there", async () => {
+		const { tea, thread, folder } = await oneThread([], ["In blue now."]);
+		await archive(tea, thread);
+		await allGone();
+		await archive(tea, thread, false);
+		const next = await coordinatorAnswering(world, [script(retell("'In blue.'")), "Told.", "Heard there."]);
+		await moving(world, tea.place, (at, ctx) => at.moveWorkspace({ workspace: thread, to: next.place }, ctx));
+		await say(world, next.session, "Go on");
+		const said = await saidIn(world, thread, (text) => text.includes("In blue now."), "the thread");
+		assert.match(said, /In blue\./);
+		assert.equal((await folderIn(next, "ready")).folder, folder.folder);
 	});
 
 	it("say to the coordinator why no folder could be made, and try again when told", async () => {
@@ -373,6 +428,20 @@ describe("a thread's folder once it is archived", () => {
 		assert.equal(await there(folder.folder), false);
 	});
 
+	it("goes with a workspace deleted while it is made ready", async () => {
+		const model = await modelAnswering(world, ["Written."]);
+		const tea = await coordinatorAnswering(world, [script(`return await ${start("Green", model)};`), "Started."], {
+			folder: repo.root,
+		});
+		await setWork(tea, { setup: "sleep 3" });
+		await say(world, tea.session, "Write it");
+		const { folder } = await folderIn(tea, "preparing");
+		while (!(await there(join(folder, "tea.md")))) await new Promise((done) => setTimeout(done, 100));
+		await moving(world, world.pi, (at, ctx) => at.removeWorkspace({ workspace: tea.place }, ctx));
+		await allGone();
+		assert.equal(await there(folder), false);
+	});
+
 	it("goes with a thread deleted for good, and with the whole workspace", async () => {
 		const { tea, thread, folder } = await oneThread([]);
 		await moving(world, tea.place, (at, ctx) => at.removeWorkspace({ workspace: thread }, ctx));
@@ -448,5 +517,9 @@ describe("how threads work on code", () => {
 		await archive(tea, thread);
 		await folderIn(tea, "kept");
 		await foldersOf(world, ann, tea, (all) => all.length === 0, "nothing for Ann");
+		// Still for its person when far more was archived since than Pi lists at once.
+		for (let more = 0; more < 55; more++)
+			await archive(tea, await makePlace(world, tea.place, CoordinatedWorkspace.name, `Old ${more}`));
+		await folderIn(tea, "kept");
 	});
 });

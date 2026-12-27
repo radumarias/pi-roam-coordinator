@@ -32,10 +32,11 @@ import { FIRST_WORK } from "./work.ts";
 /**
  * A thread's folder as stored. `session` is `""` until its session is made; `place` and `machine` where that works,
  * `root` the people's own copy, `inside` where in it the thread works (`""`: at its top), `base` what the branch began
- * at (`""` until it did), `on` the branch it was on last where that is another (`""`: `branch`). `added`: git made the
+ * at (`""` until it did), `on` the branch it was on last: `branch`, or another it went on to. `added`: git made the
  * folder whole; `prepared`: the set-up command had its turn. `archived` and `private`: how the thread was when last
- * looked at, `deleted`: it is for good. `texts` is what the thread is still to hear, `sent` how much it heard before, `news` what it is told before
- * its next command; `why` the reason in state `kept` or `failed`, `at` when the state last changed.
+ * looked at, `deleted`: it is for good. `texts` is what the thread is still to hear, to be said once it can be where it
+ * is `due`, else once there is more; `sent` how much it heard before, `news` what it is to know of its folder; `why`
+ * the reason in state `kept` or `failed`, `at` when the state last changed.
  */
 export const StoredFolder = obj({
 	id: str(),
@@ -58,6 +59,7 @@ export const StoredFolder = obj({
 	added: bool(),
 	on: str(),
 	news: str(),
+	due: bool(),
 	texts: arr(str()),
 	sent: int(),
 	at: EpochMs,
@@ -71,6 +73,21 @@ const StoredWork = obj({ coordinator: CoordinatorId, base: str(), prefix: str(),
 
 const One = obj({ id: str() });
 const Of = obj({ coordinator: CoordinatorId });
+
+/** What may change of a folder with its state or without. */
+const FOLDER_CHANGES = {
+	base: opt(str()),
+	why: opt(str()),
+	prepared: opt(bool()),
+	archived: opt(bool()),
+	private: opt(bool()),
+	deleted: opt(bool()),
+	added: opt(bool()),
+	on: opt(str()),
+	news: opt(str()),
+	due: opt(bool()),
+	at: opt(EpochMs),
+};
 
 export const WorkStore = coordinatorPlugin.local("work", {
 	version: 1,
@@ -89,36 +106,15 @@ export const WorkStore = coordinatorPlugin.local("work", {
 		add: method(StoredFolder, nul()),
 		/** Its session was made: what that is to hear, once the folder is ready. */
 		begin: method(obj({ id: str(), session: str(), text: str() }), nul()),
-		change: method(
-			obj({
-				id: str(),
-				base: opt(str()),
-				why: opt(str()),
-				prepared: opt(bool()),
-				private: opt(bool()),
-				added: opt(bool()),
-				on: opt(str()),
-				news: opt(str()),
-			}),
-			nul(),
-		),
+		change: method(obj({ id: str(), ...FOLDER_CHANGES }), nul()),
 		/** Changes the state from the one seen, with what goes with it; `false` where it is another by now. */
-		move: method(
-			obj({
-				id: str(),
-				from: FolderState,
-				to: FolderState,
-				why: opt(str()),
-				archived: opt(bool()),
-				deleted: opt(bool()),
-				at: opt(EpochMs),
-			}),
-			bool(),
-		),
-		/** Adds what the thread is to hear once its folder is ready, and has that seen to. */
-		say: method(obj({ id: str(), text: str() }), nul()),
-		/** The first `count` were said; `true` when that was all: the thread is ready. */
+		move: method(obj({ id: str(), from: FolderState, to: FolderState, ...FOLDER_CHANGES }), bool()),
+		/** Adds what the thread is to hear, from the coordinator it is under now, and has its folder seen to first. */
+		say: method(obj({ id: str(), text: str(), coordinator: CoordinatorId, place: WorkspaceId }), nul()),
+		/** The first `count` were said, with `news` if any were; `true` when nothing more is due: the thread is ready. */
 		said: method(obj({ id: str(), count: int() }), bool()),
+		/** What waits is not to be said until there is more; `true` where something was. */
+		callOff: method(One, bool()),
 		drop: method(One, nul()),
 		/** A session is deleted for good, and with it what is known of a folder that is gone too. */
 		forget: method(obj({ session: str() }), nul()),
@@ -161,6 +157,7 @@ const Folders = coordinatorPlugin.table("work-folders", {
 		added: bool(),
 		on: str(),
 		news: str(),
+		due: bool(),
 		texts: json(arr(str()), { version: 1 }),
 		sent: int(),
 		at: EpochMs,
@@ -177,7 +174,7 @@ const Settings = coordinatorPlugin.table("work-settings", {
 });
 
 /** The states of folders there may be something to do about: all but `gone`. */
-const STANDING: readonly FolderState[] = ["making", "preparing", "ready", "failed", "stopped", "removing", "kept"];
+const STANDING: readonly FolderState[] = ["making", "preparing", "ready", "failed", "removing", "kept"];
 
 /** Serves `WorkStore` on `host`. */
 export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
@@ -226,7 +223,7 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			begin: ({ id, session, text }, ctx) =>
 				self.tx(async (tx) => {
-					tx.update(folders, { id }, { session, texts: [text], state: "preparing" });
+					tx.update(folders, { id }, { session, texts: [text], due: true, state: "preparing" });
 					return null;
 				}, ctx),
 			change: ({ id, ...changes }, ctx) =>
@@ -240,11 +237,15 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.update(folders, { id }, { state: to, ...changes });
 					return true;
 				}, ctx),
-			say: ({ id, text }, ctx) =>
+			say: ({ id, text, ...at }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(folders, { id });
 					if (row !== undefined)
-						tx.update(folders, { id }, { texts: [...row.texts, text], state: "preparing", why: "" });
+						tx.update(
+							folders,
+							{ id },
+							{ ...at, texts: [...row.texts, text], due: true, state: "preparing", why: "" },
+						);
 					return null;
 				}, ctx),
 			said: ({ id, count }, ctx) =>
@@ -252,10 +253,17 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					const row = await tx.get(folders, { id });
 					if (row === undefined) return true;
 					const texts = row.texts.slice(count);
-					const done = texts.length === 0;
-					const state = done && row.state === "preparing" ? "ready" : row.state;
-					tx.update(folders, { id }, { texts, sent: row.sent + count, state });
-					return done;
+					const due = row.due && texts.length > 0;
+					const state = !due && row.state === "preparing" ? "ready" : row.state;
+					const news = count === 0 ? row.news : "";
+					tx.update(folders, { id }, { texts, due, news, sent: row.sent + count, state });
+					return !due;
+				}, ctx),
+			callOff: ({ id }, ctx) =>
+				self.tx(async (tx) => {
+					if ((await tx.get(folders, { id }))?.due !== true) return false;
+					tx.update(folders, { id }, { due: false });
+					return true;
 				}, ctx),
 			drop: (key, ctx) =>
 				self.tx(async (tx) => {

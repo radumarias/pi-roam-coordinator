@@ -36,6 +36,7 @@ import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, noteTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
+import { needsFolder } from "./work.ts";
 
 type HeldCoordinator = HeldThing<typeof CoordinatorKind>;
 
@@ -47,9 +48,6 @@ const COORDINATORS = {
 
 /** The tool that asks a person something. */
 const ASK = agentTool(Workspace.name, "ask");
-
-/** The tool that runs a script: the calls it makes are looked at one by one. */
-const SCRIPT = "codemode";
 
 /** The most questions remembered whole: those of the run under way; the history keeps the start of older ones. */
 const QUESTIONS_MAX = 50;
@@ -175,13 +173,12 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 
 /**
  * Has a thread's own folder there before a tool works in it: it may have been taken away since the last run. A tool that
- * can't have it is refused with why. Roam's own tools and scripts' calls of them need none: a thread without its folder
- * can still say so and ask.
+ * can't have it is refused with why; those that need none aren't, so its thread can still say so and ask.
  */
 function readying(held: HeldCoordinator, folder: { ready?: Promise<string> }): Hook {
 	return hook(ToolTask, {
 		beforeTool: async ({ name }, _api, context) => {
-			if (name === SCRIPT || name.includes("__")) return undefined;
+			if (!needsFolder(name)) return undefined;
 			folder.ready ??= chord(
 				async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ready({}, ctx),
 				context,

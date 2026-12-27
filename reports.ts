@@ -274,7 +274,11 @@ async function told(run: Run, row: StoredThread | undefined, root: Ctx<PiRoamPri
 	// Work, or a person's words in a thread that waited for an answer: they answer it, with or without its card. One that
 	// ends with a question waits for a person, in their list; the coordinator hears of it with the answer.
 	const worth = run.work || (row?.asking === true && run.said.some(({ kind }) => kind === "wrote"));
-	const asks = run.asks.some(({ request }) => !settled.has(request));
+	const outcomes = await Promise.all(
+		run.asks.filter(({ request }) => !settled.has(request)).map(({ request }) => outcomeOf(request, root)),
+	);
+	// One it took back itself waits for nobody, though its end may be recorded only later.
+	const asks = outcomes.some(({ kind }) => kind !== "closed");
 	if (worth && !asks) {
 		reports.push({
 			run: run.run,

@@ -4,7 +4,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { epochOf } from "@earendil-works/pi-roam/v1";
-import { branchFor, folderText, isDue, isRefText, MAKING_MS, QUIET_FOLDER_MS, RETRY_MS } from "../work.ts";
+import {
+	branchFor,
+	folderText,
+	isDue,
+	isRefText,
+	MAKING_MS,
+	needsFolder,
+	QUIET_FOLDER_MS,
+	RETRY_MS,
+	setupText,
+} from "../work.ts";
 
 describe("a thread's branch name", () => {
 	it("is its title in a few plain letters, with an id", () => {
@@ -80,10 +90,9 @@ describe("when a folder goes", () => {
 		assert.equal(isDue({ state: "removing", at: at(0) }, undefined, now), true);
 	});
 
-	it("is with its thread archived too where it was never made, or called off", () => {
+	it("is with its thread archived too where it was never made", () => {
 		assert.equal(isDue({ state: "failed", at: at(0) }, undefined, now), true);
-		assert.equal(isDue({ state: "stopped", at: at(0) }, undefined, now), true);
-		assert.equal(isDue({ state: "stopped", at: at(0) }, { ...live, resolved: false }, now), false);
+		assert.equal(isDue({ state: "failed", at: at(0) }, { ...live, resolved: false }, now), false);
 	});
 
 	it("is when its session was never made, but not while that may still come", () => {
@@ -92,11 +101,19 @@ describe("when a folder goes", () => {
 	});
 });
 
+describe("a tool", () => {
+	it("needs the folder unless it is Roam's own: a script, an agent's tool, a subagent's answer", () => {
+		for (const name of ["bash", "read", "edit"]) assert.equal(needsFolder(name), true, name);
+		for (const name of ["codemode", "pi__things__workspace__ask", "reply"])
+			assert.equal(needsFolder(name), false, name);
+	});
+});
+
 describe("what a thread is told of its folder", () => {
 	const row = { folder: "/home/ann/x/green", root: "/home/ann/tea", branch: "thread/green-1", base: "origin/main" };
 
 	it("names its folder, its branch and where that began", () => {
-		const text = folderText(row, { stale: false, setup: undefined, back: false, instead: "" });
+		const text = folderText(row, { stale: false, back: false, instead: "" });
 		assert.match(text, /\/home\/ann\/x\/green/);
 		assert.match(text, /thread\/green-1/);
 		assert.match(text, /origin\/main/);
@@ -105,31 +122,20 @@ describe("what a thread is told of its folder", () => {
 	});
 
 	it("says that the base may be old, and how the set-up command ended", () => {
-		const text = folderText(row, {
-			stale: true,
-			setup: { code: 1, out: "npm: no network" },
-			back: false,
-			instead: "",
-		});
-		assert.match(text, /may be out of date/);
+		assert.match(folderText(row, { stale: true, back: false, instead: "" }), /may be out of date/);
+		const text = setupText({ code: 1, out: "npm: no network" });
 		assert.match(text, /failed \(exit code 1\)/);
 		assert.match(text, /npm: no network/);
-		assert.match(
-			folderText(row, { stale: false, setup: { code: 0, out: "" }, back: false, instead: "" }),
-			/ran without an error/,
-		);
-		assert.match(
-			folderText(row, { stale: false, setup: { code: -1, out: "" }, back: false, instead: "" }),
-			/did not finish/,
-		);
+		assert.match(setupText({ code: 0, out: "" }), /ran without an error/);
+		assert.match(setupText({ code: -1, out: "" }), /did not finish/);
 	});
 
 	it("says that it was made anew for a thread that goes on", () => {
-		assert.match(folderText(row, { stale: false, setup: undefined, back: true, instead: "" }), /made anew/);
+		assert.match(folderText(row, { stale: false, back: true, instead: "" }), /made anew/);
 	});
 
 	it("says so when its branch was taken and it is on a new one", () => {
-		const text = folderText(row, { stale: false, setup: undefined, back: true, instead: "thread/green-0" });
+		const text = folderText(row, { stale: false, back: true, instead: "thread/green-0" });
 		assert.match(text, /thread\/green-0 is checked out in another folder/);
 	});
 });

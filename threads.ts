@@ -29,7 +29,7 @@ import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
 import { isHome, type Known, type Own, ownOf, placed, rowsOf, sessionsAt, standing } from "./standing.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
-import { branchOf, folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
+import { folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
 
 /** What acting for a Coordinator needs: it, the server's host and who calls. */
 export type Acting = Known &
@@ -138,7 +138,7 @@ export function tell(
 			const folder = await folderOf(work, thread, root);
 			if (folder !== undefined && mustPrepare(folder)) {
 				await store.setThread({ coordinator, session: thread, resolved: false, line: lineOf(message) }, root);
-				await work.say({ id: folder.id, text: message }, root);
+				await work.say({ id: folder.id, text: message, coordinator, place: own.place }, root);
 				bell.ring();
 				return null;
 			}
@@ -176,8 +176,7 @@ export function stop(acting: Acting, thread: SessionId, ctx: Ctx<PiRoamPrincipal
 			await threadAt(own, thread, root);
 			const folder = await folderOf(acting.work, thread, root);
 			// Not begun: what it was to hear waits until it is told more.
-			const called =
-				folder !== undefined && (await acting.work.move({ id: folder.id, from: "preparing", to: "stopped" }, root));
+			const called = folder !== undefined && (await acting.work.callOff({ id: folder.id }, root));
 			if (called)
 				await acting.store.setThread({ coordinator: acting.coordinator, session: thread, givenAt: NO_TIME }, root);
 			const { stopped } = await (await root.get(SessionControl, { session: thread })).stop({}, root);
@@ -239,14 +238,14 @@ export function look(
 					const row = rows.get(session);
 					const folder = folders.get(session);
 					const works = folder?.state === "preparing" ? "preparing" : "working";
-					const rests =
-						folder?.state === "failed" || folder?.state === "stopped" ? folder.state : stateOf(summary);
+					const calledOff = folder !== undefined && folder.texts.length > 0 && !folder.due;
+					const rests = folder?.state === "failed" ? "failed" : calledOff ? "stopped" : stateOf(summary);
 					return {
 						thread: session,
 						name,
 						state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
 						line: row?.line ?? "",
-						...(folder === undefined ? {} : { branch: branchOf(folder) }),
+						...(folder === undefined ? {} : { branch: folder.on }),
 						resolved: row?.resolved ?? false,
 						startedBy: row?.started === true ? "coordinator" : "person",
 						lastActivityAt: touchedAt,

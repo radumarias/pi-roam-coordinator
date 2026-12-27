@@ -84,9 +84,9 @@ export async function fetched(run: Run, root: string, remote: string): Promise<b
 
 /**
  * What new branches begin at: `wanted`, the remote's before one here; with `""` the remote's default branch, else the
- * one checked out. Refused for a branch there isn't.
+ * one checked out. Refused for a branch there isn't, also on the remote by now, where that was `reached`.
  */
-export async function baseOf(run: Run, root: string, wanted: string): Promise<string> {
+export async function baseOf(run: Run, root: string, wanted: string, reached = true): Promise<string> {
 	const remote = await remoteOf(run, root, wanted);
 	if (wanted !== "") {
 		for (const [ref, name] of [
@@ -95,7 +95,8 @@ export async function baseOf(run: Run, root: string, wanted: string): Promise<st
 			[`refs/remotes/${wanted}`, wanted] as const,
 		])
 			if ((await commitOf(run, root, ref)) !== undefined) {
-				if (remote !== undefined && ref === `refs/remotes/${name}`) await stillThere(run, root, remote, name);
+				if (reached && remote !== undefined && ref === `refs/remotes/${name}`)
+					await stillThere(run, root, remote, name);
 				return name;
 			}
 		throw new Error(`there is no branch "${wanted}"`);
@@ -105,16 +106,25 @@ export async function baseOf(run: Run, root: string, wanted: string): Promise<st
 		for (const name of [head.code === 0 ? head.out.trim() : "", `${remote}/main`, `${remote}/master`])
 			if (name !== "" && (await commitOf(run, root, `refs/remotes/${name}`)) !== undefined) return name;
 	}
-	const here = await git(run, root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-	return here.code === 0 ? here.out.trim() : said(run, root, ["rev-parse", "HEAD"]);
+	return (await branchAt(run, root, root)) || said(run, root, ["rev-parse", "HEAD"]);
 }
 
-/** Whether `folder` is a working copy of the repository at `root`, not merely inside one around it. */
+/** What git says of a folder that is none of a repository's, or not there. */
+const NO_COPY = /not a git repository|cannot change to .*(No such file|Not a directory)/i;
+
+/**
+ * Whether `folder` is a working copy of the repository at `root`, not merely inside one around it. Throws git's words
+ * where that can't be told now: one taken for none would be made anew over what is in it.
+ */
 export async function isFolderOf(run: Run, root: string, folder: string): Promise<boolean> {
 	const asked = ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-prefix"];
-	const [own, its] = await Promise.all([git(run, root, asked), git(run, root, asked, folder)]);
+	const [own, its] = await Promise.all([said(run, root, asked), git(run, root, asked, folder)]);
+	if (its.code !== 0) {
+		if (its.code > 0 && NO_COPY.test(its.err)) return false;
+		throw new Error(wordsOf(its));
+	}
 	const [common, inside] = its.out.split("\n");
-	return own.code === 0 && its.code === 0 && inside === "" && common === own.out.split("\n")[0];
+	return inside === "" && common === own.split("\n")[0];
 }
 
 /** Refuses a branch `name` of `remote` that was deleted there: the copy here stays. Unknown, it passes. */
@@ -125,7 +135,7 @@ async function stillThere(run: Run, root: string, remote: string, name: string):
 }
 
 /** The branch checked out in `folder`; `""` for none, or where that isn't there. */
-export async function branchAt(run: Run, root: string, folder = root): Promise<string> {
+export async function branchAt(run: Run, root: string, folder: string): Promise<string> {
 	const { code, out } = await git(run, root, ["symbolic-ref", "--quiet", "--short", "HEAD"], folder);
 	return code === 0 ? out.trim() : "";
 }
@@ -158,20 +168,18 @@ export async function addFolder(run: Run, place: Place, partial: boolean): Promi
 		await said(run, root, ["worktree", "remove", ...(partial ? ["--force", "--force"] : []), folder]);
 	const add = (...how: readonly string[]) => git(run, root, ["worktree", "add", "--quiet", ...how]);
 	const isNew = async (name: string) => (await commitOf(run, root, `refs/heads/${name}`)) === undefined;
-	if (await isNew(branch)) {
-		const from = await commitAt(run, root, base);
-		const made = await add("--no-track", "-b", branch, folder, from ?? base);
+	const begun = async (name: string, from: string) => {
+		const made = await add("--no-track", "-b", name, folder, from);
 		if (made.code !== 0) throw new Error(wordsOf(made));
-		return branch;
-	}
+		return name;
+	};
+	if (await isNew(branch)) return begun(branch, (await commitAt(run, root, base)) ?? base);
 	const back = await add(folder, branch);
 	if (back.code === 0) return branch;
 	if (!/already (used by worktree|checked out)/.test(back.err)) throw new Error(wordsOf(back));
 	let next = 2;
 	while (!(await isNew(`${branch}-${next}`))) next++;
-	const made = await add("--no-track", "-b", `${branch}-${next}`, folder, `refs/heads/${branch}`);
-	if (made.code !== 0) throw new Error(wordsOf(made));
-	return `${branch}-${next}`;
+	return begun(`${branch}-${next}`, `refs/heads/${branch}`);
 }
 
 /**
@@ -183,38 +191,40 @@ const LOOSE =
 	'!d="$(git rev-parse --absolute-git-dir)/modules"; [ ! -d "$d" ] || find "$d" -type f -name config -exec sh -c ' +
 	`'for c; do g=\${c%/config}; [ ! -f "$g/HEAD" ] || ` +
 	`git --git-dir="$g" rev-list -n1 --all HEAD --not --remotes --tags || echo unknown; done' sh {} +`;
+const looseIn = (run: Run, root: string, folder: string) =>
+	run(["git", "-C", folder, "-c", `alias.loose=${LOOSE}`, "loose"], root);
+
+/**
+ * What a thread's folder holds that is nowhere else: `changed`, `commits`, or what git said where it couldn't tell;
+ * `undefined` for nothing.
+ */
+export async function heldIn(run: Run, { root, folder }: Place): Promise<string | undefined> {
+	if (!(await isFolderOf(run, root, folder))) return undefined;
+	const status = await git(run, root, ["status", "--porcelain", "--ignore-submodules=none"], folder);
+	if (status.code !== 0) return wordsOf(status);
+	if (status.out.trim() !== "") return "changed";
+	const none = ["rev-list", "-n1", "HEAD", "--not", "--branches", "--remotes", "--tags"];
+	const own = await git(run, root, none, folder);
+	const loose = own.code === 0 && own.out.trim() === "" ? await looseIn(run, root, folder) : own;
+	if (loose.code !== 0) return wordsOf(loose);
+	return loose.out.trim() === "" ? undefined : "commits";
+}
 
 /**
  * Removes a thread's folder unless it holds what is nowhere else (see the file's head); its branch goes along only when
- * the base has all its commits. Gives why it was kept: `changed`, `commits`, or what git said where it couldn't tell.
+ * the base has all its commits. Gives why it was kept, as `heldIn`.
  */
 export async function removeFolder(run: Run, place: Place): Promise<string | undefined> {
 	const { root, folder, branch } = place;
-	if (await isFolderOf(run, root, folder)) {
-		const status = await git(run, root, ["status", "--porcelain", "--ignore-submodules=none"], folder);
-		if (status.code !== 0) return wordsOf(status);
-		if (status.out.trim() !== "") return "changed";
-		const loose = await git(
-			run,
-			root,
-			["rev-list", "-n1", "HEAD", "--not", "--branches", "--remotes", "--tags"],
-			folder,
-		);
-		if (loose.code !== 0) return wordsOf(loose);
-		if (loose.out.trim() !== "") return "commits";
-	}
-	// Without force: git looks again itself, and refuses one it can't read.
+	const held = await heldIn(run, place);
+	if (held !== undefined) return held;
 	if (await isListed(run, place)) {
-		const removed = await git(run, root, ["worktree", "remove", folder]);
-		if (removed.code !== 0) {
-			if (!/containing submodules/.test(removed.err)) return wordsOf(removed);
-			// Git never removes these by itself.
-			const loose = await run(["git", "-C", folder, "-c", `alias.loose=${LOOSE}`, "loose"], root);
-			if (loose.code !== 0) return wordsOf(loose);
-			if (loose.out.trim() !== "") return "commits";
-			const forced = await git(run, root, ["worktree", "remove", "--force", folder]);
-			if (forced.code !== 0) return wordsOf(forced);
-		}
+		// Without force: git looks again itself, and refuses one it can't read.
+		let removed = await git(run, root, ["worktree", "remove", folder]);
+		// It never removes these without; they were looked through.
+		if (/containing submodules/.test(removed.err))
+			removed = await git(run, root, ["worktree", "remove", "--force", folder]);
+		if (removed.code !== 0) return wordsOf(removed);
 	}
 	// Its commits are elsewhere; git keeps one checked out in another folder.
 	if (await isMerged(run, place)) await git(run, root, ["branch", "--quiet", "-D", "--", branch]);

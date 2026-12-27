@@ -6,7 +6,17 @@ import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { addFolder, baseOf, branchAt, fetched, isFolderOf, remoteOf, removeFolder, repositoryOf } from "../git.ts";
+import {
+	addFolder,
+	baseOf,
+	branchAt,
+	fetched,
+	isFolderOf,
+	type Run,
+	remoteOf,
+	removeFolder,
+	repositoryOf,
+} from "../git.ts";
 import { commit, git, run, type TestRepo, testRepo } from "./repo.ts";
 
 let repo: TestRepo;
@@ -109,6 +119,8 @@ describe("the branch a thread starts from", () => {
 		await fetched(run, repo.root, "origin");
 		assert.equal(await baseOf(run, repo.root, ""), "origin/trunk");
 		await assert.rejects(baseOf(run, repo.root, "main"), /no branch "main" on origin any more/);
+		// Not asked of a remote that can't be reached now.
+		assert.equal(await baseOf(run, repo.root, "main", false), "origin/main");
 	});
 
 	it("is fetched from the remote it names", async () => {
@@ -168,6 +180,21 @@ describe("a thread's folder", () => {
 		assert.equal(await there(join(folder, "green.md")), true);
 	});
 
+	it("is not taken for none where git could not tell", async () => {
+		await add();
+		assert.equal(await isFolderOf(run, repo.root, folder), true);
+		assert.equal(await isFolderOf(run, repo.root, join(repo.root, "nowhere")), false);
+		assert.equal(await isFolderOf(run, repo.root, repo.origin), false);
+		const slow: Run = async (argv, cwd) =>
+			argv.includes(folder) ? { code: -1, out: "", err: "took too long" } : run(argv, cwd);
+		await assert.rejects(isFolderOf(slow, repo.root, folder), /took too long/);
+		assert.equal(
+			await removeFolder(slow, { root: repo.root, folder, branch, base: "origin/main" }).catch(() => "kept"),
+			"kept",
+		);
+		assert.equal(await there(folder), true);
+	});
+
 	it("is made also where the repository's hook for it fails", async () => {
 		const hooks = join(repo.root, ".git", "hooks");
 		await mkdir(hooks, { recursive: true });
@@ -193,7 +220,7 @@ describe("a thread's folder", () => {
 		await git(repo.root, "checkout", "-q", branch);
 		assert.equal(await add(), `${branch}-2`);
 		assert.equal(await there(join(folder, "green.md")), true);
-		assert.equal(await branchAt(run, folder), `${branch}-2`);
+		assert.equal(await branchAt(run, repo.root, folder), `${branch}-2`);
 	});
 
 	it("is not mistaken for a folder of another repository around it", async () => {
@@ -276,10 +303,10 @@ describe("removing a thread's folder", () => {
 	it("keeps a branch the thread left for another one", async () => {
 		await commit(folder, "green.md", "Green\n");
 		await git(folder, "checkout", "-qb", "better-name");
-		assert.equal(await branchAt(run, folder), "better-name");
+		assert.equal(await branchAt(run, folder, folder), "better-name");
 		assert.equal(await remove(), undefined);
 		assert.deepEqual(await branches(), ["better-name", "main", branch]);
-		assert.equal(await branchAt(run, folder), "");
+		assert.equal(await branchAt(run, folder, folder), "");
 	});
 
 	it("is done with one deleted by hand", async () => {

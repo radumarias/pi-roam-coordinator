@@ -376,6 +376,17 @@ describe("a report", () => {
 		assert.ok(heard.includes(`answered the thread's question "${question} [Yes / No]": Yes`), heard.slice(-3_000));
 	});
 
+	it("comes of a run that took its question back itself", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const both =
+			"const { request } = await tools.pi__things__workspace__ask({ question: 'Oak?', choices: ['Yes', 'No'] });\n" +
+			"return await tools.pi__things__workspace__withdraw({ request });";
+		const model = await modelAnswering(world, [script(both), "Planted the oak."]);
+		await giveTo(await newSession(world, tea.place, "Green tea", { model }));
+		const heard = await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
+		assert.match(heard, /Planted the oak\./);
+	});
+
 	it("says how to read a person's message too long to repeat, and the coordinator reads it whole", async () => {
 		const long = `Start ${"of a long list ".repeat(2_000)}but never delete anything ${"of a long list ".repeat(2_000)}end`;
 		const tea = await coordinatorAnswering(world, ["Heard."]);

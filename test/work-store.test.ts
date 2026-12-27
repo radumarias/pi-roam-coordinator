@@ -45,8 +45,9 @@ const FOLDER: StoredFolder = {
 	private: false,
 	deleted: false,
 	added: false,
-	on: "",
+	on: "thread/green-tea-1a2b3c4d",
 	news: "",
+	due: false,
 	texts: [],
 	sent: 0,
 	at: epochOf(1),
@@ -89,15 +90,36 @@ it("keeps what a thread is to hear until all of it was said, also what came mean
 		[(await row())!.session, (await row())!.texts, (await row())!.state],
 		[ids.session("t1"), ["Write it."], "preparing"],
 	);
-	await store.say({ id: FOLDER.id, text: "In blue." }, context);
+	await store.say({ id: FOLDER.id, text: "In blue.", coordinator: COORDINATOR, place: FOLDER.place }, context);
 	// Only one was said when it looked: the other came later, so it isn't done.
 	assert.equal(await store.said({ id: FOLDER.id, count: 1 }, context), false);
 	assert.deepEqual([(await row())!.texts, (await row())!.sent], [["In blue."], 1]);
 	assert.equal(await store.said({ id: FOLDER.id, count: 1 }, context), true);
 	assert.deepEqual([(await row())!.texts, (await row())!.sent, (await row())!.state], [[], 2, "ready"]);
-	// Nothing to say: ready, as for a person who writes there themselves.
-	assert.equal(await store.move({ id: FOLDER.id, from: "ready", to: "preparing" }, context), true);
+	// Nothing to say: ready, as for a person who writes there themselves; what it is to know of its folder waits.
+	await store.move({ id: FOLDER.id, from: "ready", to: "preparing", news: "Made anew." }, context);
 	assert.equal(await store.said({ id: FOLDER.id, count: 0 }, context), true);
+	assert.deepEqual([(await row())!.news, (await row())!.state], ["Made anew.", "ready"]);
+	const at = { coordinator: ids.thing("c2", CoordinatorKind), place: ids.workspace("p2") };
+	await store.say({ id: FOLDER.id, text: "Here now.", ...at }, context);
+	assert.deepEqual(
+		[(await row())!.coordinator, (await row())!.place, (await row())!.due],
+		[...Object.values(at), true],
+	);
+	assert.equal(await store.said({ id: FOLDER.id, count: 1 }, context), true);
+	assert.deepEqual([(await row())!.news, (await row())!.due], ["", false]);
+});
+
+it("keeps what was called off, unsaid, until there is more to say", async () => {
+	await store.add(FOLDER, context);
+	assert.equal(await store.callOff({ id: FOLDER.id }, context), false);
+	await store.begin({ id: FOLDER.id, session: ids.session("t1"), text: "Write it." }, context);
+	assert.equal(await store.callOff({ id: FOLDER.id }, context), true);
+	// The folder may be made ready all the same, for a person who goes on there.
+	assert.equal(await store.said({ id: FOLDER.id, count: 0 }, context), true);
+	assert.deepEqual([(await row())!.texts, (await row())!.state, (await row())!.due], [["Write it."], "ready", false]);
+	await store.say({ id: FOLDER.id, text: "In blue.", coordinator: COORDINATOR, place: FOLDER.place }, context);
+	assert.deepEqual([(await row())!.texts, (await row())!.due], [["Write it.", "In blue."], true]);
 });
 
 it("finds a thread's folder by its session and a Coordinator's by it, and changes a state only from the one seen", async () => {

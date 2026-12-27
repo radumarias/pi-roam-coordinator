@@ -122,7 +122,7 @@ const GIVEN_MS = 60_000;
 
 /**
  * The threads now, the rows on them, their own folders and which sessions count as working: a run under way, a
- * subagent's too, work just given, or a folder being made ready. A Private session is no thread; one counts only if
+ * subagent's too, work just given, or work that waits for its folder. A Private session is no thread; one counts only if
  * the coordinator started it: it knows of that one, and
  * making threads Private mustn't lift the limit. Of any other it would only learn, by being refused, that it is there.
  */
@@ -131,10 +131,11 @@ export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal
 	const sessions = live.map(({ session }) => session);
 	const [rows, folders] = await Promise.all([rowsOf(known, sessions, root), foldersOf(sessions, root)]);
 	const since = epochNow() - GIVEN_MS;
-	const works = (one: Live) =>
-		isBusy(one) ||
-		(rows.get(one.session)?.givenAt ?? NO_TIME) > since ||
-		folders.get(one.session)?.state === "preparing";
+	const waits = ({ session }: Live) => {
+		const folder = folders.get(session);
+		return folder?.state === "preparing" && folder.due;
+	};
+	const works = (one: Live) => isBusy(one) || (rows.get(one.session)?.givenAt ?? NO_TIME) > since || waits(one);
 	const counts = (one: Live) => !one.private || rows.get(one.session)?.started === true;
 	const working = new Set(live.filter((one) => counts(one) && works(one)).map(({ session }) => session));
 	return { threads: live.filter((one) => !one.private), rows, folders, working };

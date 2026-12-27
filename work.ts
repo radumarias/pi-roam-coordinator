@@ -41,15 +41,18 @@ export const MAKING_MS = 300_000;
 /** How often a folder kept for what is in it is looked at again. */
 export const RETRY_MS = 600_000;
 
-/**
- * Whether a thread's folder may go now, `at` when that was last looked at. `thread` is its session, none once that is
- * archived or deleted; `here`: still right below its workspace.
- */
+/** A folder's thread as it is now; `here`: still right below its workspace. */
+export type ThreadNow = {
+	readonly here: boolean;
+	readonly resolved: boolean;
+	readonly busy: boolean;
+	readonly touchedAt: EpochMs;
+};
+
+/** Whether a folder may go now, `at` when that was last looked at; no `thread`: that is archived or deleted. */
 export function isDue(
 	{ state, at }: { readonly state: FolderState; readonly at: EpochMs },
-	thread:
-		| { readonly here: boolean; readonly resolved: boolean; readonly busy: boolean; readonly touchedAt: EpochMs }
-		| undefined,
+	thread: ThreadNow | undefined,
 	now: number,
 ): boolean {
 	if (state === "preparing" || state === "gone") return false;
@@ -60,6 +63,14 @@ export function isDue(
 
 /** How the set-up command ended (-1: it didn't start or took too long) and the end of what it said. */
 export type SetUp = { readonly code: number; readonly out: string };
+
+/**
+ * Whether tool `name` may work in its thread's folder: all but Roam's own ones, a script's (each of its calls is asked
+ * about by itself) and the one a subagent answers with.
+ */
+export function needsFolder(name: string): boolean {
+	return name !== "codemode" && name !== "reply" && !name.includes("__");
+}
 
 /**
  * What a thread reads of its folder after its task; `stale`: the remote couldn't be reached;
@@ -74,12 +85,10 @@ export function folderText(
 	}: { readonly folder: string; readonly root: string; readonly branch: string; readonly base: string },
 	{
 		stale,
-		setup,
 		back,
 		instead,
 	}: {
 		readonly stale: boolean;
-		readonly setup: SetUp | undefined;
 		readonly back: boolean;
 		readonly instead: string;
 	},
@@ -99,13 +108,11 @@ export function folderText(
 
 - You are in it already. Work there and commit to that branch; other threads have folders of their own.
 - The people's own copy is ${root}: read there what you need, change nothing in it.
-- Commit before you finish: the folder is removed once this thread is resolved or archived, the branch stays.${taken}${old}${setupText(setup)}`;
+- Commit before you finish: the folder is removed once this thread is resolved or archived, the branch stays.${taken}${old}`;
 }
 
-/** How the set-up command went, for the thread. */
-function setupText(setup: SetUp | undefined): string {
-	if (setup === undefined) return "";
-	const { code, out } = setup;
+/** How the set-up command went, as it follows `folderText`. */
+export function setupText({ code, out }: SetUp): string {
 	if (code === 0) return "\n- The workspace's set-up command ran without an error.";
 	const how = code === -1 ? "did not finish" : `failed (exit code ${code})`;
 	const end = out.trim() === "" ? "" : ` The end of what it said:\n\n${out.trim().replace(/^/gm, "    ")}`;

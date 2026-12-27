@@ -181,9 +181,18 @@ export default defineFacet((host, self) => {
 						first: FOLDERS_MAX,
 					});
 					// The caller's own archive list: one made Private stays hidden there.
-					const { list: away } = self.get(ArchivedList, { workspace, screen: "coordinator-folders" });
+					const away = self.get(ArchivedList, { workspace, screen: "coordinator-folders" });
+					// It comes in pages: more while a folder's thread isn't among them.
+					const missing = self.derive([kept.value, away.list], ([{ rows }, { rows: some, moreAfter }]) => {
+						const known = new Set<string>(some.map((row) => row.workspace));
+						const lacks = rows.some((row) => row.archived && !row.deleted && !known.has(row.session));
+						return moreAfter && lacks ? some.length : 0;
+					});
+					self.on(missing, async ({ value }, ctx) => {
+						if (value > 0) await away.more(ctx);
+					});
 					return self.derive(
-						[theRow(), kept.value, seenSessions(), away],
+						[theRow(), kept.value, seenSessions(), away.list],
 						([own, { rows, moreAfter }, here, archived]) => {
 							const back = new Set<string>(archived.rows.map((row) => row.workspace));
 							return {

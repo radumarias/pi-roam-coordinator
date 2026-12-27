@@ -8,6 +8,7 @@ import {
 	type Ctx,
 	eq,
 	type FacetHost,
+	gt,
 	int,
 	json,
 	method,
@@ -156,9 +157,17 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				{ of: (args: { coordinator: CoordinatorId }) => inOrder(args) },
 			),
 			waiting: async (_args, ctx) => {
-				const found = new Set<CoordinatorId>();
-				for await (const { coordinator } of queue.rows(query(Queue), ctx)) found.add(coordinator);
-				return [...found];
+				// Index `by_coordinator`, one row of each: the texts of all may be long.
+				const found: CoordinatorId[] = [];
+				for (;;) {
+					const last = found.at(-1);
+					const next = query(Queue)
+						.where((row) => (last === undefined ? ne(row.id, "") : gt(row.coordinator, last)))
+						.orderBy((row) => row.coordinator);
+					const [one] = (await queue.page(next, 1, ctx)).items;
+					if (one === undefined) return found;
+					found.push(one.coordinator);
+				}
 			},
 			add: ({ id, coordinator, thread, ...task }, ctx) =>
 				self.tx(async (tx) => {

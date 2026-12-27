@@ -225,6 +225,24 @@ describe("work beyond the limit", () => {
 		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "all"), /could not start/);
 	});
 
+	it("starts in the place of a thread that was resolved while its folder was made ready", async () => {
+		const repo = await testRepo(world.t.home);
+		const model = await modelAnswering(world, ["Done."]);
+		const tea = await coordinatorAnswering(world, ["Heard."], { folder: repo.root });
+		await limitTo(world, tea, 1);
+		const setup = `while [ ! -e '${join(world.t.home, "go")}' ]; do sleep 0.1; done`;
+		await coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setWork({ setup }, ctx));
+		const start = (title: string) =>
+			coordinatingAs(world, tea, (ref, ctx) => ref.start({ title, brief: `Do ${title}`, model }, ctx));
+		const { thread } = await start("One");
+		assert.equal((await start("Two")).queued?.before, 0);
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.setResolved({ thread: thread!, resolved: true }, ctx),
+		);
+		await open("go");
+		await saidIn(world, (await threads(tea, 2)).get("Two")!, (text) => text.includes("Done."), "the second's work");
+	});
+
 	it("waits with the coordinator that told it: one who has the thread now tells it itself", async () => {
 		const slow = await modelAnswering(world, [waitFor("go"), "Slow done."]);
 		const model = await modelAnswering(world, ["Hello.", "In blue then."]);

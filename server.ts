@@ -237,7 +237,12 @@ export default defineFacet((host, self) => {
 					next.ring();
 					return null;
 				},
-				setResolved: (args, ctx) => resolve(acting, args, ctx),
+				setResolved: async (args, ctx) => {
+					await resolve(acting, args, ctx);
+					// One resolved before it began leaves its place.
+					next.ring();
+					return null;
+				},
 				start: (args, ctx) => start(acting, args, ctx),
 				tell: (args, ctx) => tell(acting, args, ctx),
 				stop: ({ thread }, ctx) => stop(acting, thread, ctx),

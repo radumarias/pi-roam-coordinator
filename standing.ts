@@ -134,11 +134,15 @@ export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal
 	const sessions = live.map(({ session }) => session);
 	const [rows, folders] = await Promise.all([rowsOf(known, sessions, root), foldersOf(sessions, root)]);
 	const since = epochNow() - GIVEN_MS;
+	const isResolved = ({ session }: Live) => rows.get(session)?.resolved === true;
 	const waits = (one: Live) => {
 		const folder = folders.get(one.session);
-		return folder?.due === true && (folder.state === "preparing" || (folder.state === "ready" && !one.private));
+		// Ready, it is told its work, unless someone made it Private or resolved it meanwhile.
+		const isTold = !one.private && !isResolved(one);
+		return folder?.due === true && (folder.state === "preparing" || (folder.state === "ready" && isTold));
 	};
-	const works = (one: Live) => isBusy(one) || (rows.get(one.session)?.givenAt ?? NO_TIME) > since || waits(one);
+	const works = (one: Live) =>
+		isBusy(one) || (!isResolved(one) && (rows.get(one.session)?.givenAt ?? NO_TIME) > since) || waits(one);
 	const counts = (one: Live) => !one.private || rows.get(one.session)?.started === true;
 	const working = new Set(live.filter((one) => counts(one) && works(one)).map(({ session }) => session));
 	return { threads: live.filter((one) => !one.private), rows, folders, working };

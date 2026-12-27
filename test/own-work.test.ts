@@ -10,7 +10,7 @@ it("runs no commands and changes no files, and is told what to call instead", ()
 	const typing = ["open", "send"].map((verb) => `pi__terminals__tools__${verb}`);
 	for (const name of ["bash", "write", "edit", ...typing])
 		assert.match(heldBack(name, true)!, new RegExp(toolName("start")), name);
-	assert.match(heldBack("bash", true)!, /lookup[^.]*code: false/);
+	assert.match(heldBack("bash", true)!, /look something up\? A subagent/);
 	const other = ["read", "codemode", "pi__terminals__tools__read", "pi__things__workspace__ask", toolName("start")];
 	for (const name of other) assert.equal(heldBack(name, true), undefined, name);
 });

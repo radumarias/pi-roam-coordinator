@@ -166,6 +166,11 @@ describe("a coordinated workspace", () => {
 		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
 		const thread = await newSession(world, tea.place, "Green tea");
 		const tell = script(`return await ${TOOLS}tell({ thread: ${JSON.stringify(thread)}, message: "Go on" });`);
+		// It tried and failed, its worker still up.
+		await say(world, thread, "Write it");
+		await steering(world, world.owner, thread, ({ agent }, ctx) =>
+			until(agent.conversations, ({ rows }) => rows[0]?.run.kind === "failed", within("its failure", ctx)),
+		);
 		const model = await modelAnswering(world, [tell, "Told.", "Written.", "Heard."]);
 		await steering(world, world.owner, tea.session, ({ agent }, ctx) =>
 			withTicks(agent, "configure")!.setModel({ conversation: agent.main.value!, model }, ctx),

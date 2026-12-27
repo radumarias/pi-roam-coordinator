@@ -25,7 +25,7 @@ import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roa
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
 import { MAKER } from "./maker.ts";
-import { giveModel, modelToName } from "./models.ts";
+import { giveModel, modelFor } from "./models.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredQueued, Task } from "./queue-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, wait, waiting } from "./room.ts";
@@ -140,7 +140,7 @@ export async function make(
 ): Promise<{ readonly thread: SessionId; readonly folder: string; readonly branch?: string }> {
 	const { work, bell } = acting;
 	const plan = code ? await planned(acting, own, title, root) : undefined;
-	const on = model ?? (await modelToName(own, root));
+	const on = model ?? (await modelFor(own, root));
 	const input = {
 		// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
 		shared: true,

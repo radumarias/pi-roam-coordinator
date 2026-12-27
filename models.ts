@@ -29,16 +29,15 @@ async function agentOf(session: SessionId, root: Root) {
 	return { agent, model: chosen ?? agent.model.value };
 }
 
-/** The model to name for a new thread: the coordinator's where the workspace has none set, else `null`, for none. */
-export async function modelToName({ place, session }: Own, root: Root): Promise<ModelChoice | null> {
-	if ((await nearestDefaults(place, root)).model !== null) return null;
-	return (await agentOf(session, root))?.model ?? null;
+/** What a thread works with where nobody named a model: what its workspace has set, else the coordinator's own. */
+export async function modelFor({ place, session }: Own, root: Root): Promise<ModelChoice | null> {
+	return (await nearestDefaults(place, root)).model ?? (await agentOf(session, root))?.model ?? null;
 }
 
 /** Gives a thread that began without a model the one a new thread would have by now. */
 export async function giveModel(own: Own, thread: SessionId, root: Root): Promise<void> {
 	const held = await agentOf(thread, root);
 	if (held === undefined || held.model !== null) return;
-	const model = (await nearestDefaults(own.place, root)).model ?? (await agentOf(own.session, root))?.model ?? null;
+	const model = await modelFor(own, root);
 	if (model !== null) await withTicks(held.agent, "configure")?.setModel({ model }, root);
 }

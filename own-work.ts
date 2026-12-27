@@ -11,15 +11,17 @@ const CHANGING: readonly string[] = ["write", "edit"];
 /** Those that type into a shell: Roam exports no name of the terminal tools' kind. */
 const RUNNING: readonly string[] = ["bash", ...["open", "send"].map((verb) => agentTool("pi.terminals.tools", verb))];
 
-const HAND_ON =
-	"You are the coordinator: you run no commands and change no files, however small the task. Nothing was done. Hand it " +
-	`to a thread now with ${toolName("start")}, or with ${toolName("tell")} to the one already on it.`;
-const LOOKUP = " A mere lookup, too: say `code: false` for that.";
+const NOT_YOU =
+	"You are the coordinator: you run no commands and change no files, however small the task. Nothing was done. ";
+const HAND_ON = `${NOT_YOU}Hand it to a thread now with ${toolName("start")}, or with ${toolName("tell")} to the one already on it.`;
+const HAND_ON_COMMAND =
+	`${NOT_YOU}Is it work? Hand it to a thread now with ${toolName("start")}, or with ${toolName("tell")} to the one ` +
+	"already on it. Only to look something up? A subagent of yours may, or a thread with `code: false`.";
 const NOT_HERE =
 	"You help a coordinator, which changes no files, and neither do you. Nothing was done. Answer that a thread must do it.";
 
 /** Why the coordinator's agent, or a subagent of its, may not call tool `name`; `undefined` where it may. */
 export function heldBack(name: string, isMain: boolean): string | undefined {
 	if (CHANGING.includes(name)) return isMain ? HAND_ON : NOT_HERE;
-	return isMain && RUNNING.includes(name) ? HAND_ON + LOOKUP : undefined;
+	return isMain && RUNNING.includes(name) ? HAND_ON_COMMAND : undefined;
 }

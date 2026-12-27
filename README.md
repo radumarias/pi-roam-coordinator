@@ -32,7 +32,8 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 - **A coordinator** is a place. It holds the coordinator's own session, the chat, and its threads: ordinary sessions
   right beside it. So a thread can be opened, written to (also while it works), stopped, given another model or machine,
   renamed, moved, shared and archived as any session. You can start one yourself; the coordinator knows of it.
-  The coordinator itself answers questions and reads files; it can't run commands or change files, which are a thread's.
+  The coordinator itself answers questions and reads files; it can't run commands or change files, which
+  are a thread's. A subagent of its may run commands to look something up.
 - **Threads** is the list, by what each needs from you: ready for review (its pull request is open), waiting for you (it
   asks you something, or it failed), working, landing (its pull request merges by itself), new for you, idle, and
   resolved (marked so by you or the coordinator, its pull request merged, or quiet for a week). A row says in a sentence
@@ -129,7 +130,8 @@ someone the chat's session alone was shared with. Their role in the place decide
 - A thread's own folder is no sandbox: it keeps threads apart, but an agent can still change files elsewhere.
 - It sends no notifications, and tells no thread of failed checks, conflicts or review comments: tell it
   yourself.
-- What the coordinator and the threads do well depends on the model: they are told how to work, not made to.
+- What the coordinator and the threads do well depends on the model: they are told how to work, not made to. Only the
+  coordinator's own commands and changes to files are refused.
 - Only a run whose end the plugin saw is reported. What a thread did while the plugin was off, or in another place, isn't
   pieced together: within about a minute the coordinator gets one line saying when it missed something, and is told to
   read the thread before acting on it. A thread it never heard of gets no such line; `look` lists it.

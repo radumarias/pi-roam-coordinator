@@ -17,7 +17,6 @@ import {
 	ne,
 	nul,
 	obj,
-	opt,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -31,7 +30,8 @@ import { coordinatorPlugin } from "./plugin.ts";
 
 /**
  * A thread's pull request as stored, by its folder's id: `number` 0 while none is known, `head` the branch it is of,
- * `next` when to ask about it (`NO_TIME`: not until its thread did more).
+ * `next` when to ask about it (`NO_TIME`: not until its thread did more), `trouble` what is in the way of that (`""`:
+ * nothing), `settledAt` when its thread was done with, this one being merged (`NO_TIME`: it wasn't).
  */
 const StoredPull = obj({
 	id: str(),
@@ -39,14 +39,16 @@ const StoredPull = obj({
 	next: EpochMs,
 	session: SessionId,
 	head: str(),
+	trouble: str(),
+	settledAt: EpochMs,
 	...PullFacts,
 });
 
 /** A thread's pull request as stored (see `StoredPull`). */
 export type StoredPull = Static<typeof StoredPull>;
 
-/** Whether pull requests start as drafts, and what keeps `gh` from answering (see `WorkShown`). */
-const StoredPullSettings = obj({ coordinator: CoordinatorId, drafts: bool(), trouble: str() });
+/** Whether pull requests start as drafts (see `WorkShown`). */
+const StoredPullSettings = obj({ coordinator: CoordinatorId, drafts: bool() });
 
 const One = obj({ id: str() });
 const Of = obj({ coordinator: CoordinatorId });
@@ -60,6 +62,8 @@ export const PullStore = coordinatorPlugin.local("pulls", {
 			of: Of,
 			/** Those of some threads. */
 			ofSessions: obj({ sessions: arr(str()) }),
+			/** A Coordinator's threads' there is trouble with. */
+			troubled: Of,
 			/** All to be asked about, the first due first. */
 			due: obj({}),
 		}),
@@ -74,13 +78,13 @@ export const PullStore = coordinatorPlugin.local("pulls", {
 			obj({ id: str(), asked: EpochMs, pull: union([obj(PullFacts), nul()]), head: str(), next: EpochMs }),
 			bool(),
 		),
-		/** Its thread is done with, now that pull request `number` is merged: that is no news from now on. */
-		settle: method(obj({ id: str(), number: int(), asked: EpochMs }), nul()),
-		/** Nothing was heard: what is known stays, to be asked about at `next`. */
-		later: method(obj({ id: str(), asked: EpochMs, next: EpochMs }), nul()),
+		/** Its thread is done with `at`, now that pull request `number` is merged: that is no news from now on. */
+		settle: method(obj({ id: str(), number: int(), asked: EpochMs, at: EpochMs }), nul()),
+		/** Nothing was heard, for `trouble` where that is to be seen to: what is known stays, to be asked about at `next`. */
+		later: method(obj({ id: str(), asked: EpochMs, next: EpochMs, trouble: str() }), nul()),
 		drop: method(One, nul()),
 		forget: method(obj({ session: str() }), nul()),
-		set: method(obj({ coordinator: CoordinatorId, drafts: opt(bool()), trouble: opt(str()) }), nul()),
+		set: method(obj({ coordinator: CoordinatorId, drafts: bool() }), nul()),
 		clear: method(Of, nul()),
 	},
 });
@@ -93,6 +97,7 @@ const Pulls = coordinatorPlugin.table("pulls", {
 		session: SessionId,
 		next: EpochMs,
 		head: str(),
+		trouble: str(),
 		number: int(),
 		url: str(),
 		title: str(),
@@ -100,17 +105,18 @@ const Pulls = coordinatorPlugin.table("pulls", {
 		failed: int(),
 		/** The number of the merged one its thread is done with. */
 		settled: int(),
+		settledAt: EpochMs,
 	},
 	key: ["id"],
 	indexes: { by_next: ["next", "id"], by_coordinator: ["coordinator", "session", "id"], by_session: ["session"] },
 });
 
-/** What is set and wrong where nothing is. */
-export const NO_PULLS_SET = { drafts: false, trouble: "" };
+/** What is set where nothing is. */
+export const NO_PULLS_SET = { drafts: false };
 
 const Settings = coordinatorPlugin.table("pull-settings", {
 	version: 1,
-	columns: { coordinator: CoordinatorId, drafts: bool(), trouble: str() },
+	columns: { coordinator: CoordinatorId, drafts: bool() },
 	key: ["coordinator"],
 	indexes: {},
 });
@@ -130,7 +136,13 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 			pulls: self.queries(
 				pulls,
 				// Cast: written by `answered` alone, whose schema checked it.
-				{ map: ({ settled: _settled, ...row }) => ({ ...row, state: row.state as PullState }) },
+				{
+					map: ({ settled, settledAt, ...row }) => ({
+						...row,
+						state: row.state as PullState,
+						settledAt: settled === row.number ? settledAt : NO_TIME,
+					}),
+				},
 				{
 					// Index `by_coordinator`. A session's id begins with when it was made.
 					of: ({ coordinator }: { coordinator: CoordinatorId }) =>
@@ -142,6 +154,9 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 					ofSessions: ({ sessions }: { sessions: string[] }) =>
 						// Casts: ids compared as the text they are.
 						query(Pulls).where((row) => and(inArray(row.session, sessions as SessionId[]), ne(row.number, 0))),
+					// Index `by_coordinator`.
+					troubled: ({ coordinator }: { coordinator: CoordinatorId }) =>
+						query(Pulls).where((row) => and(eq(row.coordinator, coordinator), ne(row.trouble, ""))),
 					// Index `by_next`.
 					due: (_args: Record<never, never>) =>
 						query(Pulls)
@@ -161,7 +176,13 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 			),
 			ask: ({ id, coordinator, session, at }, ctx) =>
 				self.tx(async (tx) => {
-					const row = (await tx.get(pulls, { id })) ?? { id, ...NONE, settled: 0 };
+					const row = (await tx.get(pulls, { id })) ?? {
+						id,
+						...NONE,
+						trouble: "",
+						settled: 0,
+						settledAt: NO_TIME,
+					};
 					tx.put(pulls, { ...row, coordinator, session, next: at });
 					return null;
 				}, ctx),
@@ -172,19 +193,24 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 					const isMerged = pull?.state === "merged";
 					const isNews = isMerged && row.settled !== pull.number;
 					const facts = pull === null ? NONE : { ...pull, head };
-					tx.update(pulls, { id }, { ...facts, next: planned(row, asked, isMerged && !isNews ? NO_TIME : next) });
+					tx.update(
+						pulls,
+						{ id },
+						{ ...facts, trouble: "", next: planned(row, asked, isMerged && !isNews ? NO_TIME : next) },
+					);
 					return isNews;
 				}, ctx),
-			settle: ({ id, number, asked }, ctx) =>
+			settle: ({ id, number, asked, at }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(pulls, { id });
-					if (row !== undefined) tx.update(pulls, { id }, { settled: number, next: planned(row, asked, NO_TIME) });
+					if (row !== undefined)
+						tx.update(pulls, { id }, { settled: number, settledAt: at, next: planned(row, asked, NO_TIME) });
 					return null;
 				}, ctx),
-			later: ({ id, asked, next }, ctx) =>
+			later: ({ id, asked, next, trouble }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(pulls, { id });
-					if (row !== undefined) tx.update(pulls, { id }, { next: planned(row, asked, next) });
+					if (row !== undefined) tx.update(pulls, { id }, { trouble, next: planned(row, asked, next) });
 					return null;
 				}, ctx),
 			drop: (key, ctx) =>
@@ -197,10 +223,9 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.deleteWhere(pulls, (row) => eq(row.session, session as SessionId));
 					return null;
 				}, ctx),
-			set: ({ coordinator, ...changes }, ctx) =>
+			set: (row, ctx) =>
 				self.tx(async (tx) => {
-					const row = (await tx.get(settings, { coordinator })) ?? { coordinator, ...NO_PULLS_SET };
-					tx.put(settings, { ...row, ...changes });
+					tx.put(settings, row);
 					return null;
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>

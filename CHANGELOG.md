@@ -14,6 +14,8 @@
 ### Fixed
 
 - A thread waiting for a person's answer was at times reported as done, when Pi recorded its question a moment late.
+- The end of a thread's run was at times missed while the coordinator's session was starting, so the thread counted as
+  working for minutes.
 
 ### Changed
 

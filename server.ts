@@ -54,7 +54,7 @@ import { messages } from "./messages.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { PullStore, servePullStore } from "./pull-store.ts";
-import { askSoon, servePulls } from "./pulls.ts";
+import { servePulls } from "./pulls.ts";
 import { arrange, serveQueue } from "./queue.ts";
 import { QueueStore, serveQueueStore } from "./queue-store.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
@@ -64,7 +64,7 @@ import { CoordinatorStore, serveStore } from "./store.ts";
 import { answers, look, note, read, resolve, send, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
 import { serveWorkStore, WorkStore } from "./work-store.ts";
-import { ready, serveWork, setWork, shownFolders, shownWork } from "./worktrees.ts";
+import { askSoon, ready, serveWork, setWork, shownFolders, shownWork } from "./worktrees.ts";
 
 /** Which of the agents' tools are switched off, per thing. */
 const CoordinatorSwitches = coordinatorPlugin.thingValue(
@@ -200,8 +200,11 @@ export default defineFacet((host, self) => {
 				work: () => {
 					const kept = self.liveQuery(work.settings.one, { coordinator }, { first: 1 });
 					const pulls = self.liveQuery(pullStore.settings.one, { coordinator }, { first: 1 });
-					return self.derive([theRow(), kept, pulls], ([own, { rows }, { rows: set }]) =>
-						own === null ? null : shownWork(rows[0], set[0]),
+					const troubled = self.liveQuery(pullStore.pulls.troubled, { coordinator }, { first: 1 });
+					return self.derive(
+						[theRow(), kept, pulls, troubled],
+						([own, { rows }, { rows: set }, { rows: some }]) =>
+							own === null ? null : shownWork(rows[0], set[0], some[0]?.trouble),
 					);
 				},
 				folders: () => {
@@ -275,6 +278,8 @@ export default defineFacet((host, self) => {
 					await resolve(acting, args, ctx);
 					// One resolved before it began leaves its place.
 					next.ring();
+					// Done with, it wasn't asked about any more.
+					if (!args.resolved && (await host().root((root) => askSoon(args.thread, root), ctx))) pulls.ring();
 					return null;
 				},
 				start: (args, ctx) => start(acting, args, ctx),
@@ -296,7 +301,7 @@ export default defineFacet((host, self) => {
 					} finally {
 						next.ring();
 						// Also where the report couldn't be told, or the caller's worker stopped meanwhile.
-						const isAsked = await host().root((root) => askSoon(known, caller.session, root), BACKGROUND_CONTEXT);
+						const isAsked = await host().root((root) => askSoon(caller.session, root), BACKGROUND_CONTEXT);
 						if (isAsked) pulls.ring();
 					}
 					return null;

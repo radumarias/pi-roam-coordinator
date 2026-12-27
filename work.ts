@@ -47,7 +47,7 @@ export type ThreadNow = {
 	readonly resolved: boolean;
 	readonly busy: boolean;
 	readonly touchedAt: EpochMs;
-	/** Its pull request is merged: nobody is waited for. */
+	/** Its pull request was merged and nothing was said since: nobody is waited for. */
 	readonly merged?: boolean;
 };
 

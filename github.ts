@@ -125,11 +125,6 @@ export function pullsIn(ran: Ran, { owner, name }: Repository, count: number): r
 	throw new Error(`${owner}/${name}: ${trouble || "GitHub's answer could not be understood"}`);
 }
 
-/** Whether `trouble` is over now that `repository` was heard of: it is another one's, else. */
-export function isOver(trouble: string, { owner, name }: Repository): boolean {
-	return trouble === "missing" || trouble === "signedOut" || trouble.startsWith(`${owner}/${name}: `);
-}
-
 /** What `pullsIn` gives; `undefined` for no answer, or half of one. */
 function answerIn(said: string, count: number): readonly (Pull | null)[] | undefined {
 	let repository: Record<string, unknown> | null | undefined;

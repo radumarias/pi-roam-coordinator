@@ -90,7 +90,7 @@ it("says that one was merged until that was seen to, and asks no more of it", as
 		);
 	assert.equal(await merged(10, 70), true);
 	assert.equal(await merged(70, 130), true);
-	await store.settle({ id: "f1", number: 12, asked: at(130) }, context);
+	await store.settle({ id: "f1", number: 12, asked: at(130), at: at(1) }, context);
 	assert.deepEqual(await due(), []);
 	// Told more, its thread ran again: the same one is no news, another is.
 	await ask("f1", 200);
@@ -100,7 +100,7 @@ it("says that one was merged until that was seen to, and asks no more of it", as
 	assert.equal(await merged(300, 360, 13), true);
 	// It ran again while that was seen to.
 	await ask("f1", 310);
-	await store.settle({ id: "f1", number: 13, asked: at(360) }, context);
+	await store.settle({ id: "f1", number: 13, asked: at(360), at: at(1) }, context);
 	assert.deepEqual(await due(), [["f1", 310]]);
 });
 
@@ -110,7 +110,7 @@ it("asks again what was to be asked anew meanwhile, and later what got no answer
 	await ask("f1", 40);
 	await store.answered({ id: "f1", asked: at(70), pull: pull("open"), head: "green", next: at(370) }, context);
 	assert.deepEqual(await due(), [["f1", 40]]);
-	await store.later({ id: "f1", asked: at(40), next: at(340) }, context);
+	await store.later({ id: "f1", asked: at(40), next: at(340), trouble: "" }, context);
 	assert.deepEqual([await due(), await shown()], [[["f1", 340]], [["f1", 12, "open"]]]);
 	assert.equal(
 		await store.answered({ id: "gone", asked: at(1), pull: pull("merged"), head: "green", next: NO_TIME }, context),
@@ -132,8 +132,7 @@ it("forgets a thread's with it and a Coordinator's with that, and keeps what is 
 		["f3", 30],
 	]);
 	await store.set({ coordinator: COORDINATOR, drafts: true }, context);
-	await store.set({ coordinator: COORDINATOR, trouble: "missing" }, context);
-	assert.deepEqual(await settings(), { coordinator: COORDINATOR, drafts: true, trouble: "missing" });
+	assert.deepEqual(await settings(), { coordinator: COORDINATOR, drafts: true });
 	await store.clear({ coordinator: COORDINATOR }, context);
 	assert.deepEqual([await due(), await settings()], [[["f3", 30]], undefined]);
 });
@@ -147,4 +146,37 @@ it("shows the newest threads' first: a list cut off lacks the oldest", async () 
 		(await shown()).map(([id]) => id),
 		["f1", "f2", "f0"],
 	);
+});
+
+it("knows what is in the way of whom, until something is heard or its thread goes", async () => {
+	const trouble = async (coordinator = COORDINATOR) =>
+		(await store.pulls.troubled.page({ coordinator }, 9, context)).items.map((row) => [row.id, row.trouble]);
+	await ask("f1", 10);
+	await ask("f2", 10, T2);
+	const later = (id: string, asked: number, next: number, trouble: string) =>
+		store.later({ id, asked: at(asked), next: at(next), trouble }, context);
+	await later("f1", 10, 20, "missing");
+	await later("f2", 10, 20, "bob/tea: no");
+	assert.deepEqual(new Set((await trouble()).map(([id]) => id)), new Set(["f1", "f2"]));
+	await store.answered({ id: "f1", asked: at(20), pull: null, head: "", next: at(70) }, context);
+	assert.deepEqual(await trouble(), [["f2", "bob/tea: no"]]);
+	await ask("f2", 30, T2, OTHER);
+	assert.deepEqual([await trouble(), await trouble(OTHER)], [[], [["f2", "bob/tea: no"]]]);
+	await store.forget({ session: T2 }, context);
+	assert.deepEqual(await trouble(OTHER), []);
+});
+
+it("says when its thread was done with the merged one, and nothing of one before", async () => {
+	const settledAt = async () =>
+		(await store.pulls.ofSessions.page({ sessions: [T1] }, 1, context)).items[0]?.settledAt;
+	const answered = (state: Pull["state"], number: number) =>
+		store.answered({ id: "f1", asked: at(10), pull: pull(state, number), head: "green", next: at(10) }, context);
+	await ask("f1", 10);
+	await answered("merged", 12);
+	assert.equal(await settledAt(), NO_TIME);
+	await store.settle({ id: "f1", number: 12, asked: at(10), at: at(50) }, context);
+	assert.equal(await settledAt(), 50);
+	await ask("f1", 10);
+	await answered("open", 13);
+	assert.equal(await settledAt(), NO_TIME);
 });

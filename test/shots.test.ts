@@ -319,7 +319,7 @@ describe("the app", () => {
 				await store.ask({ id, coordinator, session, at: asked }, ctx);
 				const pull = { number, url: `https://github.com/ann/tea/pull/${number}`, title: name, ...states[name] };
 				await store.answered({ id, asked, pull, head: "", next: NO_TIME }, ctx);
-				await store.set({ coordinator, trouble: "signedOut" }, ctx);
+				await store.later({ id, asked, next: NO_TIME, trouble: "signedOut" }, ctx);
 			}, context);
 		}
 		const b = page.browser;

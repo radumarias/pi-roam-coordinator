@@ -78,15 +78,40 @@ export async function remoteOf(run: Run, root: string, wanted: string): Promise<
 	return named ?? (remotes.includes("origin") ? "origin" : remotes[0]);
 }
 
+/** A branch and where it is pushed: `remote` as set for it (`""`: none is), and its names there, its own first. */
+export type Pushed = { readonly name: string; readonly remote: string; readonly heads: readonly string[] };
+
+/** Where branches `names` are pushed, in their order, also ones that aren't here any more. */
+export async function pushedAs(run: Run, root: string, names: readonly string[]): Promise<readonly Pushed[]> {
+	const fields = ["refname", "push:remotename", "push:remoteref", "upstream:remoteref"];
+	const format = `--format=${fields.map((field) => `%(${field})`).join("%09")}`;
+	const { out } = await git(run, root, ["for-each-ref", format, ...names.map((name) => `refs/heads/${name}`)]);
+	const known = new Map(out.split("\n").map((line) => [line.split("\t")[0], line.split("\t").slice(1)]));
+	return names.map((name) => {
+		const [remote = "", ...refs] = known.get(`refs/heads/${name}`) ?? [];
+		// A pull request's own, `refs/pull/…`, is no branch.
+		const there = refs.flatMap((ref) => (ref.startsWith("refs/heads/") ? [ref.slice("refs/heads/".length)] : []));
+		return { name, remote, heads: [...new Set([name, ...there])] };
+	});
+}
+
 /**
- * Where branch `name` is pushed, as git reaches it and as people wrote it: they may have git take one address for
- * another, and give a branch an address in place of a remote. Nothing without a remote.
+ * Whether what branch `name` is pushed as, `head`, is someone else's: the branch was taken over from there, not begun
+ * here. So it says also of one that isn't here, or of which git keeps no log.
  */
-export async function pushedTo(run: Run, root: string, name: string): Promise<readonly string[]> {
-	const set = await git(run, root, ["for-each-ref", "--format=%(push:remotename)", `refs/heads/${name}`]);
-	const own = set.out.trim();
-	// `.` is the repository itself: its branch follows another one here.
-	const remote = own === "" || own === "." ? await remoteOf(run, root, "") : own;
+export async function isTaken(run: Run, root: string, name: string, head: string): Promise<boolean> {
+	const { out } = await git(run, root, ["reflog", "show", "--format=%gs", `refs/heads/${name}`]);
+	const from = /^branch: Created from (.+)$/.exec(out.trim().split("\n").at(-1) ?? "")?.[1];
+	return from === undefined || (!from.startsWith("refs/heads/") && from.endsWith(`/${head}`));
+}
+
+/**
+ * The addresses of `remote`, as git reaches it and as people wrote it: they may have git take one address for another,
+ * and give a branch an address in place of a remote. Where none is set, those of the one work goes to.
+ */
+export async function addressesOf(run: Run, root: string, wanted: string): Promise<readonly string[]> {
+	// `.` is the repository itself: a branch follows another one here.
+	const remote = wanted === "" || wanted === "." ? await remoteOf(run, root, "") : wanted;
 	if (remote === undefined) return [];
 	const asked = [
 		["remote", "get-url", "--push", remote],

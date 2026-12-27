@@ -43,6 +43,7 @@ const FOLDER: StoredFolder = {
 	prepared: false,
 	archived: false,
 	private: false,
+	deleted: false,
 	added: false,
 	on: "",
 	news: "",
@@ -115,6 +116,12 @@ it("finds a thread's folder by its session and a Coordinator's by it, and change
 	assert.equal(await store.move({ id: FOLDER.id, from: "removing", to: "gone" }, context), true);
 	assert.equal(await shown(), 0);
 	assert.equal((await store.folders.standing.page({}, 9, context)).items.length, 0);
+	// Its thread deleted for good: one that is gone is forgotten, one that isn't knows it.
+	await store.forget({ session }, context);
+	assert.equal(await row(), undefined);
+	await store.add({ ...FOLDER, session, state: "kept" }, context);
+	await store.forget({ session }, context);
+	assert.equal((await row())?.deleted, true);
 	await store.drop({ id: FOLDER.id }, context);
 	assert.equal(await row(), undefined);
 });
@@ -131,6 +138,12 @@ it("keeps how a Coordinator's threads work on code, and its folders beyond it", 
 		setup: "npm ci",
 		setupMachine: FOLDER.machine,
 	});
+	// Only the machine it was last set for is taken back: someone may have saved it for another meanwhile.
+	const setupMachine = async () => (await read())!.setupMachine;
+	await store.disown({ coordinator: COORDINATOR, machine: "m2" }, context);
+	assert.equal(await setupMachine(), FOLDER.machine);
+	await store.disown({ coordinator: COORDINATOR, machine: FOLDER.machine }, context);
+	assert.equal(await setupMachine(), "");
 	await store.add(FOLDER, context);
 	await store.clear({ coordinator: COORDINATOR }, context);
 	assert.equal(await read(), undefined);

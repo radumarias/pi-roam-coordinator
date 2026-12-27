@@ -2,7 +2,7 @@
 // Coordinator and session defaults), the Coordinator (its session made right after it) and the list of what a workspace
 // and its threads made.
 
-import { defineFacet, forbidden, type SessionId, Workspace } from "@earendil-works/pi-roam/v1";
+import { ArchivedList, defineFacet, forbidden, type SessionId, Workspace } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -180,10 +180,18 @@ export default defineFacet((host, self) => {
 					const kept = self.list("folders", [[work.folders.shown, { coordinator }]], {
 						first: FOLDERS_MAX,
 					});
-					return self.derive([theRow(), kept.value, seenSessions()], ([own, { rows, moreAfter }, sessions]) => ({
-						rows: own === null ? [] : shownFolders(rows, new Set(sessions.split(" "))),
-						moreAfter,
-					}));
+					// The caller's own archive list: one made Private stays hidden there.
+					const { list: away } = self.get(ArchivedList, { workspace, screen: "coordinator-folders" });
+					return self.derive(
+						[theRow(), kept.value, seenSessions(), away],
+						([own, { rows, moreAfter }, here, archived]) => {
+							const back = new Set<string>(archived.rows.map((row) => row.workspace));
+							return {
+								rows: own === null ? [] : shownFolders(rows, new Set(here.split(" ")), back),
+								moreAfter,
+							};
+						},
+					);
 				},
 				setWork: (changes, ctx) =>
 					host().root(

@@ -34,7 +34,7 @@ import { FIRST_WORK } from "./work.ts";
  * `root` the people's own copy, `inside` where in it the thread works (`""`: at its top), `base` what the branch began
  * at (`""` until it did), `on` the branch it was on last where that is another (`""`: `branch`). `added`: git made the
  * folder whole; `prepared`: the set-up command had its turn. `archived` and `private`: how the thread was when last
- * looked at. `texts` is what the thread is still to hear, `sent` how much it heard before, `news` what it is told before
+ * looked at, `deleted`: it is for good. `texts` is what the thread is still to hear, `sent` how much it heard before, `news` what it is told before
  * its next command; `why` the reason in state `kept` or `failed`, `at` when the state last changed.
  */
 export const StoredFolder = obj({
@@ -54,6 +54,7 @@ export const StoredFolder = obj({
 	prepared: bool(),
 	archived: bool(),
 	private: bool(),
+	deleted: bool(),
 	added: bool(),
 	on: str(),
 	news: str(),
@@ -109,6 +110,7 @@ export const WorkStore = coordinatorPlugin.local("work", {
 				to: FolderState,
 				why: opt(str()),
 				archived: opt(bool()),
+				deleted: opt(bool()),
 				at: opt(EpochMs),
 			}),
 			bool(),
@@ -118,7 +120,7 @@ export const WorkStore = coordinatorPlugin.local("work", {
 		/** The first `count` were said; `true` when that was all: the thread is ready. */
 		said: method(obj({ id: str(), count: int() }), bool()),
 		drop: method(One, nul()),
-		/** A session is gone for good, and with it what is known of a folder that is gone too. */
+		/** A session is deleted for good, and with it what is known of a folder that is gone too. */
 		forget: method(obj({ session: str() }), nul()),
 		set: method(
 			obj({
@@ -130,6 +132,8 @@ export const WorkStore = coordinatorPlugin.local("work", {
 			}),
 			nul(),
 		),
+		/** The set-up command was set for `machine`, which threads don't work on any more: it runs nowhere until set again. */
+		disown: method(obj({ coordinator: CoordinatorId, machine: str() }), nul()),
 		clear: method(Of, nul()),
 	},
 });
@@ -153,6 +157,7 @@ const Folders = coordinatorPlugin.table("work-folders", {
 		prepared: bool(),
 		archived: bool(),
 		private: bool(),
+		deleted: bool(),
 		added: bool(),
 		on: str(),
 		news: str(),
@@ -260,6 +265,7 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 			forget: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					tx.deleteWhere(folders, (row) => and(eq(row.session, session), eq(row.state, "gone")));
+					tx.updateWhere(folders, (row) => eq(row.session, session), { deleted: true });
 					return null;
 				}, ctx),
 			set: ({ coordinator, ...changes }, ctx) =>
@@ -270,6 +276,12 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 						setupMachine: "",
 					};
 					tx.put(settings, { ...row, ...changes });
+					return null;
+				}, ctx),
+			disown: ({ coordinator, machine }, ctx) =>
+				self.tx(async (tx) => {
+					if ((await tx.get(settings, { coordinator }))?.setupMachine === machine)
+						tx.update(settings, { coordinator }, { setupMachine: "" });
 					return null;
 				}, ctx),
 			clear: (key, ctx) =>

@@ -99,7 +99,8 @@ function WorkFields({ work, configure }: { readonly work: WorkShown; readonly co
 	const now = { ...work, ...draft };
 	const changed = WORK_FIELDS.some((field) => now[field].trim() !== work[field]);
 	const save = async () => {
-		const all = work.setupOff ? { setup: work.setup, ...draft } : draft;
+		// Nothing typed: the command is saved again for the machine threads work on now.
+		const all = changed ? draft : { setup: work.setup };
 		const typed = Object.fromEntries(Object.entries(all).map(([field, text]) => [field, text.trim()]));
 		const saved = await action.run((ctx) => configure.setWork(typed, ctx));
 		if (saved.kind === "done") setDraft((later) => (later === draft ? {} : later));

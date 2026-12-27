@@ -366,6 +366,13 @@ describe("a thread's folder once it is archived", () => {
 		await allGone();
 	});
 
+	it("goes with the whole workspace archived, too", async () => {
+		const { tea, folder } = await oneThread([]);
+		await moving(world, world.pi, (at, ctx) => at.archiveWorkspace({ workspace: tea.place, archived: true }, ctx));
+		await allGone();
+		assert.equal(await there(folder.folder), false);
+	});
+
 	it("goes with a thread deleted for good, and with the whole workspace", async () => {
 		const { tea, thread, folder } = await oneThread([]);
 		await moving(world, tea.place, (at, ctx) => at.removeWorkspace({ workspace: thread }, ctx));
@@ -436,12 +443,10 @@ describe("how threads work on code", () => {
 		await as(world, world.owner, async (ctx) => {
 			await withTicks(await ctx.get(Workspace, { workspace: thread }), "share")!.setPrivate({ private: true }, ctx);
 		});
-		await foldersOf(world, ann, tea, (all) => all.length === 0, "nothing for Ann");
-		// Nor once it is archived, and kept for what is in it.
+		// Archived right after, and kept for what is in it: still nothing for Ann, but for who may bring it back.
 		await writeFile(join(folder.folder, "secret.md"), "Hidden\n");
-		await eventually(async () => (await stored())?.private === true, "it known as Private");
 		await archive(tea, thread);
-		await eventually(async () => (await stored())?.state === "kept", "it kept");
-		await foldersOf(world, ann, tea, (all) => all.length === 0, "still nothing for Ann");
+		await folderIn(tea, "kept");
+		await foldersOf(world, ann, tea, (all) => all.length === 0, "nothing for Ann");
 	});
 });

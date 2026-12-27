@@ -19,12 +19,12 @@ export type Place = {
 	readonly base: string;
 };
 
-/** New files count as changes, whatever people set for themselves. */
-const COUNTED = ["-c", "status.showUntrackedFiles=normal"];
+/** New files count as changes, whatever people set for themselves; and no hook of theirs runs, or fails, here. */
+const SETTINGS = ["-c", "status.showUntrackedFiles=normal", "-c", "core.hooksPath=/dev/null"];
 
 /** Git in folder `at`, run from `cwd`, which is there whatever became of `at`. */
 const git = (run: Run, cwd: string, args: readonly string[], at = cwd) =>
-	run(["git", ...COUNTED, "-C", at, ...args], cwd);
+	run(["git", ...SETTINGS, "-C", at, ...args], cwd);
 
 /** What git said to `args`, trimmed; refused with its own words where it fails. */
 async function said(run: Run, cwd: string, args: readonly string[]): Promise<string> {
@@ -68,16 +68,18 @@ async function commitOf(run: Run, root: string, name: string): Promise<string | 
 }
 
 /** The remote work goes to: the one branch `wanted` names, else `origin`, else the first; none without one. */
-async function remoteOf(run: Run, root: string, wanted: string): Promise<string | undefined> {
+export async function remoteOf(run: Run, root: string, wanted: string): Promise<string | undefined> {
 	const remotes = (await said(run, root, ["remote"])).split("\n").filter((name) => name !== "");
 	const named = remotes.find((name) => wanted.startsWith(`${name}/`));
 	return named ?? (remotes.includes("origin") ? "origin" : remotes[0]);
 }
 
-/** Gets what is new on the remote of `wanted` (see `baseOf`), if any; `false` where that can't be reached now. */
-export async function fetched(run: Run, root: string, wanted: string): Promise<boolean> {
-	const remote = await remoteOf(run, root, wanted);
-	return remote === undefined || (await git(run, root, ["fetch", "--quiet", remote])).code === 0;
+/** Gets what is new on `remote`, also which branch is its default one now; `false` where it can't be reached. */
+export async function fetched(run: Run, root: string, remote: string): Promise<boolean> {
+	if ((await git(run, root, ["fetch", "--quiet", remote])).code !== 0) return false;
+	// One that names none keeps the mark it had.
+	await git(run, root, ["remote", "set-head", remote, "--auto"]);
+	return true;
 }
 
 /**
@@ -92,7 +94,10 @@ export async function baseOf(run: Run, root: string, wanted: string): Promise<st
 			[`refs/heads/${wanted}`, wanted] as const,
 			[`refs/remotes/${wanted}`, wanted] as const,
 		])
-			if ((await commitOf(run, root, ref)) !== undefined) return name;
+			if ((await commitOf(run, root, ref)) !== undefined) {
+				if (remote !== undefined && ref === `refs/remotes/${name}`) await stillThere(run, root, remote, name);
+				return name;
+			}
 		throw new Error(`there is no branch "${wanted}"`);
 	}
 	if (remote !== undefined) {
@@ -110,6 +115,13 @@ export async function isFolderOf(run: Run, root: string, folder: string): Promis
 	const [own, its] = await Promise.all([git(run, root, asked), git(run, root, asked, folder)]);
 	const [common, inside] = its.out.split("\n");
 	return own.code === 0 && its.code === 0 && inside === "" && common === own.out.split("\n")[0];
+}
+
+/** Refuses a branch `name` of `remote` that was deleted there: the copy here stays. Unknown, it passes. */
+async function stillThere(run: Run, root: string, remote: string, name: string): Promise<void> {
+	const branch = name.slice(remote.length + 1);
+	const asked = await git(run, root, ["ls-remote", "--exit-code", remote, `refs/heads/${branch}`]);
+	if (asked.code === 2) throw new Error(`there is no branch "${branch}" on ${remote} any more`);
 }
 
 /** The branch checked out in `folder`; `""` for none, or where that isn't there. */
@@ -162,8 +174,15 @@ export async function addFolder(run: Run, place: Place, partial: boolean): Promi
 	return `${branch}-${next}`;
 }
 
-/** Says something in a submodule with commits, stashed ones too, that no remote has. */
-const LOOSE = "git rev-list -n1 HEAD --branches --glob=refs/stash --not --remotes --tags";
+/**
+ * Says something where a submodule's own repository has commits, stashed ones too, that no remote has. Those are in the
+ * folder's part of the repository and go with it, also of submodules its branch has no more. A git alias, so git's own
+ * shell runs it, on Windows as well.
+ */
+const LOOSE =
+	'!d="$(git rev-parse --absolute-git-dir)/modules"; [ ! -d "$d" ] || find "$d" -type f -name config -exec sh -c ' +
+	`'for c; do g=\${c%/config}; [ ! -f "$g/HEAD" ] || ` +
+	`git --git-dir="$g" rev-list -n1 --all HEAD --not --remotes --tags || echo unknown; done' sh {} +`;
 
 /**
  * Removes a thread's folder unless it holds what is nowhere else (see the file's head); its branch goes along only when
@@ -189,8 +208,8 @@ export async function removeFolder(run: Run, place: Place): Promise<string | und
 		const removed = await git(run, root, ["worktree", "remove", folder]);
 		if (removed.code !== 0) {
 			if (!/containing submodules/.test(removed.err)) return wordsOf(removed);
-			// Git never removes these by itself, and their own repositories go with the folder.
-			const loose = await git(run, root, ["submodule", "--quiet", "foreach", "--recursive", LOOSE], folder);
+			// Git never removes these by itself.
+			const loose = await run(["git", "-C", folder, "-c", `alias.loose=${LOOSE}`, "loose"], root);
 			if (loose.code !== 0) return wordsOf(loose);
 			if (loose.out.trim() !== "") return "commits";
 			const forced = await git(run, root, ["worktree", "remove", "--force", folder]);

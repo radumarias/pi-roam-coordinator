@@ -6,6 +6,7 @@
 // told once there is room (`reports.ts`).
 
 import {
+	BACKGROUND_CONTEXT,
 	type Caller,
 	type Ctx,
 	epochNow,
@@ -93,12 +94,17 @@ export function start(
 			// It rests until its folder is ready: what it did up to now, being made, was not missed.
 			const touchedAt = plan === undefined ? BEFORE_ALL : epochNow();
 			const row = { started: true, givenAt: epochNow(), line: lineOf(args.brief), touchedAt };
-			await store.setThread({ coordinator, session: thread, ...row }, root);
 			if (plan !== undefined) {
-				await work.begin({ id: plan.id, session: thread, text: briefText(args.brief, args.words) }, root);
+				const text = briefText(args.brief, args.words);
+				// Whoever asked may be gone by now: a thread that is there has its task, or never gets one.
+				await acting.host().root(async (kept) => {
+					await store.setThread({ coordinator, session: thread, ...row }, kept);
+					await work.begin({ id: plan.id, session: thread, text }, kept);
+				}, BACKGROUND_CONTEXT);
 				bell.ring();
 				return { thread, branch: plan.branch };
 			}
+			await store.setThread({ coordinator, session: thread, ...row }, root);
 			try {
 				const control = await root.get(SessionControl, { session: thread });
 				await stillHere(acting, thread, root);

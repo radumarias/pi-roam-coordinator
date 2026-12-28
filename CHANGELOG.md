@@ -13,12 +13,18 @@
 
 ### Fixed
 
+- In a workspace without a folder each thread worked in an empty one of its own, so its Files didn't show what it made
+  for the others. Those the coordinator starts now share its own.
+- A thread failed at once where its workspace has no model set for new sessions. It now starts on the coordinator's own, and one
+  that began without gets it with the coordinator's next message.
 - A thread waiting for a person's answer was at times reported as done, when Pi recorded its question a moment late.
 - The end of a thread's run was at times missed while the coordinator's session was starting, so the thread counted as
   working for minutes.
 
 ### Changed
 
+- The coordinator hands work on more surely, also on a small model: it is offered the tools that start and tell threads
+  as directly as those that read files, and may not run commands or change files itself.
 - A fork of [badlogic's Coordinator](https://github.com/badlogic/pi-roam-coordinator) 0.2.0 under its own name,
   `radumarias.coordinator`, shown as **Project coordinator**, so both can be installed in one Pi. Its
   coordinators are its own: it doesn't take over those of the other plugin, and the agents' tools begin with

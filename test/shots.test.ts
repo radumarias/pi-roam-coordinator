@@ -249,6 +249,10 @@ describe("the app", () => {
 		await b.click("[data-coordinator-make-new]");
 		await b.wait(shown("[data-coordinator-make]"));
 		await b.type("[data-coordinator-make] textarea", "A garden plan");
+		// "Scratch folder" alone would say that each thread gets its own.
+		await b.wait(
+			`document.querySelector("[data-coordinator-make]").textContent.includes("threads it starts share the coordinator's folder")`,
+		);
 		await b.settled("[data-coordinator-make]");
 		await shot(b, "23-make-dark");
 		await b.click("[data-things-make-go]");

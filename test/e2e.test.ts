@@ -4,7 +4,9 @@
 // session coordinates, a Private session is nobody's business, and each role does what it may. One server per case.
 
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	agentTool,
@@ -23,17 +25,26 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import type { MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { workPlace } from "../beginning.ts";
 import { CoordinatedWorkspace, type CoordinatorId, CoordinatorKind, CoordinatorToolsKind } from "../contract.ts";
+import { type Own, ownOf } from "../standing.ts";
+import { CoordinatorStore } from "../store.ts";
+import { toolName } from "../tool-names.ts";
+import { Turns } from "../turns.ts";
+import { besideOwn, repositoryFor } from "../worktrees.ts";
 import {
 	as,
 	coordinating,
 	coordinatorAnswering,
+	folderIt,
 	limitTo,
 	listedFor,
 	makePlace,
 	modelAnswering,
+	moving,
 	newSession,
 	notesOf,
 	pluginCopy,
@@ -44,7 +55,10 @@ import {
 	sessionsIn,
 	startOn,
 	steering,
+	type Tea,
 	TOOLS,
+	teaAt,
+	thisMachine,
 	type World,
 	worldOf,
 } from "./world.ts";
@@ -113,6 +127,212 @@ describe("a coordinated workspace", () => {
 			rows.filter(({ rowHere }) => rowHere).map(({ party }) => party.kind),
 			["agent"],
 		);
+	});
+
+	it("hands work on: it may not write a file itself, a thread it calls for directly may", async () => {
+		const folder = await mkdtemp(join(tmpdir(), "coordinator-tea-"));
+		const path = join(folder, "green.md");
+		const write = (content: string) => callAnswer("write", { path, content });
+		const model = await modelAnswering(world, [write("By a thread"), "Written."]);
+		const brief = { title: "Green tea", brief: "Write the note.", model };
+		const tea = await coordinatorAnswering(
+			world,
+			// No script: the model is offered the tool itself, as it is those that write files.
+			[
+				write("By itself"),
+				callAnswer("bash", { command: `echo Itself > ${path}` }),
+				script(`return await tools.bash({ command: "echo Itself > ${path}" });`),
+				callAnswer(toolName("start"), brief),
+				"Started.",
+				"Heard.",
+			],
+			{ folder },
+		);
+		await say(world, tea.session, "Write a note on green tea");
+		const said = await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
+		assert.match(said, /you run no commands and change no files/i);
+		assert.equal(await readFile(path, "utf8"), "By a thread");
+		await rm(folder, { recursive: true });
+	});
+
+	it("starts threads on the coordinator's own model where the workspace has none set", async () => {
+		const place = await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea");
+		const tea = await teaAt(world, place);
+		const start = script(`return await ${TOOLS}start({ title: "Green tea", brief: "Write the note." });`);
+		const model = await modelAnswering(world, [start, "Started.", "Written.", "Heard."]);
+		// As people choose it under the chat's message box.
+		await steering(world, world.owner, tea.session, async ({ agent }, ctx) => {
+			const conversation = agent.main.value!;
+			await withTicks(agent, "configure")!.setModel({ conversation, model }, ctx);
+		});
+		await say(world, tea.session, "Write a note on green tea");
+		const thread = (await sessionsIn(world, world.owner, place, (names) => names.length === 2, "it")).get(
+			"Green tea",
+		)!;
+		assert.deepEqual(await steering(world, world.owner, thread, async ({ agent }) => agent.model.value), model);
+	});
+
+	it("has threads work in the coordinator's folder where the workspace has none set", async () => {
+		const threads = await modelAnswering(world, [
+			callAnswer("write", { path: "green.md", content: "Green" }),
+			"Written.",
+		]);
+		const read = callAnswer("read", { path: "green.md" });
+		const tea = await coordinatorAnswering(world, [starting("Green tea", threads), "Started.", read, "Heard."]);
+		await say(world, tea.session, "Write a note on green tea");
+		const said = await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
+		assert.match(said, /toolResult: Green/);
+		assert.match(said, /"shared":true/);
+		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
+		const own = await folderIt(world, tea.session);
+		assert.notEqual(own, undefined);
+		// What its Files show.
+		assert.equal(await folderIt(world, names.get("Green tea")!), own);
+	});
+
+	it("has each thread in a folder of its own where the workspace is set to that, or the coordinator's is gone", async () => {
+		const threads = await modelAnswering(world, ["Read."]);
+		const answers = [starting("Green tea", threads), "Started."];
+		const machine = await thisMachine(world);
+		const chosen = await coordinatorAnswering(world, answers, { location: { kind: "scratch", machine } });
+		const gone = await coordinatorAnswering(world, answers);
+		await rm((await folderIt(world, gone.session))!, { recursive: true });
+		for (const tea of [chosen, gone]) {
+			await say(world, tea.session, "Read about green tea");
+			const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
+			const own = await folderIt(world, names.get("Green tea")!);
+			assert.notEqual(own, undefined);
+			assert.notEqual(own, await folderIt(world, tea.session));
+			assert.doesNotMatch(await saidIn(world, tea.session, (text) => text.includes("Started."), "it"), /"shared"/);
+		}
+	});
+
+	it("gives threads no model that only the coordinator's own session has", async () => {
+		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
+		const start = script(`return await ${TOOLS}start({ title: "Green tea", brief: "Write the note." });`);
+		const own = { ...world, pi: tea.session };
+		const model = await modelAnswering(own, [start, "Started.", "Heard."]);
+		await steering(world, world.owner, tea.session, async ({ agent }, ctx) => {
+			await withTicks(agent, "configure")!.setModel({ conversation: agent.main.value!, model }, ctx);
+		});
+		await say(world, tea.session, "Write a note on green tea");
+		// It is there, for a person to choose one.
+		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
+		assert.equal(
+			await steering(world, world.owner, names.get("Green tea")!, async ({ agent }) => agent.model.value),
+			null,
+		);
+	});
+
+	/** Asks as the server where threads of `tea` work. */
+	const asked = <T>(tea: Tea, ask: (own: Own, ctx: Ctx<PiRoamPrincipal>) => Promise<T>) =>
+		world.t.host.root(
+			async (ctx) =>
+				ask(await ownOf({ store: await ctx.get(CoordinatorStore, {}), ...tea, turns: new Turns() }, ctx), ctx),
+			context,
+		);
+
+	it("needs no machine to tell that threads work in the workspace's own folder", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."], { folder: world.t.home });
+		const keep = () => {
+			throw new Error("asked for a machine");
+		};
+		assert.deepEqual(await asked(tea, (own, ctx) => besideOwn({ keep }, own, ctx)), { shared: true });
+	});
+
+	it("has a thread that changes no code start in a folder of its own while the machine can't be reached", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		// Nothing keeps a connection there.
+		const keep = () => ({}) as MachineKeep;
+		assert.deepEqual(await asked(tea, (own, ctx) => besideOwn({ keep }, own, ctx)), { shared: false });
+		// One asleep never answers: what else the coordinator starts isn't held up for long.
+		const asleep = () => new Proxy({}, { get: () => () => new Promise(() => {}) }) as MachineKeep;
+		assert.deepEqual(await asked(tea, (own, ctx) => besideOwn({ keep: asleep }, own, ctx)), { shared: false });
+		await assert.rejects(
+			asked(tea, (own, ctx) => repositoryFor({ keep }, own, ctx)),
+			/can't be reached/,
+		);
+	});
+
+	it("starts threads where git is there but doesn't work, as on a new Mac, unless people chose a folder", async () => {
+		const threads = await modelAnswering(world, ["Written."]);
+		const answers = [starting("Green tea", threads), "Started."];
+		const chosen = await coordinatorAnswering(world, answers, { folder: world.t.home });
+		const tea = await coordinatorAnswering(world, answers);
+		const { PATH } = process.env;
+		await writeFile(join(world.t.home, "git"), "#!/bin/sh\necho no developer tools were found >&2\nexit 1\n", {
+			mode: 0o755,
+		});
+		process.env.PATH = `${world.t.home}:${PATH}`;
+		try {
+			for (const { session } of [chosen, tea]) await say(world, session, "Write a note on green tea");
+			await sessionsIn(world, world.owner, tea.place, (all) => all.includes("Green tea"), "it");
+			await saidIn(world, chosen.session, (text) => /git can't tell[^\n]*no developer tools/.test(text), "why not");
+		} finally {
+			process.env.PATH = PATH;
+		}
+	});
+
+	it("keeps threads out of the folder of a coordinator's session made Private", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		await as(world, world.owner, async (ctx) => {
+			const own = withTicks(await ctx.get(Workspace, { workspace: tea.session }), "share")!;
+			await own.setPrivate({ private: true }, ctx);
+		});
+		assert.equal(await asked(tea, workPlace), undefined);
+	});
+
+	it("tells a thread that began without a model also where it may not use the coordinator's", async () => {
+		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
+		const thread = await newSession(world, tea.place, "Green tea");
+		const tell = script(`return await ${TOOLS}tell({ thread: ${JSON.stringify(thread)}, message: "Go on" });`);
+		const model = await modelAnswering(world, [tell, "Told.", "Heard."]);
+		await as(world, world.owner, async (ctx) => {
+			const at = withTicks(await ctx.get(Workspace, { workspace: thread }), "hide")!;
+			await at.hideThing({ thing: model.provider, shown: false }, ctx);
+		});
+		await steering(world, world.owner, tea.session, ({ agent }, ctx) =>
+			withTicks(agent, "configure")!.setModel({ conversation: agent.main.value!, model }, ctx),
+		);
+		await say(world, tea.session, "Have it go on");
+		await saidIn(world, thread, (text) => text.includes("Go on"), "the message");
+	});
+
+	it("knows no folder for threads while the coordinator's session is archived", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		await moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: tea.session, archived: true }, ctx));
+		assert.equal(await asked(tea, workPlace), undefined);
+	});
+
+	it("has threads work beside the coordinator only on a machine the workspace may use", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const where = () => asked(tea, workPlace);
+		const machine = await thisMachine(world);
+		const folder = await folderIt(world, tea.session);
+		assert.deepEqual(await where(), { location: { machine, folder }, own: true });
+		await as(world, world.owner, async (ctx) => {
+			const place = withTicks(await ctx.get(Workspace, { workspace: tea.place }), "hide")!;
+			await place.hideThing({ thing: machine, shown: false }, ctx);
+		});
+		assert.equal(await where(), undefined);
+	});
+
+	it("gives a thread that began without a model one with its next message", async () => {
+		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
+		const thread = await newSession(world, tea.place, "Green tea");
+		const tell = script(`return await ${TOOLS}tell({ thread: ${JSON.stringify(thread)}, message: "Go on" });`);
+		// It tried and failed, its worker still up.
+		await say(world, thread, "Write it");
+		await steering(world, world.owner, thread, ({ agent }, ctx) =>
+			until(agent.conversations, ({ rows }) => rows[0]?.run.kind === "failed", within("its failure", ctx)),
+		);
+		const model = await modelAnswering(world, [tell, "Told.", "Written.", "Heard."]);
+		await steering(world, world.owner, tea.session, ({ agent }, ctx) =>
+			withTicks(agent, "configure")!.setModel({ conversation: agent.main.value!, model }, ctx),
+		);
+		await say(world, tea.session, "Have it go on");
+		await saidIn(world, thread, (text) => text.includes("assistant: "), "its answer");
+		assert.deepEqual(await steering(world, world.owner, thread, async ({ agent }) => agent.model.value), model);
 	});
 
 	it("keeps what people write in a thread there, and hears of a question answered", async () => {

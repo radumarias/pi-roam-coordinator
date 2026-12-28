@@ -32,6 +32,7 @@ import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/
 import {
 	AgentConversation,
 	AgentKind,
+	type LocationChoiceInput,
 	SessionDefaultsKind,
 	SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
@@ -134,6 +135,7 @@ export async function coordinatorAnswering(
 		readonly in?: WorkspaceId;
 		readonly goal?: string;
 		readonly private?: boolean;
+		readonly location?: LocationChoiceInput;
 		/** Where its threads work, on the server's own machine. */
 		readonly folder?: string;
 	} = {},
@@ -168,7 +170,7 @@ export function makePlace(
 }
 
 /** The coordinated workspace at `place`, read as the owner once its coordinator's session is made. */
-function teaAt(world: World, place: WorkspaceId): Promise<Tea> {
+export function teaAt(world: World, place: WorkspaceId): Promise<Tea> {
 	return as(world, world.owner, async (ctx) => {
 		const things = await ctx.get(ThingsList, { workspace: place, kind: CoordinatorKind.name, from: "here" });
 		const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the Coordinator", ctx))).rows;
@@ -295,6 +297,18 @@ export function steering<T>(
 ): Promise<T> {
 	return as(world, who, async (ctx) => fn(await mainOf(session, ctx), ctx));
 }
+
+/** Has session `session` work in `folder` on the server's own machine from now on, as its owner's doing. */
+export async function moveTo(world: World, session: SessionId, folder: string): Promise<void> {
+	const machine = await thisMachine(world);
+	await steering(world, world.owner, session, ({ agent }, ctx) =>
+		withTicks(agent, "configure")!.moveLocation({ location: { machine, folder } }, ctx),
+	);
+}
+
+/** The folder session `session` works in. */
+export const folderIt = (world: World, session: SessionId): Promise<string | undefined> =>
+	steering(world, world.owner, session, async ({ agent }) => agent.location.value?.folder);
 
 /** Sends `text` to session `session`'s agent as `who` (the owner), while it works as `whenBusy` says. */
 export function say(

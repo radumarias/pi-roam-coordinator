@@ -32,6 +32,8 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 - **A coordinator** is a place. It holds the coordinator's own session, the chat, and its threads: ordinary sessions
   right beside it. So a thread can be opened, written to (also while it works), stopped, given another model or machine,
   renamed, moved, shared and archived as any session. You can start one yourself; the coordinator knows of it.
+  The coordinator itself answers questions and reads files; it can't run commands or change files, which
+  are a thread's. A subagent of its may run commands to look something up.
 - **Threads** is the list, by what each needs from you: ready for review (its pull request is open), waiting for you (it
   asks you something, or it failed), working, landing (its pull request merges by itself), new for you, idle, and
   resolved (marked so by you or the coordinator, its pull request merged, or quiet for a week). A row says in a sentence
@@ -58,8 +60,10 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 ## Threads that change code
 
 Threads at work at once don't get into each other's changes, and none touches your own copy of the code. This needs a
-place whose folder is kept in a git repository, and git 2.31 or newer on that computer. In any other place threads
-share the place's folder.
+place whose folder is kept in a git repository, and git 2.31 or newer on that computer. Where the place has no folder
+set, the one the coordinator itself works in counts. In any other place threads share that folder. For
+an empty one each, choose Scratch folder for a new coordinator where it asks what threads work in: left as it is, though
+it says the same, those the coordinator starts share its own.
 
 - A thread's folder is a git worktree in `~/.pi-coordinator/<repository>/`, on a new branch (`thread/<title>-<id>`).
   It begins at the remote's newest default branch; without a remote, at what your copy has checked out. The list shows
@@ -76,7 +80,8 @@ share the place's folder.
 - **Files git ignores go with the folder**, such as a `.env` or build output: nothing counts them as changes.
 - A thread told something after its folder was removed gets it back, on its branch. While someone has that checked out,
   it goes on from it on a new one.
-- Threads you start yourself, and those the coordinator says need no code, work in the place's own folder.
+- Threads you start yourself, and those the coordinator says need no code, work in the place's own folder. Where it has
+  none, those you start yourself get an empty one, as Roam gives every session.
 
 ## Pull requests
 
@@ -119,15 +124,19 @@ someone the chat's session alone was shared with. Their role in the place decide
   Those who do see it find it in the list with a lock. Shared again, all of it can be read by everyone here, as in any
   session, and what it had to report is reported. A thread the coordinator started still counts for the
   limit while Private; any other Private session doesn't, as being held back by it would tell that it is there.
-- **Sharing one thread** shows someone that thread and nothing else of the place. Its agent knows the place's goal,
-  though, and may repeat it: share a thread only with people who may know it.
+- **Sharing one thread** shows someone that thread and the folder it works in, and nothing else of the place. Its agent
+  knows the place's goal, though, and may repeat it: share a thread only with people who may know it.
+- **Threads without a folder of their own** work in the same one, also a Private one: who may see one of them, or the
+  chat, may see all files there.
 - The app's list on Home shows every coordinator you can open, wherever it is.
 
 ## Limits
 
 - A thread's own folder is no sandbox: it keeps threads apart, but an agent can still change files elsewhere.
-- It sends no notifications, and tells no thread of failed checks or review comments: tell it yourself.
-- What the coordinator and the threads do well depends on the model: they are told how to work, not made to.
+- It sends no notifications, and tells no thread of failed checks, conflicts or review comments: tell it
+  yourself.
+- What the coordinator and the threads do well depends on the model: they are told how to work, not made to. Only the
+  coordinator's own commands and changes to files are refused.
 - Only a run whose end the plugin saw is reported. What a thread did while the plugin was off, or in another place, isn't
   pieced together: within about a minute the coordinator gets one line saying when it missed something, and is told to
   read the thread before acting on it. A thread it never heard of gets no such line; `look` lists it.

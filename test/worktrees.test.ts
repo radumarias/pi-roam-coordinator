@@ -2,7 +2,7 @@
 // ready before it hears its task, taken away once it is archived without losing anything, and back when it goes on.
 
 import assert from "node:assert/strict";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
@@ -28,10 +28,12 @@ import {
 	coordinating,
 	coordinatorAnswering,
 	eventually,
+	folderIt,
 	foldersOf,
 	limitTo,
 	makePlace,
 	modelAnswering,
+	moveTo,
 	moving,
 	newSession,
 	notesOf,
@@ -614,6 +616,56 @@ describe("a thread's folder once it is archived", () => {
 		const own = await folderIn(next, "ready");
 		await moving(world, world.pi, (at, ctx) => at.removeWorkspace({ workspace: next.place }, ctx));
 		await goneFrom(own.folder);
+	});
+});
+
+describe("threads of a workspace with no folder set", () => {
+	it("get a branch and folder each where the coordinator itself works in a repository", async () => {
+		const model = await modelAnswering(world, ["Done.", "Done."]);
+		const both = `await ${start("Green", model)};\nreturn await ${start("Read", model, ", code: false")};`;
+		const tea = await coordinatorAnswering(world, [script(both), "Started."]);
+		await moveTo(world, tea.session, repo.root);
+		await setWork(tea, { setup: "touch ready.txt" });
+		await say(world, tea.session, "Write it");
+		const { folder } = await folderIn(tea, "ready");
+		assert.notEqual(folder, repo.root);
+		assert.equal(await there(join(folder, "ready.txt")), true);
+		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 3, "both");
+		assert.equal(await folderIt(world, names.get("Green")!), folder);
+		assert.equal(await folderIt(world, names.get("Read")!), repo.root);
+	});
+
+	it("get none of a thread's folder where the coordinator was moved to that, but of the repository", async () => {
+		const model = await modelAnswering(world, ["Done.", "Done."]);
+		const one = (title: string) => script(`return await ${start(title, model)};`);
+		const tea = await coordinatorAnswering(world, [one("Green"), "Started.", "Heard.", one("Black"), "Started."]);
+		await moveTo(world, tea.session, repo.root);
+		await say(world, tea.session, "Write it");
+		const green = await folderIn(tea, "ready");
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
+		await moveTo(world, tea.session, green.folder);
+		await say(world, tea.session, "Write another");
+		await foldersOf(
+			world,
+			world.owner,
+			tea,
+			(all) => all.length === 2 && all.every((it) => it.state === "ready"),
+			"both",
+		);
+		const roots = await world.t.host.root(async (ctx) => {
+			const { folders } = await ctx.get(WorkStore, {});
+			return (await folders.standing.page({}, 10, ctx)).items.map(({ root }) => root);
+		}, context);
+		assert.deepEqual(roots, [repo.root, repo.root]);
+	});
+
+	it("start in no other folder while the repository the coordinator works in is away", async () => {
+		const model = await modelAnswering(world, ["Done."]);
+		const tea = await coordinatorAnswering(world, [script(`return await ${start("Green", model)};`), "No."]);
+		await moveTo(world, tea.session, repo.root);
+		await rename(repo.root, `${repo.root}-away`);
+		await say(world, tea.session, "Write it");
+		await saidIn(world, tea.session, (text) => /folder [^\n]*tea isn't there/.test(text), "why not");
 	});
 });
 

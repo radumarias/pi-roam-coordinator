@@ -3,8 +3,11 @@
 // other session there the tool noting where it stands, each its prompt section (`prompts.ts`), and tells the server
 // when a run of the main conversation ended; as it reads it off the conversation (`run-end.ts`).
 //
-// A session elsewhere (also one in a place below the Coordinator's) gets nothing of that, and so do subagents: they
-// work for their session's main agent. One someone made Private is told where it is; its reports wait until it is shared. Every
+// The coordinator is refused the tools with which it would do work itself (`own-work.ts`), its subagents those that
+// change files.
+//
+// A session elsewhere (also one in a place below the Coordinator's) gets nothing of that, and subagents nothing else:
+// they work for their session's main agent. One someone made Private is told where it is; its reports wait until it is shared. Every
 // session whose place allows it gets the tool that makes a coordinator (`make-tool.ts`).
 
 import {
@@ -34,6 +37,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
+import { heldBack } from "./own-work.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
@@ -140,7 +144,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room.",
 				tools: coordinatorTools(held.thing),
 				prompt: [sectionOf(held, objects)],
-				hooks: [ending],
+				hooks: [handingOn(objects), ending],
 			};
 		case "thread":
 			return {
@@ -216,6 +220,18 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 				if (isChordError(error, "forbidden")) return undefined;
 				throw error;
 			}
+		},
+	});
+}
+
+/** Has the coordinator hand work on instead of doing it (see `own-work.ts`). */
+function handingOn(objects: SessionObjects): Hook {
+	return hook(ToolTask, {
+		beforeTool: ({ name }, api) => {
+			// Not known yet whose call it is: taken for the coordinator's own.
+			const isOwn = objects.agent.main.value === null || isMain(api.conversationId, objects);
+			const why = heldBack(name, isOwn);
+			return why === undefined ? undefined : { block: why };
 		},
 	});
 }

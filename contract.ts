@@ -208,8 +208,11 @@ export const Brief = {
 /** Work that waits for room: its id in the queue, and how much is before it. */
 export const Waits = obj({ id: str(), before: int() });
 
-/** What came of a start: the thread, and its own branch where it gets one; or `queued`, where there was no room yet. */
-export const Started = obj({ thread: opt(SessionId), branch: opt(str()), queued: opt(Waits) });
+/**
+ * What came of a start: the thread, and its own branch where it gets one, or `shared` where it works in one folder with
+ * others; or `queued`, where there was no room yet.
+ */
+export const Started = obj({ thread: opt(SessionId), branch: opt(str()), shared: opt(bool()), queued: opt(Waits) });
 
 /** What came of telling a thread something: said, or `queued`. */
 export const Told = obj({ queued: opt(Waits) });

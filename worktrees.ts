@@ -37,8 +37,8 @@ import {
 	machineAnswer,
 	reachMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
-import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { type LocationChoiceInput, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { workPlace } from "./beginning.ts";
 import type { Bell } from "./bell.ts";
 import type { CoordinatorId, ThreadFolder, WorkSettings, WorkShown } from "./contract.ts";
 import {
@@ -183,10 +183,10 @@ export async function setWork(
 	if (prefix !== undefined && prefix !== "" && !isRefText(`${prefix}x`))
 		throw invalid("args", `coordinator: "${prefix}" is no beginning of a branch's name`);
 	if (setup === undefined || setup.trim() === "") return work.set({ coordinator, ...changes }, ctx);
-	const { location } = await nearestDefaults(own.place, ctx);
-	if (location?.kind !== "folder")
+	const found = await workPlace(own, ctx);
+	if (found === undefined)
 		throw invalid("args", "coordinator: threads here work in no folder, so there is none to set up");
-	const { machine } = location.location;
+	const { machine } = found.location;
 	checkMachine(machine, caller, await machineAnswer(await ctx.get(Things, {}), own.place, machine, caller, ctx));
 	return work.set({ coordinator, ...changes, setupMachine: machine }, ctx);
 }
@@ -197,25 +197,57 @@ const FOLDERS = ".pi-coordinator";
 /** A thread's branch and folder to be: its row, and where its session works. */
 export type Planned = { readonly id: string; readonly branch: string; readonly location: LocationChoiceInput };
 
+/** How long a machine may take to answer where only what changes no code would work on it. */
+const BESIDE_MS = 5_000;
+
 /**
- * The repository the workspace's folder is in, and its machine; none where that is in none. Refused where that can't be
- * told now, which then holds for every new thread that changes code.
+ * Where a thread without a folder of its own works: `shared` with others there, at `location` where Roam doesn't put it
+ * there by itself, which is with the coordinator. In an empty one where that can't be told now: that does for what
+ * changes no code.
  */
-export async function repositoryFor({ keep }: Pick<Working, "keep">, { place }: Own, ctx: Root) {
-	const { location } = await nearestDefaults(place, ctx);
-	if (location?.kind !== "folder") return undefined;
-	const { machine, folder: people } = location.location;
-	const at = await reached(keep(), place, machine, ctx);
+export async function besideOwn(
+	{ keep }: Pick<Working, "keep">,
+	own: Own,
+	ctx: Root,
+): Promise<{ readonly shared: boolean; readonly location?: LocationChoiceInput }> {
+	const found = await workPlace(own, ctx);
+	if (found?.own !== true) return { shared: found !== undefined };
+	const { location } = found;
+	const isThere = async () => {
+		const at = await reached(keep(), own.place, location.machine, ctx);
+		return at !== undefined && (await placedFolder(at.env, location.folder, ctx)).ok;
+	};
+	// Whatever else is started or told waits for this.
+	const shared = (await Promise.race([isThere(), sleep(BESIDE_MS, ctx)])) === true;
+	return shared ? { shared, location: { kind: "folder", location } } : { shared };
+}
+
+/**
+ * The repository the folder threads work in is part of, and its machine; none where that is in none. Refused where that
+ * can't be told now, which then holds for every new thread that changes code.
+ */
+export async function repositoryFor({ keep }: Pick<Working, "keep">, own: Own, ctx: Root) {
+	const found = await workPlace(own, ctx);
+	if (found === undefined) return undefined;
+	const { machine, folder: people } = found.location;
+	const at = await reached(keep(), own.place, machine, ctx);
 	if (at === undefined)
 		throw invalid("args", "coordinator: the machine this workspace's folder is on can't be reached now");
+	// The folder Roam made for the coordinator's session, named like it, may be gone, and needs no git that works.
+	const isMade = found.own && lastName(people) === own.session;
+	if (found.own && (await isMissing(at, { folder: people }, ctx))) {
+		if (isMade) return undefined;
+		throw invalid("args", `coordinator: the coordinator's folder ${people} isn't there now`);
+	}
 	const repository = await repositoryOf(gitOn(at, ctx), people).catch((error: Error) => {
+		if (isMade) return undefined;
 		throw invalid("args", `coordinator: git can't tell whether ${people} is in a repository: ${error.message}`);
 	});
 	return repository === undefined ? undefined : { at, machine, ...repository };
 }
 
 /**
- * A branch and an empty folder for a new thread named `title`; none where the workspace's folder is no git repository.
+ * A branch and an empty folder for a new thread named `title`; none where they work in no git repository.
  * Refused where that can't be told now: the thread would work in the people's own copy. Its session is made next, and
  * recorded by `work.own`: until then the row alone knows of the folder.
  */
@@ -347,7 +379,11 @@ async function isLost(at: MachineHost | undefined, row: StoredFolder, ctx: Root)
 }
 
 /** Whether a folder is certainly not there: not for a machine that can't tell now. */
-async function isMissing(at: MachineHost | undefined, { folder }: StoredFolder, ctx: Root): Promise<boolean> {
+async function isMissing(
+	at: MachineHost | undefined,
+	{ folder }: Pick<StoredFolder, "folder">,
+	ctx: Root,
+): Promise<boolean> {
 	const found = await at?.env.fileInfo(folder, ctx);
 	return found?.ok === false && found.error.code === "not_found";
 }
@@ -680,7 +716,7 @@ async function madeReady(known: Known & Working, seeing: Seeing, row: StoredFold
 	if (inside !== "") await at.env.createDir(works, { recursive: true }, ctx);
 	if ((row.prepared && !made) || !sets) return;
 	const setup = await setUp(at, settings.setup, row, settings.setupMachine, works, ctx);
-	if (settings.setupMachine !== machine) await disowned(known, place, settings.setupMachine, ctx);
+	if (settings.setupMachine !== machine) await disowned(known, settings.setupMachine, ctx);
 	await work.change({ id, prepared: true, news: news + setupText(setup) }, ctx);
 }
 
@@ -720,10 +756,10 @@ async function emptied(at: MachineHost, folder: string, inside: string, whole: b
 }
 
 /** Where threads work on another machine by now than the set-up command was set for, people see that it runs nowhere. */
-async function disowned({ work, coordinator }: Known & Working, place: WorkspaceId, machine: string, ctx: Root) {
-	const { location } = await nearestDefaults(place, ctx);
-	if (location?.kind === "folder" && location.location.machine !== machine)
-		await work.disown({ coordinator, machine }, ctx);
+async function disowned(known: Known & Working, machine: string, ctx: Root) {
+	const found = await workPlace(await ownOf(known, ctx), ctx);
+	if (found !== undefined && found.location.machine !== machine)
+		await known.work.disown({ coordinator: known.coordinator, machine }, ctx);
 }
 
 /** Runs the set-up command in a new folder; not on another machine than its person could use. */

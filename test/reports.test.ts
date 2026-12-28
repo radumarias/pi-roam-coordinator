@@ -275,13 +275,17 @@ describe("a report", () => {
 
 	it("is kept through a Stop of the coordinator it waited for", async () => {
 		const threads = await modelAnswering(world, ["The note is written."]);
-		const tea = await coordinatorAnswering(world, [callAnswer("bash", { command: "sleep 60" }), "Heard."]);
+		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
+		const waits = `return await tools.pi__subagents__tools__spawn({ name: 'helper', task: 'Help', model: ${JSON.stringify(slow)}, wait: true });`;
+		const tea = await coordinatorAnswering(world, [script(waits), "Heard."]);
 		await say(world, tea.session, "Work a while");
-		await saidIn(world, tea.session, (text) => text.includes("sleep 60"), "the coordinator at work");
+		await saidIn(world, tea.session, (text) => text.includes("spawn"), "the coordinator at work");
 		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
 		await tellAs(tea, thread, "Write the note");
 		await answeredBy(thread);
 		await eventually(async () => (await pending(tea)) === 0, "the report handed over");
+		const busy = await saidIn(world, tea.session, () => true, "the coordinator still at work");
+		assert.doesNotMatch(busy, /assistant: Heard\./);
 		await steering(world, world.owner, tea.session, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
 		await say(world, tea.session, "Go on");
 		const heard = await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the report");
@@ -393,14 +397,19 @@ describe("a report", () => {
 describe("what happened unseen", () => {
 	/** What the coordinator hears of it: when, and where to read it, and nothing of what was said. */
 	const missedAt = async (tea: Tea) => {
-		await agedSweep();
-		const heard = await saidIn(world, tea.session, (text) => text.includes("did something unseen"), "the line");
+		const said = () => saidIn(world, tea.session, () => true, "the chat");
+		// A sweep passes over a thread whose row still says that it is busy, a moment after its run is over.
+		await eventually(async () => {
+			await agedSweep();
+			return (await said()).includes("did something unseen");
+		}, "the line");
+		const heard = await said();
 		assert.match(
 			heard,
 			/Thread "Green tea" [^\n]*did something unseen\.\n\nWhat happened in this thread [^\n]*__read/,
 		);
 		await agedSweep();
-		assert.equal((await saidIn(world, tea.session, () => true, "all")).split("did something unseen").length, 2);
+		assert.equal((await said()).split("did something unseen").length, 2);
 		assert.equal(await reportsHeard(tea), 0);
 		return heard;
 	};

@@ -23,6 +23,7 @@ import {
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { giveModel, modelFor } from "./beginning.ts";
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
@@ -42,7 +43,7 @@ import {
 } from "./standing.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
-import { folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
+import { besideOwn, folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
 
 /** What acting for a Coordinator needs: it, the server's host and who calls. */
 export type Acting = Known &
@@ -93,7 +94,7 @@ export function start(
 			const task = { title, text: briefText(brief, words), line: lineOf(brief), model, code };
 			const found = await standing(acting, own, root);
 			if (!mayBegin(own, found, await waiting(acting, found, root))) return wait(acting, "", task, found, root);
-			const { thread, folder, branch } = await make(acting, own, task, undefined, root);
+			const { thread, folder, branch, shared } = await make(acting, own, task, undefined, root);
 			try {
 				await handOver(
 					acting,
@@ -114,7 +115,7 @@ export function start(
 					`coordinator: thread ${thread} was made but did not take its brief (${why}): tell it.`,
 				);
 			}
-			return { thread, ...(branch === undefined ? {} : { branch }) };
+			return { thread, ...(branch === undefined ? {} : { branch }), ...(shared ? { shared } : {}) };
 		},
 		ctx,
 	);
@@ -136,14 +137,21 @@ export async function make(
 	{ title, model, code }: Pick<Task, "title" | "model" | "code">,
 	made: ((thread: SessionId, folder: string, root: Ctx<PiRoamPrincipal>) => Promise<unknown>) | undefined,
 	root: Ctx<PiRoamPrincipal>,
-): Promise<{ readonly thread: SessionId; readonly folder: string; readonly branch?: string }> {
+): Promise<{
+	readonly thread: SessionId;
+	readonly folder: string;
+	readonly branch?: string;
+	readonly shared: boolean;
+}> {
 	const { work, bell } = acting;
 	const plan = code ? await planned(acting, own, title, root) : undefined;
+	const on = model ?? (await modelFor(own, root));
+	const { location, shared } = plan ? { ...plan, shared: false } : await besideOwn(acting, own, root);
 	const input = {
 		// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
 		shared: true,
-		...(model === null ? {} : { model }),
-		...(plan === undefined ? {} : { location: plan.location }),
+		...(on === null ? {} : { model: on }),
+		...(location === undefined ? {} : { location }),
 	};
 	const wanted = { workspace: own.place, name: title, input, by: MAKER };
 	const { workspace } = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, wanted, root).catch(
@@ -161,7 +169,7 @@ export async function make(
 		if (folder !== "") await (await kept.get(WorkStore, {})).own({ id: folder, session: thread }, kept);
 		await made?.(thread, folder, kept);
 	}, BACKGROUND_CONTEXT);
-	return { thread, folder, ...(plan === undefined ? {} : { branch: plan.branch }) };
+	return { thread, folder, shared, ...(plan === undefined ? {} : { branch: plan.branch }) };
 }
 
 /** Gives a thread that was made its task, `text`, once its folder is ready where it has one. Asked again, it does it once. */
@@ -245,6 +253,7 @@ export async function give(
 	const { store, work, coordinator, bell } = acting;
 	const folder = await folderOf(work, thread, root);
 	if (folder?.took === requestId) return;
+	await giveModel(own, thread, root);
 	if (folder !== undefined && mustPrepare(folder)) {
 		const row = { resolved: false, line: lineOf(message), ...(await seenFrom(acting, own, thread, root)) };
 		await store.setThread({ coordinator, session: thread, ...row }, root);

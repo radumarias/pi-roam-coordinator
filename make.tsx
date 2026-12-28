@@ -40,6 +40,7 @@ export function CoordinatorMake({ workspace, onState }: MakeProps<CoordinatorInp
 		[goal, location, hidden],
 	);
 	const inherited = nearest.kind === "ready" ? (nearest.defaults?.location ?? null) : null;
+	const nothingSet = nearest.kind === "ready" && location === undefined && inherited === null;
 	return (
 		<div className={styles.make} data-coordinator-make="">
 			<Field.Root>
@@ -59,6 +60,7 @@ export function CoordinatorMake({ workspace, onState }: MakeProps<CoordinatorInp
 						/>
 					}
 					data={{ "data-coordinator-where": "" }}
+					description={nothingSet ? t("whereNone") : undefined}
 					label={t("where")}
 				/>
 				<PrivateChoice checked={hidden} onChange={setHidden} />

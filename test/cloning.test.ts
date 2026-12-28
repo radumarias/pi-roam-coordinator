@@ -202,6 +202,23 @@ describe("a coordinator made with a project from GitHub", () => {
 		assert.equal(await git(join(dev, "tea"), "remote"), "upstream");
 	});
 
+	it("is cloned without gh, and signed in nowhere, from a server only named like GitHub's", async () => {
+		const at = "github.example.com";
+		await writeFile(SETTINGS, `[url "${GITHUB}/"]\n\tinsteadOf = https://${at}/\n`);
+		const before = ghAsked().length;
+		await make(cloneOf(`https://${at}/ann/tea`));
+		// Another name there, which only its server could tell to be the same project.
+		await git(join(dev, "tea"), "remote", "set-url", "origin", `https://${at}/leo/tea.git`);
+		await assert.rejects(make(cloneOf(`https://${at}/ann/tea`)), /something else/);
+		assert.equal(await signIns("tea"), "");
+		assert.deepEqual([...new Set(ghAsked().slice(before))], [`["auth","status","--hostname","${at}"]`]);
+		// One someone signed in to.
+		await rm(join(dev, "tea"), { recursive: true });
+		ghAnswers({}, { signedInAt: [at] });
+		await make(cloneOf(`https://${at}/ann/tea`));
+		assert.match(ghAsked().at(-1)!, /"repo","clone","github\.example\.com\/ann\/tea"/);
+	});
+
 	it("says why its files can't be written, however often that was tried", async () => {
 		const { root } = await testRepo(await mkdtemp(join(GITHUB, "made-")));
 		await commit(root, ".gitattributes", "*.md filter=broken\n");

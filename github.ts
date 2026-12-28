@@ -55,6 +55,14 @@ export function isGitHub(host: string): boolean {
 	return /^github\.|\.ghe\.com$/.test(host);
 }
 
+/**
+ * Whether GitHub itself runs server `host`. Any other may only be named like one of its kind, and `gh` would give it the
+ * sign-in in `GH_ENTERPRISE_TOKEN`, whosever it is.
+ */
+export function isGitHubs(host: string): boolean {
+	return /^github\.com$|\.ghe\.com$/.test(host);
+}
+
 /** The host `ssh -G` says a name stands for. */
 export function hostIn(said: string): string | undefined {
 	// GitHub's own, for networks that let no other port through.

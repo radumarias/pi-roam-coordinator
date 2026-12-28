@@ -29,7 +29,7 @@ export type CoordinatorInput = {
 };
 
 /** The make form (see the file's head). */
-export function CoordinatorMake({ workspace, onState }: MakeProps<CoordinatorInput>) {
+export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<CoordinatorInput>) {
 	const { t } = useMessages(messages);
 	const nearest = useNearestDefaults(workspace);
 	const [goal, setGoal] = useState("");
@@ -55,8 +55,9 @@ export function CoordinatorMake({ workspace, onState }: MakeProps<CoordinatorInp
 	}, [goal, project, clones, name, into, location, hidden, t]);
 	const inherited = nearest.kind === "ready" ? (nearest.defaults?.location ?? null) : null;
 	const nothingSet = nearest.kind === "ready" && location === undefined && inherited === null;
+	// While it is made, also while its project is cloned, nothing changes what was handed over.
 	return (
-		<div className={styles.make} data-coordinator-make="">
+		<div className={styles.make} data-coordinator-make="" inert={blocked}>
 			<Field.Root>
 				<Field.Label>{t("goal")}</Field.Label>
 				<TextArea data-coordinator-goal="" maxLength={GOAL_MAX} onValueChange={setGoal} rows={3} value={goal} />

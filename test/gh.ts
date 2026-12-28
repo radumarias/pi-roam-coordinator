@@ -13,12 +13,17 @@ mkdirSync(join(FOLDER, "bin"));
 writeFileSync(
 	join(FOLDER, "bin", "gh"),
 	`#!${process.execPath}
-const { appendFileSync, readFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
 const given = (key) => process.argv.find((one) => one.startsWith(key + "="))?.slice(key.length + 1);
 const branches = process.argv.flatMap((one) => /^b\\d+=(.*)$/.exec(one)?.slice(1) ?? []);
 appendFileSync(${JSON.stringify(ASKED)}, JSON.stringify(process.argv.slice(2).filter((one) => !one.startsWith("query="))) + "\\n");
-const { signedOut, unreadable, renamed, fails, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
+const { signedOut, signedInAt, unreadable, renamed, fails, waitsFor, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
 if (signedOut) { console.error("To get started with GitHub CLI, please run:  gh auth login"); process.exit(4); }
+if (process.argv[2] === "auth") {
+	if (signedInAt.includes(process.argv.at(-1))) process.exit(0);
+	console.error("You are not logged into any accounts on " + process.argv.at(-1));
+	process.exit(1);
+}
 const nowNamed = (name) => renamed[name] ?? name;
 const of = process.argv.find((one) => one.startsWith("repos/"));
 if (of !== undefined) {
@@ -27,7 +32,9 @@ if (of !== undefined) {
 }
 if (process.argv[2] === "repo") {
 	const [, , , , asked, folder, , ...more] = process.argv;
-	const whole = "github.com/" + nowNamed(asked.replace("github.com/", ""));
+	while (waitsFor !== "" && !existsSync(waitsFor)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+	const host = asked.split("/")[0];
+	const whole = host + "/" + nowNamed(asked.slice(host.length + 1));
 	const args = ["clone", ...more, "https://" + whole + ".git", folder];
 	const git = (...words) => require("node:child_process").spawnSync("git", words, { encoding: "utf8" });
 	const { status, stderr } = git(...args);
@@ -55,19 +62,25 @@ export function ghAnswers(
 	pulls: Readonly<Record<string, readonly object[]>>,
 	{
 		signedOut = false,
+		signedInAt = [],
 		unreadable = [],
 		renamed = {},
 		fails = "",
+		waitsFor = "",
 	}: {
 		readonly signedOut?: boolean;
+		/** The servers of GitHub's kind someone signed in to, besides its own. */
+		readonly signedInAt?: readonly string[];
 		readonly unreadable?: readonly string[];
 		/** What GitHub calls a project by now, by a name it had. */
 		readonly renamed?: Readonly<Record<string, string>>;
 		/** What it says of any clone, after it was made. */
 		readonly fails?: string;
+		/** A file there has to be before it clones anything. */
+		readonly waitsFor?: string;
 	} = {},
 ): void {
-	writeFileSync(ANSWERS, JSON.stringify({ signedOut, unreadable, renamed, fails, pulls }));
+	writeFileSync(ANSWERS, JSON.stringify({ signedOut, signedInAt, unreadable, renamed, fails, waitsFor, pulls }));
 }
 
 /** What `gh` was asked so far, its question's text left out. */

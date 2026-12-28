@@ -59,7 +59,7 @@ import {
 	removeFolder,
 	repositoryOf,
 } from "./git.ts";
-import { hostIn, isGitHub, pullText, type Repository, repositoryAt } from "./github.ts";
+import { hostIn, isGitHub, isGitHubs, pullText, type Repository, repositoryAt } from "./github.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { NO_PULLS_SET, PullStore, type StoredPull } from "./pull-store.ts";
 import { isBusy, type Known, type Own, ownOf, placed, pullsOf, rowsOf, sessionsAt } from "./standing.ts";
@@ -128,9 +128,27 @@ export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS, more: R
 	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, SAID_MAX, ctx);
 }
 
-/** `gh` on machine `at`, and the git it runs itself. */
-export function ghOn(at: MachineHost, ctx: Root, timeout: number, more: Record<string, string> = {}): Run {
-	return gitOn(at, ctx, timeout, { GH_PROMPT_DISABLED: "1", NO_COLOR: "1", ...more });
+/** What `gh` answers someone who isn't signed in. */
+const SIGNED_OUT = 4;
+
+/**
+ * `gh` on machine `at` for what is on server `host`, and the git it runs itself. One GitHub doesn't run it asks only
+ * where someone signed in to it there, else it answers as signed out.
+ */
+export function ghOn(
+	at: MachineHost,
+	host: string,
+	ctx: Root,
+	timeout: number,
+	more: Record<string, string> = {},
+): Run {
+	const run = gitOn(at, ctx, timeout, { GH_PROMPT_DISABLED: "1", NO_COLOR: "1", ...more });
+	if (isGitHubs(host)) return run;
+	return async (argv, cwd) => {
+		const known = await run(["gh", "auth", "status", "--hostname", host], cwd);
+		if (known.code === 0) return run(argv, cwd);
+		return known.code === -1 || known.code === 127 ? known : { ...known, code: SIGNED_OUT };
+	};
 }
 
 /**

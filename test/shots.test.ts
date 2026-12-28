@@ -32,6 +32,7 @@ import {
 import { CoordinatorApp } from "../contract.ts";
 import { coordinatorPlugin } from "../plugin.ts";
 import { PullStore } from "../pull-store.ts";
+import { ghAnswers } from "./gh.ts";
 import { git, testRepo } from "./repo.ts";
 import {
 	as,
@@ -385,16 +386,22 @@ describe("the app", () => {
 		await order(names[3]!, names[1]!);
 	});
 
-	it("makes one with a project from GitHub, named like it, and says what an address lacks", BROWSER, async () => {
+	it("makes one with a project from GitHub, named like it, and says what an address lacks", BROWSER, async (t) => {
 		const world = await opened(DESKTOP);
-		// It is there already: nothing is asked of GitHub.
 		const dev = join(world.t.home, "dev");
 		const folder = join(dev, "teapot");
 		const repo = await testRepo(world.t.home);
 		await mkdir(join(dev, "tea"), { recursive: true });
 		await writeFile(join(dev, "tea", "mine.md"), "Mine\n");
-		await git(repo.root, "clone", "-q", repo.origin, folder);
-		await git(folder, "remote", "set-url", "origin", "https://github.com/ann/teapot.git");
+		const github = join(world.t.home, "github");
+		await git(repo.root, "clone", "-q", "--bare", repo.origin, join(github, "ann", "teapot.git"));
+		const waitsFor = join(world.t.home, "go");
+		ghAnswers({}, { waitsFor });
+		const settings = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${github}/.insteadOf` };
+		Object.assign(process.env, settings, { GIT_CONFIG_VALUE_0: "https://github.com/" });
+		t.after(() => {
+			for (const name of [...Object.keys(settings), "GIT_CONFIG_VALUE_0"]) delete process.env[name];
+		});
 		await startOn(world, await modelAnswering(world, ["Hi."]));
 		const b = page.browser;
 		await page.open(`/?app=${CoordinatorApp}`);
@@ -414,7 +421,12 @@ describe("the app", () => {
 		await shot(b, "59-make-clone-taken");
 		await b.type("[data-coordinator-clone]", "pot");
 		await b.wait(`${form}.includes("a folder named teapot")`);
+		const isLocked = `document.querySelector("[data-coordinator-make]").inert`;
+		assert.equal(await b.evaluate(isLocked), false);
 		await b.click("[data-things-make-go]");
+		// What was handed over is being cloned: nothing written now would count.
+		await b.wait(isLocked);
+		await writeFile(waitsFor, "");
 		await b.wait(shown("[data-coordinator-first]"));
 		await b.wait(`document.querySelector("[data-coordinator-screen]").textContent.includes("teapot")`);
 		const place = (await b.evaluate<string>("location.pathname")).split("/").at(-1) as WorkspaceId;

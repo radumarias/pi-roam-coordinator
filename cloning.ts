@@ -149,7 +149,7 @@ async function clone(at: MachineHost, wanted: Wanted, folder: string, cwd: strin
 	}
 	// Quiet, git says first what went wrong.
 	const flags = ["--quiet", ...asGh(host, true)];
-	const gh = ghOn(at, ctx, CLONE_SECONDS, NO_WINDOW);
+	const gh = ghOn(at, host, ctx, CLONE_SECONDS, NO_WINDOW);
 	const ran = await gh(["gh", "repo", "clone", `${host}/${owner}/${name}`, folder, "--", ...flags], cwd);
 	const trouble = troubleIn(ran);
 	if (ran.code === -1) throw failed(wanted, trouble);
@@ -196,7 +196,7 @@ async function isSameProject(at: MachineHost, one: Repository, other: Repository
 	if (isSame(nameIn(one), nameIn(other))) return true;
 	if (!isGitHub(host)) return false;
 	const nameNow = async (repository: Repository) => {
-		const ran = await ghOn(at, ctx, ASK_SECONDS)(nameOf({ ...repository, host }), at.home);
+		const ran = await ghOn(at, host, ctx, ASK_SECONDS)(nameOf({ ...repository, host }), at.home);
 		return ran.code === 0 ? ran.out.trim() : undefined;
 	};
 	const [name, wanted] = await Promise.all([one, other].map(nameNow));

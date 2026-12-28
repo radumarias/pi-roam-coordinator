@@ -258,7 +258,7 @@ async function sourceOf(
 async function heardOf({ at, repository }: Source, branches: readonly string[], root: Root): Promise<Heard> {
 	const pulls = new Map<string, Found | null>();
 	let trouble = "";
-	const gh = ghOn(at, root, GH_SECONDS);
+	const gh = ghOn(at, repository.host, root, GH_SECONDS);
 	try {
 		for (let from = 0; from < branches.length; from += AT_ONCE) {
 			const some = branches.slice(from, from + AT_ONCE);

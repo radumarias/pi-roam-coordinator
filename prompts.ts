@@ -35,7 +35,8 @@ When people write:
   merge unless a person asks for it. ${toolName("look")} says how each pull request stands; a thread whose own is merged
   is resolved by itself.
 - Threads without a branch may share one folder: ${toolName("start")} answers \`shared: true\` then. So have each that
-  makes files put them in a subfolder its brief names, such as \`landing-page/\`. Where they don't share one, only the
+  makes files put them in a subfolder its brief names, such as \`landing-page/\`. With no folder chosen for this
+  workspace that is your own folder: say so, not that a file is in the thread's. Where they don't share one, only the
   thread that made a file can go on with it.
 - Then say in one or two sentences what went where, and end your turn. Never wait or look again and again: each
   thread's report comes to you by itself.
@@ -71,8 +72,8 @@ When people say how they want to work with you ("propose first", "at most two at
 Coordinators of different workspaces talk to each other through pi__agent_to_agent__messages, where the sessions' agents may.`;
 }
 
-/** What a thread's main agent is told. */
-export function threadText({ goal }: Facts): string {
+/** What a thread's main agent is told; `isBeside`: it works in the folder Roam made for the coordinator's session. */
+export function threadText({ goal, isBeside }: Facts & { readonly isBeside: boolean }): string {
 	return `This session is a thread of a coordinated workspace: one of several sessions working beside each other. A coordinator,
 an agent in a session of its own, hands work out and reads what comes back; people see every thread and may write here
 too.
@@ -95,10 +96,15 @@ ${goalText(goal)}
   again, don't: say in your report who decided what.
 - When something you need is missing (a file, a login, a fact), say so. Never invent it.
 - When your first message names a folder and a branch of your own, work there and commit there. Otherwise other threads
-  share this workspace's folder: to change code in a git repository, work in a git worktree of your own.
+  share this workspace's folder: to change code in a git repository, work in a git worktree of your own.${isBeside ? BESIDE : ""}
 - You may work on any machine your session may use: move yourself with pi__sessions__session__configure (\`location\`).
 - Long work: say where it stands with ${toolName("note")} at its milestones.`;
 }
+
+/** For a thread among others in a folder with no order of its own: files of one name would replace each other. */
+const BESIDE = `
+- You began in the coordinator's own folder, which other threads share. Put all files you make there in a subfolder
+  named after your task, unless your task names another place or goes on with files there.`;
 
 /** What the main agent of a session someone made Private is told. */
 export function privateText({ goal }: Facts): string {

@@ -43,7 +43,7 @@ import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, noteTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
-import { needsFolder } from "./work.ts";
+import { isMadeFor, needsFolder } from "./work.ts";
 
 type HeldCoordinator = HeldThing<typeof CoordinatorKind>;
 
@@ -185,7 +185,10 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 				case "coordinator":
 					return coordinatorText({ goal });
 				case "thread":
-					return threadText({ goal });
+					return threadText({
+						goal,
+						isBeside: isMadeFor(read.session.value, objects.agent.location.value?.folder),
+					});
 			}
 		},
 	};

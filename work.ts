@@ -1,8 +1,13 @@
 // The rules of threads' own branches and folders, apart from doing it: the names, what people may set, when a folder
 // goes, and what a thread is told of its own. Pure functions; English where the agents read them.
 
-import { type EpochMs, foldName } from "@earendil-works/pi-roam/v1";
+import { type EpochMs, foldName, lastName, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { FolderState, WorkSettings } from "./contract.ts";
+
+/** Whether `folder` is the empty one Roam made for session `session`, which it names like that. */
+export function isMadeFor(session: SessionId | null, folder: string | undefined): boolean {
+	return folder !== undefined && lastName(folder) === session;
+}
 
 /** How threads work on code where nobody set anything: from the remote's default branch, with nothing to run first. */
 export const FIRST_WORK: WorkSettings = { base: "", prefix: "thread/", setup: "" };

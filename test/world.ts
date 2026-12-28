@@ -323,6 +323,31 @@ export function say(
 	});
 }
 
+/** What `textOf` makes of session `session`'s main conversation, once `test` holds of it. */
+function readIn(
+	world: World,
+	session: SessionId,
+	textOf: (entries: readonly EntryRecord[]) => string,
+	test: (text: string) => boolean,
+	what: string,
+): Promise<string> {
+	return as(world, world.owner, async (ctx) => {
+		const feed = withTicks((await mainOf(session, ctx)).feed, "read")!;
+		const read = (view: unknown) => textOf((view as ConversationView | null)?.entries ?? []);
+		return read(await until(feed.view, (view) => test(read(view)), within(what, ctx)));
+	});
+}
+
+/** What this plugin tells session `session`'s main agent of itself, once that began to work. */
+export function toldIn(world: World, session: SessionId): Promise<string> {
+	const told = (entries: readonly EntryRecord[]) =>
+		entries
+			.flatMap(({ model = [] }) => model)
+			.map((message) => (message.role === "system" ? message.sections?.coordinator : undefined))
+			.find((section) => section !== undefined) ?? "";
+	return readIn(world, session, told, (text) => text !== "", "what it is told");
+}
+
 /** Session `session`'s main conversation as text, once `test` holds of it. */
 export function saidIn(
 	world: World,
@@ -330,12 +355,8 @@ export function saidIn(
 	test: (text: string) => boolean,
 	what: string,
 ): Promise<string> {
-	return as(world, world.owner, async (ctx) => {
-		const feed = withTicks((await mainOf(session, ctx)).feed, "read")!;
-		const textOf = (view: unknown) =>
-			((view as ConversationView | null)?.entries ?? []).map((entry) => lineOf(entry)).join("\n");
-		return textOf(await until(feed.view, (view) => test(textOf(view)), within(what, ctx)));
-	});
+	const textOf = (entries: readonly EntryRecord[]) => entries.map((entry) => lineOf(entry)).join("\n");
+	return readIn(world, session, textOf, test, what);
 }
 
 /** An entry as a line: its role, then its words or, for a tool's result, all of it. */

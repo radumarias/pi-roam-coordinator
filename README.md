@@ -27,6 +27,18 @@ It makes no coordinator by itself, only the **Project coordinator tools** in the
 tool with which agents make one. Press its tile on Home, then **New coordinator**; or **+ New** in any place, then
 Project coordinator. An agent makes one when asked to, where it may make places.
 
+### With a project from GitHub
+
+There is no field for a GitHub address yet, so clone the project first, on the computer threads are to work on:
+
+1. `gh repo clone <owner>/<repository> ~/dev/<repository>`. Stay signed in to `gh` there.
+2. **New coordinator**, press **Threads work in**, choose the computer, then the cloned folder.
+3. **Make**, and write what you want done.
+
+What happens then is under [Threads that change code](#threads-that-change-code) and [Pull requests](#pull-requests).
+For a coordinator you already have, set the folder in the place's Settings under Session defaults: it counts for new
+threads.
+
 ## How it works
 
 - **A coordinator** is a place. It holds the coordinator's own session, the chat, and its threads: ordinary sessions
@@ -50,8 +62,8 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 - **The queue:** work there is no room for waits on the server, listed under **Queued** in the order it goes, and starts
   by itself when a thread is done, also after a restart. Who may resolve threads may put work first or take it out, and
   so may the coordinator. What waits for a thread is given once that is done with what it does, also for a person, and
-  goes with it when it is stopped by the coordinator or marked resolved. What can't start though there is room stays in the list with why, holds up nothing behind it
-  and is tried again, less often each time; the coordinator is told once.
+  goes with it when it is stopped by the coordinator or marked resolved. What can't start though there is room stays in
+  the list with why, holds up nothing behind it and is tried again, less often each time; the coordinator is told once.
 - **A branch and folder per thread:** where the place's folder is in a git repository, each thread the coordinator starts
   works on a branch of its own, in a folder of its own. See [Threads that change code](#threads-that-change-code).
 - **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own. With a plugin
@@ -136,10 +148,14 @@ someone the chat's session alone was shared with. Their role in the place decide
 - It sends no notifications, and tells no thread of failed checks, conflicts or review comments: tell it
   yourself.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to. Only the
-  coordinator's own commands and changes to files are refused.
+  coordinator's own commands and changes to files are refused. Choose a capable one below the chat's message box: its
+  threads use that too, unless the place has one set.
 - Only a run whose end the plugin saw is reported. What a thread did while the plugin was off, or in another place, isn't
   pieced together: within about a minute the coordinator gets one line saying when it missed something, and is told to
   read the thread before acting on it. A thread it never heard of gets no such line; `look` lists it.
+- A thread at work when Pi stops goes on by itself once Pi is back. Its agent is told when a command
+  was cut off and may have run in part, and may run it again: have what isn't safe to run twice, such as a payment or a
+  migration, done while you watch.
 - When an update falls between a long question and its answer, a report may know only the question's start. It says so,
   and the coordinator is told to read the thread first.
 - The list shows lines and marks for the newest 5,000 live threads.

@@ -71,6 +71,7 @@ import {
 	FIRST_WORK,
 	folderText,
 	isDue,
+	isMadeFor,
 	isRefText,
 	RETRY_MS,
 	type SetUp,
@@ -233,8 +234,8 @@ export async function repositoryFor({ keep }: Pick<Working, "keep">, own: Own, c
 	const at = await reached(keep(), own.place, machine, ctx);
 	if (at === undefined)
 		throw invalid("args", "coordinator: the machine this workspace's folder is on can't be reached now");
-	// The folder Roam made for the coordinator's session, named like it, may be gone, and needs no git that works.
-	const isMade = found.own && lastName(people) === own.session;
+	// The one Roam made may be gone, and needs no git that works.
+	const isMade = found.own && isMadeFor(own.session, people);
 	if (found.own && (await isMissing(at, { folder: people }, ctx))) {
 		if (isMade) return undefined;
 		throw invalid("args", `coordinator: the coordinator's folder ${people} isn't there now`);

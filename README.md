@@ -155,6 +155,8 @@ someone the chat's session alone was shared with. Their role in the place decide
 - Only a run whose end the plugin saw is reported. What a thread did while the plugin was off, or in another place, isn't
   pieced together: within about a minute the coordinator gets one line saying when it missed something, and is told to
   read the thread before acting on it. A thread it never heard of gets no such line; `look` lists it.
+- A thread at work when Pi stops goes on by itself once Pi is back. A command that was cut off then runs again from its
+  beginning: have what isn't safe to run twice, such as a payment or a migration, done while you watch.
 - When an update falls between a long question and its answer, a report may know only the question's start. It says so,
   and the coordinator is told to read the thread first.
 - The list shows lines and marks for the newest 5,000 live threads.

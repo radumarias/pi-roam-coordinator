@@ -23,7 +23,7 @@ import { MachineConnections, type MachineHost } from "@earendil-works/pi-roam/v1
 import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { PROJECTS, type Wanted, wantedIn } from "./clone.ts";
 import type { CloneInput } from "./contract.ts";
-import { addressesOf, cloneInto, isTop } from "./git.ts";
+import { addressesOf, cloneInto, isTop, signedInAsGh } from "./git.ts";
 import { isGitHub, isSame, nameOf, type Repository, repositoryAt, troubleIn } from "./github.ts";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -33,6 +33,9 @@ type Root = Ctx<PiRoamPrincipal>;
 
 /** How long a clone may take, in seconds. */
 const CLONE_SECONDS = 1_800;
+
+/** Keeps programs that ask for a password in a window from doing so: nobody may be there, and it would wait for them. */
+const NO_WINDOW = { GIT_ASKPASS: "", GCM_INTERACTIVE: "never" };
 
 /** Clones projects on the machines, for the workspace kind's `making`, which has only a `ctx`. */
 const Cloner = coordinatorPlugin.local("cloner", {
@@ -104,6 +107,7 @@ async function folderOf(at: MachineHost, into: string | undefined, wanted: Wante
 	const usual = appendedPath(at.home, PROJECTS)!;
 	if (into === undefined) must(wanted, await env.createDir(usual, { recursive: true }, ctx));
 	const parent = must(wanted, await placedFolder(env, into ?? usual, ctx));
+	if (into !== undefined && (await isCloneOf(at, parent, wanted, ctx))) return parent;
 	const folder = appendedPath(parent, name)!;
 	if (!(await isThere(at, folder, wanted, ctx))) {
 		const partial = appendedPath(parent, `.${name}.cloning-${crypto.randomUUID().slice(0, 8)}`)!;
@@ -125,18 +129,24 @@ async function folderOf(at: MachineHost, into: string | undefined, wanted: Wante
 /** Clones `wanted` into `folder`, which isn't there. */
 async function clone(at: MachineHost, wanted: Wanted, folder: string, cwd: string, ctx: Root): Promise<void> {
 	const { address, repository } = wanted;
-	const { host, owner, name, ssh } = repository;
+	const { host, owner, name } = repository;
+	const git = gitOn(at, ctx, CLONE_SECONDS, NO_WINDOW);
+	let trouble = "";
 	if (isGitHub(host)) {
-		const gh = ghOn(at, ctx, CLONE_SECONDS);
-		const project = `${host}/${owner}/${name}`;
+		const gh = ghOn(at, ctx, CLONE_SECONDS, NO_WINDOW);
 		// Quiet, git says first what went wrong.
-		const trouble = troubleIn(await gh(["gh", "repo", "clone", project, folder, "--", "--quiet"], cwd));
-		if (trouble === "") return;
-		// Someone may be let in through ssh as somebody else.
-		if (!ssh && trouble !== "missing" && trouble !== "signedOut") throw failed(wanted, trouble);
+		const ran = await gh(["gh", "repo", "clone", `${host}/${owner}/${name}`, folder, "--", "--quiet"], cwd);
+		if (ran.code === 0) return signedInAsGh(gitOn(at, ctx, ASK_SECONDS, NO_WINDOW), folder, host);
+		trouble = troubleIn(ran);
+		// Cut off, it took as long as it may.
+		if (ran.code === -1) throw failed(wanted, trouble);
+		// It may have failed only after the clone.
+		must(wanted, await at.env.remove(folder, { recursive: true, force: true }, ctx));
 	}
-	const why = await cloneInto(gitOn(at, ctx, CLONE_SECONDS), cwd, address, folder);
+	const why = await cloneInto(git, cwd, address, folder);
 	if (why === undefined) return;
+	// Signed in, `gh` knows better.
+	if (trouble !== "" && trouble !== "missing" && trouble !== "signedOut") throw failed(wanted, trouble);
 	if (why !== "signIn") throw failed(wanted, why);
 	throw invalid("args", `coordinator: no ${owner}/${name} without a sign-in: run gh auth login on the computer`, {
 		message: messages.message("cloneSignIn", `${owner}/${name}`),
@@ -147,33 +157,41 @@ async function clone(at: MachineHost, wanted: Wanted, folder: string, cwd: strin
 async function isThere(at: MachineHost, folder: string, wanted: Wanted, ctx: Root): Promise<boolean> {
 	const found = await at.env.fileInfo(folder, ctx);
 	if (!found.ok && found.error.code === "not_found") return false;
-	const { kind } = must(wanted, found);
-	try {
-		const run = gitOn(at, ctx);
-		if (kind !== "file" && (await isTop(run, folder)))
-			for (const address of await addressesOf(run, folder, "")) {
-				const repository = repositoryAt(address);
-				if (repository !== undefined && (await isSameProject(at, repository, wanted.repository, ctx))) return true;
-			}
-	} catch (error) {
-		ctx.abortSignal?.throwIfAborted();
-		throw failed(wanted, (error as Error).message);
-	}
+	if (must(wanted, found).kind !== "file" && (await isCloneOf(at, folder, wanted, ctx))) return true;
 	throw invalid("args", `coordinator: there is something else in ${folder}`, {
 		message: messages.message("cloneTaken", folder),
 	});
 }
 
-/** Whether a clone's remote `there` is the project `wanted`, by whatever name ssh's settings have for its server. */
-async function isSameProject(at: MachineHost, there: Repository, wanted: Repository, ctx: Root): Promise<boolean> {
-	const host = await hostOf(at, wanted, ctx);
-	if ((await hostOf(at, there, ctx)) !== host) return false;
-	const name = `${there.owner}/${there.name}`;
-	if (isSame(name, `${wanted.owner}/${wanted.name}`)) return true;
+/** Whether folder `folder` is a clone of `wanted`; refused where git can't tell. */
+async function isCloneOf(at: MachineHost, folder: string, wanted: Wanted, ctx: Root): Promise<boolean> {
+	const run = gitOn(at, ctx);
+	try {
+		if (!(await isTop(run, folder))) return false;
+		for (const address of await addressesOf(run, folder, "")) {
+			const repository = repositoryAt(address);
+			if (repository !== undefined && (await isSameProject(at, repository, wanted.repository, ctx))) return true;
+		}
+		return false;
+	} catch (error) {
+		ctx.abortSignal?.throwIfAborted();
+		throw failed(wanted, (error as Error).message);
+	}
+}
+
+/** Whether both are one project, by whatever names ssh's settings have for its server and it had at GitHub. */
+async function isSameProject(at: MachineHost, one: Repository, other: Repository, ctx: Root): Promise<boolean> {
+	const host = await hostOf(at, other, ctx);
+	if ((await hostOf(at, one, ctx)) !== host) return false;
+	const nameIn = ({ owner, name }: Repository) => `${owner}/${name}`;
+	if (isSame(nameIn(one), nameIn(other))) return true;
 	if (!isGitHub(host)) return false;
-	// Renamed since, it is cloned by the name it has now.
-	const ran = await ghOn(at, ctx, ASK_SECONDS)(nameOf({ ...wanted, host }), at.home);
-	return ran.code === 0 && isSame(ran.out.trim(), name);
+	const nameNow = async (repository: Repository) => {
+		const ran = await ghOn(at, ctx, ASK_SECONDS)(nameOf({ ...repository, host }), at.home);
+		return ran.code === 0 ? ran.out.trim() : undefined;
+	};
+	const [name, wanted] = await Promise.all([one, other].map(nameNow));
+	return name !== undefined && wanted !== undefined && isSame(name, wanted);
 }
 
 /** What a machine answered; refused with its words where it couldn't. */

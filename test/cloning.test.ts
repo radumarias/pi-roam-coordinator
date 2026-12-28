@@ -12,7 +12,7 @@ import { BACKGROUND_CONTEXT as context, Workspace, withTicks } from "@earendil-w
 import { callAnswer, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace } from "../contract.ts";
 import { ghAnswers, ghAsked } from "./gh.ts";
-import { commit, git, testRepo } from "./repo.ts";
+import { commit, git, run, testRepo } from "./repo.ts";
 import {
 	as,
 	coordinatorAnswering,
@@ -127,6 +127,11 @@ describe("a coordinator made with a project from GitHub", () => {
 		await make(cloneOf("ann/pot"));
 		await make(cloneOf("ann/pot"));
 		assert.deepEqual((await readdir(dev)).sort(), ["new", "pot"]);
+		// Moved after it was cloned: what is there still has the old name.
+		await make(cloneOf("ann/tea"));
+		ghAnswers({}, { renamed: { "ann/tea": "leo/tea" } });
+		await make(cloneOf("leo/tea"));
+		assert.deepEqual((await readdir(dev)).sort(), ["new", "pot", "tea"]);
 	});
 
 	it("is cloned with gh too where its address is one of ssh, which may have no key", async () => {
@@ -134,6 +139,38 @@ describe("a coordinator made with a project from GitHub", () => {
 		assert.deepEqual(await readdir(dev), ["tea"]);
 		ghAnswers({}, { signedOut: true });
 		await assert.rejects(make(cloneOf("git@github.com:ann/black.git")), /gh auth login/);
+	});
+
+	it("is the folder chosen where that is the project already, with no clone inside it", async () => {
+		await make(cloneOf("ann/tea"));
+		const folder = join(dev, "tea");
+		const into = { machine: await thisMachine(world), folder };
+		const tea = await coordinatorAnswering(world, ["Hi."], { clone: { repository: "ann/tea", into } });
+		assert.equal(await folderIt(world, tea.session), folder);
+		assert.equal((await readdir(folder)).includes("tea"), false);
+	});
+
+	it("is cloned with git where gh can't, though it is signed in, and says gh's reason where neither can", async () => {
+		const fails = "Host key verification failed.";
+		ghAnswers({}, { fails });
+		await make(cloneOf("ann/tea"));
+		assert.equal(await git(join(dev, "tea"), "branch", "--show-current"), "main");
+		await assert.rejects(make(cloneOf("ann/black")), /Host key verification failed/);
+		assert.deepEqual(await readdir(dev), ["tea"]);
+	});
+
+	it("has git sign in as gh does in the clone of a private project, where git can't by itself", async () => {
+		ghAnswers({}, { lent: { "locked/tea": join(GITHUB, "ann", "tea.git") } });
+		await make(cloneOf("locked/tea"));
+		const helpers = (name: string) =>
+			run(["git", "config", "--local", "--get-regexp", "^credential"], join(dev, name));
+		assert.equal(
+			(await helpers("tea")).out,
+			"credential.https://github.com.helper \ncredential.https://github.com.helper !gh auth git-credential\n",
+		);
+		await git(GITHUB, "clone", "-q", "--bare", join(GITHUB, "ann", "tea.git"), join(GITHUB, "ann", "pot.git"));
+		await make(cloneOf("ann/pot"));
+		assert.equal((await helpers("pot")).out, "");
 	});
 
 	it("is not made over a folder with something else in it", async () => {

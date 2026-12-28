@@ -234,6 +234,19 @@ export async function cloneInto(run: Run, cwd: string, address: string, folder: 
 	return NO_SIGN_IN.test(ran.err) ? "signIn" : wordsOf(ran);
 }
 
+/**
+ * Has git sign in at `host` as `gh` does, in the clone at `root` alone, where it can't by itself: `gh` lends its sign-in
+ * only to the git it runs, and threads fetch and push without it.
+ */
+export async function signedInAsGh(run: Run, root: string, host: string): Promise<void> {
+	const asked = await git(run, root, ["ls-remote", "origin", "HEAD"]);
+	if (asked.code === 0 || !NO_SIGN_IN.test(asked.err)) return;
+	const key = `credential.https://${host}.helper`;
+	// As `gh auth setup-git` does for all: the empty one first, so none set elsewhere answers wrongly before it.
+	for (const helper of ["", "!gh auth git-credential"])
+		await said(run, root, ["config", "--local", "--add", key, helper]);
+}
+
 /** Whether a remote has the branch wanted: `there` (also with none wanted), `gone`, or `away`: it can't be reached now. */
 export type Fetched = "there" | "gone" | "away";
 

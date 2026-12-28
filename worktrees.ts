@@ -122,24 +122,15 @@ export async function ranOn(
 	return { code: missing ? 127 : -1, out, err: err || message };
 }
 
-/** Nothing asks for a password, in a terminal or a window: nobody would see it. */
-const ASKS_NOTHING = {
-	GIT_TERMINAL_PROMPT: "0",
-	GIT_ASKPASS: "",
-	GCM_INTERACTIVE: "never",
-	SSH_ASKPASS_REQUIRE: "never",
-	LC_ALL: "C",
-};
-
-/** Git on machine `at`. */
-export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS): Run {
-	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env: ASKS_NOTHING }, SAID_MAX, ctx);
+/** Git on machine `at`, `more` added to its environment: it never asks for a password, as nobody would see it. */
+export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS, more: Record<string, string> = {}): Run {
+	const env = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", LC_ALL: "C", ...more };
+	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, SAID_MAX, ctx);
 }
 
 /** `gh` on machine `at`, and the git it runs itself. */
-export function ghOn(at: MachineHost, ctx: Root, timeout: number): Run {
-	const env = { ...ASKS_NOTHING, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" };
-	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, SAID_MAX, ctx);
+export function ghOn(at: MachineHost, ctx: Root, timeout: number, more: Record<string, string> = {}): Run {
+	return gitOn(at, ctx, timeout, { GH_PROMPT_DISABLED: "1", NO_COLOR: "1", ...more });
 }
 
 /**

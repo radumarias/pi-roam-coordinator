@@ -195,7 +195,7 @@ function pullOf(nodes: readonly Node[]): Found | null {
 }
 
 /** Whether two names of repositories are the same: GitHub doesn't tell large letters from small. */
-const isSame = (one: string | undefined, other: string) => one?.toLowerCase() === other.toLowerCase();
+export const isSame = (one: string | undefined, other: string) => one?.toLowerCase() === other.toLowerCase();
 
 /** The one thing about a pull request that matters most now. */
 function stateOf(node: Node): PullState {

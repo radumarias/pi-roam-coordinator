@@ -3,6 +3,9 @@
 
 import { isGitHub, type Repository, repositoryAt } from "./github.ts";
 
+/** The folder in a person's home that projects go in where nobody chose one. */
+export const PROJECTS = "dev";
+
 /** A project to clone, and the address git takes it from: one made here, or of ssh as it was written. */
 export type Wanted = { readonly repository: Repository; readonly address: string };
 
@@ -17,15 +20,4 @@ export function wantedIn(typed: string): Wanted | undefined {
 	// The name before the @ goes to ssh: no option, and no password.
 	if (ssh) return /^(ssh:\/\/)?\w[\w.-]*@/.test(address) ? { repository, address } : undefined;
 	return web !== null && isGitHub(host) ? { repository, address: `https://${host}/${owner}/${name}.git` } : undefined;
-}
-
-/** Whether both are one project. GitHub doesn't tell large letters from small; a name of ssh's own may stand for any host. */
-export function isSameProject(one: Repository, other: Repository): boolean {
-	const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-	const isAlias = ({ ssh, host }: Repository) => ssh && !host.includes(".");
-	return (
-		same(one.owner, other.owner) &&
-		same(one.name, other.name) &&
-		(same(one.host, other.host) || isAlias(one) || isAlias(other))
-	);
 }

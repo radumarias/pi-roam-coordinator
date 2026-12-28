@@ -107,6 +107,11 @@ describe("a coordinator made with a project from GitHub", () => {
 		assert.equal(await folderIt(world, tea.session), join(dev, "tea"));
 		assert.equal(await readFile(join(dev, "tea", "mine.md"), "utf8"), "Mine\n");
 		assert.equal(ghAsked().length, asked);
+		// The same one, reached through ssh.
+		await git(join(dev, "tea"), "remote", "set-url", "origin", "git@github.com:ann/tea.git");
+		await make(cloneOf("ann/tea"));
+		await git(join(dev, "tea"), "remote", "set-url", "origin", "git@git.example.com:ann/tea.git");
+		await assert.rejects(make(cloneOf("ann/tea")), /something else/);
 	});
 
 	it("is not made over a folder with something else in it", async () => {

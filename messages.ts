@@ -28,7 +28,7 @@ export const messages = coordinatorPlugin.messages({
 		cloneUse: (name: string) =>
 			`Make clones it, in a folder named ${name}. A large one takes minutes: leave this page open.`,
 		cloneInto: "Clone into",
-		cloneFolder: "~/dev",
+		cloneFolder: (folder: string) => folder,
 		cloneAddress: "Write the GitHub project like owner/repository, or paste its address.",
 		cloneTaken: (folder: string) => `There is something else in ${folder}. Choose another folder to clone into.`,
 		cloneSignIn: (project: string) =>
@@ -164,7 +164,7 @@ export const messages = coordinatorPlugin.messages({
 		cloneUse: (name: string) =>
 			`Beim Anlegen wird es geklont, in einen Ordner namens ${name}. Ein großes dauert Minuten: Lass diese Seite offen.`,
 		cloneInto: "Klonen nach",
-		cloneFolder: "~/dev",
+		cloneFolder: (folder: string) => folder,
 		cloneAddress: "Schreib das GitHub-Projekt wie owner/repository oder füg seine Adresse ein.",
 		cloneTaken: (folder: string) => `In ${folder} ist schon etwas anderes. Wähl einen anderen Ordner.`,
 		cloneSignIn: (project: string) =>

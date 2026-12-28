@@ -122,9 +122,17 @@ export async function ranOn(
 	return { code: missing ? 127 : -1, out, err: err || message };
 }
 
-/** Git, or `gh` that runs it, on machine `at`: it never asks for a password, as nobody would see it. */
+/** Nothing asks for a password, as nobody would see it. */
+const ASKS_NOTHING = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", LC_ALL: "C" };
+
+/** Git on machine `at`. */
 export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS): Run {
-	const env = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", GH_PROMPT_DISABLED: "1", LC_ALL: "C" };
+	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env: ASKS_NOTHING }, SAID_MAX, ctx);
+}
+
+/** `gh` on machine `at`, and the git it runs itself. */
+export function ghOn(at: MachineHost, ctx: Root, timeout: number): Run {
+	const env = { ...ASKS_NOTHING, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" };
 	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, SAID_MAX, ctx);
 }
 
@@ -592,14 +600,15 @@ export async function repositoryOfRemote(at: MachineHost, root: string, remote: 
 	for (const url of await addressesOf(gitOn(at, ctx), root, remote)) {
 		const found = repositoryAt(url);
 		if (found === undefined) continue;
-		const host = found.ssh ? await hostOf(at, found, ctx) : found.host;
+		const host = await hostOf(at, found, ctx);
 		if (isGitHub(host)) return { ...found, host };
 	}
 	return undefined;
 }
 
 /** The server a repository is at: people give one other names in ssh's settings. */
-async function hostOf(at: MachineHost, { host }: Repository, ctx: Root): Promise<string> {
+export async function hostOf(at: MachineHost, { host, ssh }: Repository, ctx: Root): Promise<string> {
+	if (!ssh) return host;
 	if (host.toLowerCase() === "github.com") return "github.com";
 	const ran = await ranOn(at, ["ssh", "-G", host], { cwd: at.home, timeout: ASK_SECONDS, env: {} }, SAID_MAX, ctx);
 	if (ran.code === -1) throw new Error(`ssh: ${ran.err}`);

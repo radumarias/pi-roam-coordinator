@@ -8,42 +8,43 @@ import {
 	type Ctx,
 	type FacetHost,
 	FolderPath,
+	forbidden,
 	invalid,
 	method,
 	obj,
 	opt,
 	type PiRoamPrincipal,
 	str,
-	TypedPath,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { placedFolder, Things } from "@earendil-works/pi-roam/v1/server";
-import { MachineConnections, type MachineHost, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
-import { isSameProject, type Wanted, wantedIn } from "./clone.ts";
-import { addressesOf, type Ran, type Run, repositoryOf, wordsOf } from "./git.ts";
-import { isGitHub, repositoryAt, troubleIn } from "./github.ts";
+import { MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { type FileError, OneThing, placedFolder, type Result } from "@earendil-works/pi-roam/v1/server";
+import { MachineConnections, type MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
+import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
+import { PROJECTS, type Wanted, wantedIn } from "./clone.ts";
+import type { CloneInput } from "./contract.ts";
+import { addressesOf, cloneInto, repositoryOf } from "./git.ts";
+import { isSame, type Repository, repositoryAt, troubleIn } from "./github.ts";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { gitOn } from "./worktrees.ts";
+import { ghOn, gitOn, hostOf, reached } from "./worktrees.ts";
 
-/** The folder in a person's home that projects go in where nobody chose one. */
-const PROJECTS = "dev";
+type Root = Ctx<PiRoamPrincipal>;
 
 /** How long a clone may take, in seconds. */
 const CLONE_SECONDS = 1_800;
 
-/** Clones projects on the machines, for a workspace kind's `making`, which has only a `ctx`. */
-export const Cloner = coordinatorPlugin.local("cloner", {
+/** Clones projects on the machines, for the workspace kind's `making`, which has only a `ctx`. */
+const Cloner = coordinatorPlugin.local("cloner", {
 	version: 1,
 	params: {},
 	members: {
 		/**
-		 * Clones the project `repository` names (as typed) into folder `into` (left out: the usual one) of machine `machine`, as
-		 * the server reaches that in `workspace`; answers the clone's folder. Whether the caller may is asked before.
+		 * Clones the project `repository` names (as typed) into folder `into` (left out: the usual one) of machine `machine`,
+		 * as the server reaches that in `workspace`; answers the clone's folder. Whether the caller may is asked before.
 		 */
 		clone: method(
-			obj({ workspace: WorkspaceId, machine: MachineId, into: opt(TypedPath), repository: str() }),
+			obj({ workspace: WorkspaceId, machine: MachineId, into: opt(FolderPath), repository: str() }),
 			FolderPath,
 		),
 	},
@@ -64,92 +65,114 @@ export function serveCloner(host: FacetHost<PiRoamPrincipal>): void {
 							message: messages.message("cloneAddress"),
 						},
 					);
-				const at = await reachMachine(await ctx.get(Things, {}), connections.value, workspace, machine, ctx);
+				const at = await reached(connections.value, workspace, machine, ctx);
 				if (at === undefined) throw failed(wanted, "the computer can't be reached now");
-				return cloned(at, into, wanted, ctx);
+				return folderOf(at, into, wanted, ctx);
 			},
 		};
 	});
 }
 
+/** Where a project is cloned into, as a location to be checked like any: a scratch choice for the usual folder. */
+export async function cloneTarget({ into }: CloneInput, ctx: Root): Promise<LocationChoiceInput> {
+	if (into !== undefined) return { kind: "folder", location: into };
+	// Cast: the only thing of that kind; `""` where there is none.
+	const machine = (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value as MachineId | "";
+	if (machine === "")
+		throw forbidden("coordinator: no machine to clone on", { message: messages.message("noMachine") });
+	return { kind: "scratch", machine };
+}
+
+/** Where the clone of `repository` is, made in `target` (see `cloneTarget`), which the caller may use. */
+export async function cloned(
+	workspace: WorkspaceId,
+	repository: string,
+	target: LocationChoice,
+	ctx: Root,
+): Promise<LocationChoice> {
+	const { machine, folder: into } =
+		target.kind === "folder" ? target.location : { machine: target.machine, folder: undefined };
+	const asked = { workspace, machine, repository, ...(into === undefined ? {} : { into }) };
+	const folder = await (await ctx.get(Cloner, {})).clone(asked, ctx);
+	return { kind: "folder", location: { machine, folder } };
+}
+
 /** The folder of the clone of `wanted` in `into` on machine `at`, made where it isn't there. */
-async function cloned(
-	at: MachineHost,
-	into: string | undefined,
-	wanted: Wanted,
-	ctx: Ctx<PiRoamPrincipal>,
-): Promise<FolderPath> {
+async function folderOf(at: MachineHost, into: string | undefined, wanted: Wanted, ctx: Root): Promise<FolderPath> {
 	const { env } = at;
 	const { name } = wanted.repository;
 	const usual = appendedPath(at.home, PROJECTS)!;
 	if (into === undefined) must(wanted, await env.createDir(usual, { recursive: true }, ctx));
 	const parent = must(wanted, await placedFolder(env, into ?? usual, ctx));
 	const folder = appendedPath(parent, name)!;
-	const run = gitOn(at, ctx, CLONE_SECONDS);
-	if (await isThere(at, run, folder, wanted, ctx)) return must(wanted, await placedFolder(env, folder, ctx));
-	const partial = appendedPath(parent, `.${name}.cloning-${crypto.randomUUID().slice(0, 8)}`)!;
-	try {
-		const ran = await clonedBy(run, wanted, partial, parent);
-		if (ran.code !== 0) throw failed(wanted, wordsOf(ran));
-		const moved = await env.renameFile(partial, folder, ctx);
-		// Someone else may have cloned it meanwhile.
-		if (!moved.ok && !(await isThere(at, run, folder, wanted, ctx))) throw failed(wanted, moved.error.message);
-		return must(wanted, await placedFolder(env, folder, ctx));
-	} finally {
-		// Also after the page that asked is gone.
-		await env.remove(partial, { recursive: true, force: true }, BACKGROUND_CONTEXT);
+	if (!(await isThere(at, folder, wanted, ctx))) {
+		const partial = appendedPath(parent, `.${name}.cloning-${crypto.randomUUID().slice(0, 8)}`)!;
+		let isMoved = false;
+		try {
+			await clone(at, wanted, partial, parent, ctx);
+			const moved = await env.renameFile(partial, folder, ctx);
+			isMoved = moved.ok;
+			// Someone else may have cloned it meanwhile.
+			if (!moved.ok && !(await isThere(at, folder, wanted, ctx))) throw failed(wanted, moved.error.message);
+		} finally {
+			// Also after the page that asked is gone.
+			if (!isMoved) await env.remove(partial, { recursive: true, force: true }, BACKGROUND_CONTEXT);
+		}
 	}
+	return must(wanted, await placedFolder(env, folder, ctx));
 }
 
-/** Runs the clone of `wanted` into `folder`, which isn't there. */
-async function clonedBy(run: Run, { repository, address }: Wanted, folder: string, cwd: string): Promise<Ran> {
+/** Clones `wanted` into `folder`, which isn't there. */
+async function clone(at: MachineHost, wanted: Wanted, folder: string, cwd: string, ctx: Root): Promise<void> {
+	const { address, repository } = wanted;
 	const { host, owner, name, ssh } = repository;
-	if (!ssh && isGitHub(host)) {
-		const ran = await run(["gh", "repo", "clone", `${host}/${owner}/${name}`, folder], cwd);
-		const trouble = troubleIn(ran);
-		if (trouble !== "missing" && trouble !== "signedOut") return ran;
+	if (!ssh) {
+		const gh = ghOn(at, ctx, CLONE_SECONDS);
+		const project = `${host}/${owner}/${name}`;
+		// Quiet, git says first what went wrong.
+		const trouble = troubleIn(await gh(["gh", "repo", "clone", project, folder, "--", "--quiet"], cwd));
+		if (trouble === "") return;
+		if (trouble !== "missing" && trouble !== "signedOut") throw failed(wanted, trouble);
 	}
-	return run(["git", "clone", "--", address, folder], cwd);
+	const why = await cloneInto(gitOn(at, ctx, CLONE_SECONDS), cwd, address, folder);
+	if (why === undefined) return;
+	if (why !== "signIn") throw failed(wanted, why);
+	throw invalid("args", `coordinator: no ${owner}/${name} without a sign-in: run gh auth login on the computer`, {
+		message: messages.message("cloneSignIn", `${owner}/${name}`),
+	});
 }
 
 /** Whether `folder` is a clone of `wanted` already; refused where something else is there. */
-async function isThere(at: MachineHost, run: Run, folder: string, wanted: Wanted, ctx: Ctx<PiRoamPrincipal>) {
+async function isThere(at: MachineHost, folder: string, wanted: Wanted, ctx: Root): Promise<boolean> {
 	const found = await at.env.fileInfo(folder, ctx);
 	if (!found.ok && found.error.code === "not_found") return false;
-	must(wanted, found);
-	const own = found.ok && found.value.kind === "file" ? undefined : await repositoryOf(run, folder);
-	const addresses = own?.inside === "" ? await addressesOf(run, own.root, "") : [];
-	const isIt = addresses.some((address) => {
+	const { kind } = must(wanted, found);
+	const run = gitOn(at, ctx);
+	const own = kind === "file" ? undefined : await repositoryOf(run, folder);
+	for (const address of own?.inside === "" ? await addressesOf(run, own.root, "") : []) {
 		const repository = repositoryAt(address);
-		return repository !== undefined && isSameProject(repository, wanted.repository);
-	});
-	if (isIt) return true;
+		if (repository !== undefined && (await isSameProject(at, repository, wanted.repository, ctx))) return true;
+	}
 	throw invalid("args", `coordinator: there is something else in ${folder}`, {
 		message: messages.message("cloneTaken", folder),
 	});
 }
 
+/** Whether both are one project, by whatever name ssh's settings have for its server. */
+async function isSameProject(at: MachineHost, one: Repository, other: Repository, ctx: Root): Promise<boolean> {
+	if (!isSame(one.owner, other.owner) || !isSame(one.name, other.name)) return false;
+	return (await hostOf(at, one, ctx)) === (await hostOf(at, other, ctx));
+}
+
 /** What a machine answered; refused with its words where it couldn't. */
-function must<T>(
-	wanted: Wanted,
-	result:
-		| { readonly ok: true; readonly value: T }
-		| { readonly ok: false; readonly error: { readonly message: string } },
-): T {
+function must<T>(wanted: Wanted, result: Result<T, FileError>): T {
 	if (result.ok) return result.value;
 	throw failed(wanted, result.error.message);
 }
 
-/** What git says where it would have to ask who someone is: also of a project there isn't, so as not to tell. */
-const NO_SIGN_IN = /could not read (Username|Password)|Authentication failed/i;
-
-/** The refusal of a clone that failed, `why` in git's words. */
+/** The refusal of a clone that failed, `why` in the words of what did. */
 function failed({ repository: { owner, name } }: Wanted, why: string) {
 	const project = `${owner}/${name}`;
-	if (NO_SIGN_IN.test(why))
-		return invalid("args", `coordinator: no ${project} without a sign-in: run gh auth login on the computer`, {
-			message: messages.message("cloneSignIn", project),
-		});
 	return invalid("args", `coordinator: ${project} could not be cloned: ${why}`, {
 		message: messages.message("cloneFailed", project, why),
 	});

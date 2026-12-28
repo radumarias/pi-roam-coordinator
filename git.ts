@@ -41,7 +41,7 @@ async function answered(run: Run, cwd: string, args: readonly string[], at = cwd
 }
 
 /** Why a command failed: its last line that says so, or the last there is. */
-export function wordsOf({ code, out, err }: Ran): string {
+function wordsOf({ code, out, err }: Ran): string {
 	const lines = `${err.trim()}\n${out.trim()}`.split("\n").filter((line) => line.trim() !== "");
 	return lines.findLast((line) => /^(fatal|error):/.test(line)) ?? lines.at(-1) ?? `it failed (${code})`;
 }
@@ -214,6 +214,16 @@ export async function addressesOf(run: Run, root: string, wanted: string): Promi
 	const found = answers.flatMap(({ code, out }) => (code === 0 ? [out.trim()] : []));
 	if (found.length > 0 || !remote.includes(":")) return found;
 	return [await said(run, root, ["ls-remote", "--get-url", remote]), remote];
+}
+
+/** What git says where it would have to ask who someone is. */
+const NO_SIGN_IN = /could not read (Username|Password)|Authentication failed/i;
+
+/** Clones `address` into `folder`; gives why it couldn't, `signIn` where it lacks one: also for one there isn't. */
+export async function cloneInto(run: Run, cwd: string, address: string, folder: string): Promise<string | undefined> {
+	const ran = await git(run, cwd, ["clone", "--quiet", "--", address, folder]);
+	if (ran.code === 0) return undefined;
+	return NO_SIGN_IN.test(ran.err) ? "signIn" : wordsOf(ran);
 }
 
 /** Whether a remote has the branch wanted: `there` (also with none wanted), `gone`, or `away`: it can't be reached now. */

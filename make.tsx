@@ -16,7 +16,7 @@ import {
 import { LocationPicker, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useState } from "react";
 import styles from "./app.module.css";
-import { wantedIn } from "./clone.ts";
+import { PROJECTS, wantedIn } from "./clone.ts";
 import { CLONE_MAX, type CloneInput, GOAL_MAX } from "./contract.ts";
 import { messages } from "./messages.ts";
 
@@ -78,7 +78,7 @@ export function CoordinatorMake({ workspace, onState }: MakeProps<CoordinatorInp
 					<ValueRow
 						control={
 							<LocationPicker
-								empty={messages.message("cloneFolder")}
+								empty={messages.message("cloneFolder", `~/${PROJECTS}`)}
 								look="row"
 								onChange={setInto}
 								value={into}

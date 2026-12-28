@@ -34,8 +34,8 @@ import { RETRY_MS } from "./work.ts";
 import { type StoredFolder, WorkStore } from "./work-store.ts";
 import {
 	askSoon,
+	ghOn,
 	gitOn,
-	ranOn,
 	reached,
 	repositoryOfRemote,
 	type Thread,
@@ -52,9 +52,8 @@ const DUE_MAX = 200;
 /** How many threads are asked about at once, and how many branches in one question. */
 const AT_ONCE = 10;
 
-/** How long `gh` may take, in seconds, and the most kept of what it says. */
+/** How long `gh` may take, in seconds. */
 const GH_SECONDS = 60;
-const GH_SAID = 1_000_000;
 
 /** How often an archived thread is looked at: asked about only once it is back. */
 const AWAY_MS = 1_800_000;
@@ -259,11 +258,11 @@ async function sourceOf(
 async function heardOf({ at, repository }: Source, branches: readonly string[], root: Root): Promise<Heard> {
 	const pulls = new Map<string, Found | null>();
 	let trouble = "";
-	const options = { cwd: at.home, timeout: GH_SECONDS, env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } };
+	const gh = ghOn(at, root, GH_SECONDS);
 	try {
 		for (let from = 0; from < branches.length; from += AT_ONCE) {
 			const some = branches.slice(from, from + AT_ONCE);
-			const ran = await ranOn(at, askFor(repository, some), options, GH_SAID, root);
+			const ran = await gh(askFor(repository, some), at.home);
 			const heard = pullsIn(ran, repository, some);
 			for (const [branch, pull] of heard.pulls) pulls.set(branch, pull);
 			trouble ||= heard.trouble;

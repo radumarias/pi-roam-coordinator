@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isSameProject, wantedIn } from "../clone.ts";
+import { wantedIn } from "../clone.ts";
 
 const TEA = "https://github.com/ann/tea.git";
 
@@ -68,12 +68,4 @@ describe("the project to clone", () => {
 		])
 			assert.equal(wantedIn(typed), undefined, typed);
 	});
-});
-
-it("knows one project by any of its addresses, and no other for it", () => {
-	const same = (one: string, other: string) => isSameProject(wantedIn(one)!.repository, wantedIn(other)!.repository);
-	for (const address of ["Ann/Tea", "git@github.com:ann/tea.git", "git@work:ann/tea.git"])
-		assert.equal(same("ann/tea", address), true, address);
-	for (const address of ["leo/tea", "ann/black", "https://tea.ghe.com/ann/tea", "git@git.example.com:ann/tea"])
-		assert.equal(same("ann/tea", address), false, address);
 });

@@ -397,14 +397,19 @@ describe("a report", () => {
 describe("what happened unseen", () => {
 	/** What the coordinator hears of it: when, and where to read it, and nothing of what was said. */
 	const missedAt = async (tea: Tea) => {
-		await agedSweep();
-		const heard = await saidIn(world, tea.session, (text) => text.includes("did something unseen"), "the line");
+		const said = () => saidIn(world, tea.session, () => true, "the chat");
+		// A sweep passes over a thread whose row still says that it is busy, a moment after its run is over.
+		await eventually(async () => {
+			await agedSweep();
+			return (await said()).includes("did something unseen");
+		}, "the line");
+		const heard = await said();
 		assert.match(
 			heard,
 			/Thread "Green tea" [^\n]*did something unseen\.\n\nWhat happened in this thread [^\n]*__read/,
 		);
 		await agedSweep();
-		assert.equal((await saidIn(world, tea.session, () => true, "all")).split("did something unseen").length, 2);
+		assert.equal((await said()).split("did something unseen").length, 2);
 		assert.equal(await reportsHeard(tea), 0);
 		return heard;
 	};

@@ -100,7 +100,8 @@ ${goalText(goal)}
 /** What the main agent of a session someone made Private is told. */
 export function privateText({ goal }: Facts): string {
 	return `This session is in a coordinated workspace, but Private: its coordinator and the other sessions don't see it now, and
-nothing of it is reported to them. Whoever it is shared with later can read all of it.
+nothing of it is reported to them. Whoever it is shared with later can read all of it. Files are no part of that:
+who may see another session that works in the same folder sees them there.
 
 ${goalText(goal)}`;
 }

@@ -197,44 +197,38 @@ const FOLDERS = ".pi-coordinator";
 /** A thread's branch and folder to be: its row, and where its session works. */
 export type Planned = { readonly id: string; readonly branch: string; readonly location: LocationChoiceInput };
 
-/** The machine of `found`, where threads work; none where that is a folder of the coordinator's that is gone. */
-async function machineOf(
-	{ keep }: Pick<Working, "keep">,
-	own: Own,
-	found: NonNullable<Awaited<ReturnType<typeof workPlace>>>,
-	ctx: Root,
-): Promise<MachineHost | undefined> {
-	const at = await reached(keep(), own.place, found.location.machine, ctx);
-	if (at === undefined)
-		throw invalid("args", "coordinator: the machine this workspace's folder is on can't be reached now");
-	if (!found.own) return at;
-	const real = await placedFolder(at.env, found.location.folder, ctx);
-	if (real.ok) return at;
-	if (real.error.code === "not_found" || real.error.code === "not_directory") return undefined;
-	throw invalid("args", `coordinator: the coordinator's own folder can't be used now: ${real.error.message}`);
-}
-
-/** Where a thread without a folder of its own works, where Roam doesn't put it there by itself: with the coordinator. */
+/**
+ * Where a thread without a folder of its own works, where Roam doesn't put it there by itself: with the coordinator.
+ * Nowhere in particular where that can't be told now: an empty folder does for what changes no code.
+ */
 export async function besideOwn(
-	known: Pick<Working, "keep">,
+	{ keep }: Pick<Working, "keep">,
 	own: Own,
 	ctx: Root,
 ): Promise<LocationChoiceInput | undefined> {
 	const found = await workPlace(own, ctx);
-	if (found?.own !== true || (await machineOf(known, own, found, ctx)) === undefined) return undefined;
-	return { kind: "folder", location: found.location };
+	if (found?.own !== true) return undefined;
+	const { location } = found;
+	const at = await reached(keep(), own.place, location.machine, ctx);
+	const is = at !== undefined && (await placedFolder(at.env, location.folder, ctx)).ok;
+	return is ? { kind: "folder", location } : undefined;
 }
 
 /**
  * The repository the folder threads work in is part of, and its machine; none where that is in none. Refused where that
  * can't be told now, which then holds for every new thread that changes code.
  */
-export async function repositoryFor(known: Pick<Working, "keep">, own: Own, ctx: Root) {
+export async function repositoryFor({ keep }: Pick<Working, "keep">, own: Own, ctx: Root) {
 	const found = await workPlace(own, ctx);
-	const at = found && (await machineOf(known, own, found, ctx));
-	if (found === undefined || at === undefined) return undefined;
+	if (found === undefined) return undefined;
 	const { machine, folder: people } = found.location;
+	const at = await reached(keep(), own.place, machine, ctx);
+	if (at === undefined)
+		throw invalid("args", "coordinator: the machine this workspace's folder is on can't be reached now");
+	if (found.own && (await isMissing(at, { folder: people }, ctx))) return undefined;
 	const repository = await repositoryOf(gitOn(at, ctx), people).catch((error: Error) => {
+		// The empty folder Roam made for the coordinator's session, named like it, needs no git that works.
+		if (found.own && lastName(people) === own.session) return undefined;
 		throw invalid("args", `coordinator: git can't tell whether ${people} is in a repository: ${error.message}`);
 	});
 	return repository === undefined ? undefined : { at, machine, ...repository };
@@ -373,7 +367,11 @@ async function isLost(at: MachineHost | undefined, row: StoredFolder, ctx: Root)
 }
 
 /** Whether a folder is certainly not there: not for a machine that can't tell now. */
-async function isMissing(at: MachineHost | undefined, { folder }: StoredFolder, ctx: Root): Promise<boolean> {
+async function isMissing(
+	at: MachineHost | undefined,
+	{ folder }: Pick<StoredFolder, "folder">,
+	ctx: Root,
+): Promise<boolean> {
 	const found = await at?.env.fileInfo(folder, ctx);
 	return found?.ok === false && found.error.code === "not_found";
 }

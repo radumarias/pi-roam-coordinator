@@ -4,7 +4,7 @@
 // session coordinates, a Private session is nobody's business, and each role does what it may. One server per case.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -25,6 +25,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import type { MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { workPlace } from "../beginning.ts";
@@ -33,7 +34,7 @@ import { type Own, ownOf } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { toolName } from "../tool-names.ts";
 import { Turns } from "../turns.ts";
-import { besideOwn } from "../worktrees.ts";
+import { besideOwn, repositoryFor } from "../worktrees.ts";
 import {
 	as,
 	coordinating,
@@ -235,6 +236,36 @@ describe("a coordinated workspace", () => {
 			throw new Error("asked for a machine");
 		};
 		assert.equal(await asked(tea, (own, ctx) => besideOwn({ keep }, own, ctx)), undefined);
+	});
+
+	it("has a thread that changes no code start in a folder of its own while the machine can't be reached", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		// Nothing keeps a connection there.
+		const keep = () => ({}) as MachineKeep;
+		assert.equal(await asked(tea, (own, ctx) => besideOwn({ keep }, own, ctx)), undefined);
+		await assert.rejects(
+			asked(tea, (own, ctx) => repositoryFor({ keep }, own, ctx)),
+			/can't be reached/,
+		);
+	});
+
+	it("starts threads where git is there but doesn't work, as on a new Mac, unless people chose a folder", async () => {
+		const threads = await modelAnswering(world, ["Written."]);
+		const answers = [starting("Green tea", threads), "Started."];
+		const chosen = await coordinatorAnswering(world, answers, { folder: world.t.home });
+		const tea = await coordinatorAnswering(world, answers);
+		const { PATH } = process.env;
+		await writeFile(join(world.t.home, "git"), "#!/bin/sh\necho no developer tools were found >&2\nexit 1\n", {
+			mode: 0o755,
+		});
+		process.env.PATH = `${world.t.home}:${PATH}`;
+		try {
+			for (const { session } of [chosen, tea]) await say(world, session, "Write a note on green tea");
+			await sessionsIn(world, world.owner, tea.place, (all) => all.includes("Green tea"), "it");
+			await saidIn(world, chosen.session, (text) => /git can't tell[^\n]*no developer tools/.test(text), "why not");
+		} finally {
+			process.env.PATH = PATH;
+		}
 	});
 
 	it("knows no folder for threads while the coordinator's session is archived", async () => {

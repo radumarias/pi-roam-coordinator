@@ -61,8 +61,9 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 
 Threads at work at once don't get into each other's changes, and none touches your own copy of the code. This needs a
 place whose folder is kept in a git repository, and git 2.31 or newer on that computer. Where the place has no folder
-set, the one the coordinator itself works in counts. In any other place threads share that folder; set to a scratch
-folder in the place's session defaults, each gets an empty one of its own.
+set, the one the coordinator itself works in counts. In any other place threads share that folder. For
+an empty one each, choose Scratch folder for a new coordinator where it asks what threads work in: left as it is, though
+it says the same, they share the coordinator's.
 
 - A thread's folder is a git worktree in `~/.pi-coordinator/<repository>/`, on a new branch (`thread/<title>-<id>`).
   It begins at the remote's newest default branch; without a remote, at what your copy has checked out. The list shows

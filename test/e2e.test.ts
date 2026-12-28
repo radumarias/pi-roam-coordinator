@@ -243,6 +243,9 @@ describe("a coordinated workspace", () => {
 		// Nothing keeps a connection there.
 		const keep = () => ({}) as MachineKeep;
 		assert.equal(await asked(tea, (own, ctx) => besideOwn({ keep }, own, ctx)), undefined);
+		// One asleep never answers: what else the coordinator starts isn't held up for long.
+		const asleep = () => new Proxy({}, { get: () => () => new Promise(() => {}) }) as MachineKeep;
+		assert.equal(await asked(tea, (own, ctx) => besideOwn({ keep: asleep }, own, ctx)), undefined);
 		await assert.rejects(
 			asked(tea, (own, ctx) => repositoryFor({ keep }, own, ctx)),
 			/can't be reached/,
@@ -266,6 +269,31 @@ describe("a coordinated workspace", () => {
 		} finally {
 			process.env.PATH = PATH;
 		}
+	});
+
+	it("keeps threads out of the folder of a coordinator's session made Private", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		await as(world, world.owner, async (ctx) => {
+			const own = withTicks(await ctx.get(Workspace, { workspace: tea.session }), "share")!;
+			await own.setPrivate({ private: true }, ctx);
+		});
+		assert.equal(await asked(tea, workPlace), undefined);
+	});
+
+	it("tells a thread that began without a model also where it may not use the coordinator's", async () => {
+		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
+		const thread = await newSession(world, tea.place, "Green tea");
+		const tell = script(`return await ${TOOLS}tell({ thread: ${JSON.stringify(thread)}, message: "Go on" });`);
+		const model = await modelAnswering(world, [tell, "Told.", "Heard."]);
+		await as(world, world.owner, async (ctx) => {
+			const at = withTicks(await ctx.get(Workspace, { workspace: thread }), "hide")!;
+			await at.hideThing({ thing: model.provider, shown: false }, ctx);
+		});
+		await steering(world, world.owner, tea.session, ({ agent }, ctx) =>
+			withTicks(agent, "configure")!.setModel({ conversation: agent.main.value!, model }, ctx),
+		);
+		await say(world, tea.session, "Have it go on");
+		await saidIn(world, thread, (text) => text.includes("Go on"), "the message");
 	});
 
 	it("knows no folder for threads while the coordinator's session is archived", async () => {

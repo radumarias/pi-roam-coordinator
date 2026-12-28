@@ -6,6 +6,7 @@ import {
 	type Ctx,
 	epochNow,
 	idOf,
+	isChordError,
 	type PiRoamPrincipal,
 	type SessionId,
 	sleep,
@@ -74,7 +75,8 @@ export async function workPlace(
 	// New folders may be what people chose.
 	if (set !== null) return set.kind === "folder" ? { location: set.location, own: false } : undefined;
 	const location = (await ownAgent(own, root))?.location ?? null;
-	if (location === null) return undefined;
+	// Everyone in the workspace sees the files where its threads work: a Private session's stay its people's.
+	if (location === null || (await placed(own.session, root))?.private !== false) return undefined;
 	// The machine may be there for the coordinator's session alone: what a new session's agents get here decides.
 	const { answers } = await root.get(Gives, { workspace: own.place, callerKey: NEW_AGENTS });
 	const machine = (await until(answers, () => true, root))[location.machine];
@@ -89,7 +91,13 @@ export async function giveModel(own: Own, thread: SessionId, root: Root): Promis
 	if (held === undefined || held.model !== null) return;
 	const model = await modelFor(own, root);
 	if (model === null) return;
-	await withTicks(held.agent, "configure")?.setModel({ model }, root);
+	try {
+		await withTicks(held.agent, "configure")?.setModel({ model }, root);
+	} catch (error) {
+		// Not for this thread: it hears what it is told all the same, and a person can choose one there.
+		if (isChordError(error, "forbidden")) return;
+		throw error;
+	}
 	// A worker that runs is told of it by itself: what is sent before would run without a model once more. One that
 	// doesn't run reads it as it starts, and reports nothing now.
 	const isKnown = async () => {

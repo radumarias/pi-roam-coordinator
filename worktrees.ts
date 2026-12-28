@@ -197,6 +197,9 @@ const FOLDERS = ".pi-coordinator";
 /** A thread's branch and folder to be: its row, and where its session works. */
 export type Planned = { readonly id: string; readonly branch: string; readonly location: LocationChoiceInput };
 
+/** How long a machine may take to answer where only what changes no code would work on it. */
+const BESIDE_MS = 5_000;
+
 /**
  * Where a thread without a folder of its own works, where Roam doesn't put it there by itself: with the coordinator.
  * Nowhere in particular where that can't be told now: an empty folder does for what changes no code.
@@ -209,7 +212,8 @@ export async function besideOwn(
 	const found = await workPlace(own, ctx);
 	if (found?.own !== true) return undefined;
 	const { location } = found;
-	const at = await reached(keep(), own.place, location.machine, ctx);
+	// Whatever else is started or told waits for this.
+	const at = await Promise.race([reached(keep(), own.place, location.machine, ctx), sleep(BESIDE_MS, ctx)]);
 	const is = at !== undefined && (await placedFolder(at.env, location.folder, ctx)).ok;
 	return is ? { kind: "folder", location } : undefined;
 }

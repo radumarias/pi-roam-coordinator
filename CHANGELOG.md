@@ -2,6 +2,8 @@
 
 ### Added
 
+- **GitHub project** in the New coordinator form: name it like `owner/repository` or paste its address, and it is cloned
+  for the threads to work on.
 - Each thread the coordinator starts in a git repository works on a branch and in a folder of its own. An Editor sets
   the branch they begin at, what their names begin with and a set-up command. The folders of finished threads are
   removed, but never one with work that is nowhere else.

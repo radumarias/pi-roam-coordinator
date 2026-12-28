@@ -7,6 +7,7 @@ import {
 	BACKGROUND_CONTEXT,
 	defineFacet,
 	forbidden,
+	invalid,
 	type SessionId,
 	Workspace,
 } from "@earendil-works/pi-roam/v1";
@@ -39,6 +40,7 @@ import {
 	SessionDefaultsKind,
 } from "@earendil-works/pi-roam/v1/sessions";
 import { Bell } from "./bell.ts";
+import { Cloner, serveCloner } from "./cloning.ts";
 import {
 	COORDINATOR_SWITCHES,
 	CoordinatedWorkspace,
@@ -87,6 +89,7 @@ export default defineFacet((host, self) => {
 	/** Rung when there is a pull request to ask about. */
 	const pulls = new Bell();
 	serveStore(host);
+	serveCloner(host);
 	serveQueueStore(host);
 	serveWorkStore(host);
 	servePullStore(host);
@@ -109,10 +112,17 @@ export default defineFacet((host, self) => {
 			const above = await nearestDefaults(parent, ctx);
 			const caller = callerOf(by);
 			const requires: Requirement[] = [];
+			const { location: named, clone } = input;
+			if (clone !== undefined && named !== undefined)
+				throw invalid("args", "coordinator: name a project to clone or a location, not both");
+			// Cast: the only thing of that kind; `""` where there is none.
+			const device = (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value as MachineId | "";
+			const cloneOn = clone && (clone.into?.machine ?? device);
+			const machine = cloneOn ?? (named?.kind === "folder" ? named.location.machine : named?.machine);
+			if (machine === "" || (machine === undefined && above.location === null && device === ""))
+				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });
 			let location: LocationChoiceOrNull = above.location;
-			if (input.location !== undefined) {
-				const chosen = input.location;
-				const machine: MachineId = chosen.kind === "folder" ? chosen.location.machine : chosen.machine;
+			if (machine !== undefined) {
 				// A person or agent must pass the machine rule there, now and at the commit.
 				if (caller.kind !== "server")
 					checkMachine(
@@ -122,13 +132,18 @@ export default defineFacet((host, self) => {
 					);
 				const tick = machineTick(caller);
 				if (tick !== undefined) requires.push({ kind: "answer", workspace: parent, thing: machine, caller, tick });
-				location =
-					chosen.kind === "scratch"
-						? chosen
-						: { kind: "folder", location: await placedLocation(parent, chosen.location, ctx) };
+				if (clone !== undefined) {
+					const { repository, into } = clone;
+					const cloner = await ctx.get(Cloner, {});
+					const folder = await cloner.clone(
+						{ workspace: parent, machine, repository, ...(into && { into: into.folder }) },
+						ctx,
+					);
+					location = { kind: "folder", location: { machine, folder } };
+				} else if (named?.kind === "folder")
+					location = { kind: "folder", location: await placedLocation(parent, named.location, ctx) };
+				else if (named !== undefined) location = named;
 			}
-			if (location === null && (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value === "")
-				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });
 			// Shared: everyone in the workspace sees its sessions; one person's own can still be made Private.
 			const defaults: SessionDefaults = { model: above.model, location, shared: true, opensWith: above.opensWith };
 			return {

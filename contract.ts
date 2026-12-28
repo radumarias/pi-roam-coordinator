@@ -30,7 +30,7 @@ import {
 	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
-import { Location, ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { Location, LocationInput, ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { WidgetKind } from "@earendil-works/pi-roam/v1/html-widgets";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { ControlAnswer, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
@@ -43,6 +43,18 @@ export const CoordinatorApp = coordinatorPlugin.app("app");
 
 /** The longest goal: a paragraph or a page, not a document. */
 export const GOAL_MAX = 8_000;
+
+/** The longest a project's name or address may be. */
+export const CLONE_MAX = 500;
+
+/**
+ * A project from GitHub to clone for a new workspace's threads: `repository` as someone names it (`wantedIn`), `into`
+ * the folder its own goes in (`dev` in the home on This device when left out).
+ */
+export const CloneInput = obj({ repository: str({ min: 1, max: CLONE_MAX }), into: opt(LocationInput) });
+
+/** A project from GitHub to clone (see `CloneInput`). */
+export type CloneInput = Static<typeof CloneInput>;
 
 /** The longest line a thread shows of where it stands. */
 export const LINE_MAX = 200;
@@ -358,7 +370,8 @@ export const CoordinatedSummary = defineSummary({ version: 1, schema: obj({ sess
 
 /**
  * A coordinated workspace: opens with the app, wherever it is made or moved; made with its Coordinator, its session
- * defaults (where its sessions work: `location`, the nearest defaults' when left out) and, right after, its
+ * defaults (where its sessions work: `location`, or the clone of the project `clone` names, the nearest defaults' when
+ * both are left out) and, right after, its
  * coordinator's session. The threads are the other sessions right below it.
  */
 export const CoordinatedWorkspace = coordinatorPlugin.workspace("workspace", {
@@ -367,6 +380,7 @@ export const CoordinatedWorkspace = coordinatorPlugin.workspace("workspace", {
 	input: obj({
 		goal: opt(Goal),
 		location: opt(LocationChoiceInput),
+		clone: opt(CloneInput),
 		private: opt(bool()),
 	}),
 	showsThings: true,

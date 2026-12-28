@@ -41,7 +41,7 @@ async function answered(run: Run, cwd: string, args: readonly string[], at = cwd
 }
 
 /** Why a command failed: its last line that says so, or the last there is. */
-function wordsOf({ code, out, err }: Ran): string {
+export function wordsOf({ code, out, err }: Ran): string {
 	const lines = `${err.trim()}\n${out.trim()}`.split("\n").filter((line) => line.trim() !== "");
 	return lines.findLast((line) => /^(fatal|error):/.test(line)) ?? lines.at(-1) ?? `it failed (${code})`;
 }

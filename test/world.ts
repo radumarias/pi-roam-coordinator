@@ -49,6 +49,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/web";
 import {
+	type CloneInput,
 	CoordinatedWorkspace,
 	type CoordinatorId,
 	CoordinatorKind,
@@ -136,6 +137,7 @@ export async function coordinatorAnswering(
 		readonly goal?: string;
 		readonly private?: boolean;
 		readonly location?: LocationChoiceInput;
+		readonly clone?: CloneInput;
 		/** Where its threads work, on the server's own machine. */
 		readonly folder?: string;
 	} = {},

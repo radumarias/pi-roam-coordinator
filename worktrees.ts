@@ -122,9 +122,9 @@ export async function ranOn(
 	return { code: missing ? 127 : -1, out, err: err || message };
 }
 
-/** Git on machine `at`: it never asks for a password, as nobody would see it. */
+/** Git, or `gh` that runs it, on machine `at`: it never asks for a password, as nobody would see it. */
 export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS): Run {
-	const env = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", LC_ALL: "C" };
+	const env = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", GH_PROMPT_DISABLED: "1", LC_ALL: "C" };
 	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, SAID_MAX, ctx);
 }
 

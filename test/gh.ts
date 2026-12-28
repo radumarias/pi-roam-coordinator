@@ -19,6 +19,13 @@ const branches = process.argv.flatMap((one) => /^b\\d+=(.*)$/.exec(one)?.slice(1
 appendFileSync(${JSON.stringify(ASKED)}, JSON.stringify(process.argv.slice(2).filter((one) => !one.startsWith("query="))) + "\\n");
 const { signedOut, unreadable, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
 if (signedOut) { console.error("To get started with GitHub CLI, please run:  gh auth login"); process.exit(4); }
+if (process.argv[2] === "repo") {
+	const [, , , , whole, folder] = process.argv;
+	const args = ["clone", "--quiet", "https://" + whole + ".git", folder];
+	const { status } = require("node:child_process").spawnSync("git", args, { stdio: ["ignore", "ignore", "ignore"] });
+	if (status !== 0) console.error("GraphQL: Could not resolve to a Repository with the name '" + whole.replace(/^[^/]+[/]/, "") + "'. (repository)");
+	process.exit(status === 0 ? 0 : 1);
+}
 const nameWithOwner = given("owner") + "/" + given("name");
 if (unreadable.includes(nameWithOwner)) {
 	console.log(JSON.stringify({ data: { repository: null } }));

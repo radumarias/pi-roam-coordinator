@@ -230,29 +230,38 @@ const NO_SIGN_IN =
 /** Why a clone failed, in git's words or ssh's; `isUnknown`: for want of a sign-in, also where there is no such one. */
 export type Unclonable = { readonly why: string; readonly isUnknown: boolean };
 
-/** Clones `address` into `folder`; gives why it couldn't, and throws where it was cut off. */
+/**
+ * Clones `address` into `folder`, with `settings` set there from the start; gives why it couldn't, and throws where it
+ * was cut off.
+ */
 export async function cloneInto(
 	run: Run,
 	cwd: string,
 	address: string,
 	folder: string,
+	settings: readonly string[],
 ): Promise<Unclonable | undefined> {
-	const ran = await answered(run, cwd, ["clone", "--quiet", "--", address, folder]);
+	const ran = await answered(run, cwd, ["clone", "--quiet", ...settings, "--", address, folder]);
 	if (ran.code === 0) return undefined;
 	const unknown = ran.err.split("\n").find((line) => NO_SIGN_IN.test(line));
 	return { why: unknown ?? wordsOf(ran), isUnknown: unknown !== undefined };
 }
 
 /**
- * Has git alone work in what `gh` cloned from `host` to `root`: with `gh`'s sign-in, which that lends only the git it
- * runs itself, and with no remote it was forked from, where `gh` would open pull requests.
+ * What has `git clone` set the clone to sign in to `host` as `gh` does, which lends that only the git it runs itself:
+ * `alone`, or after what else signs git in on that machine.
  */
-export async function readied(run: Run, root: string, host: string): Promise<void> {
-	const key = `credential.https://${host}.helper`;
-	// As `gh auth setup-git` does for all: the empty one first, so none set elsewhere answers before it.
-	for (const helper of ["", "!gh auth git-credential"])
-		await said(run, root, ["config", "--local", "--add", key, helper]);
-	if ((await remotesOf(run, root)).includes("upstream")) await said(run, root, ["remote", "remove", "upstream"]);
+export function asGh(host: string, alone: boolean): readonly string[] {
+	// The empty one drops those set elsewhere, as `gh auth setup-git` has it.
+	const helpers = [...(alone ? [""] : []), "!gh auth git-credential"];
+	return helpers.flatMap((helper) => ["-c", `credential.https://${host}.helper=${helper}`]);
+}
+
+/** Drops the remote `gh` adds to the clone of a fork, for what that was forked from: pull requests would go there. */
+export async function withoutUpstream(run: Run, root: string): Promise<void> {
+	const remotes = await remotesOf(run, root);
+	// Git may be set to call the one it cloned from like that.
+	if (remotes.length > 1 && remotes.includes("upstream")) await said(run, root, ["remote", "remove", "upstream"]);
 }
 
 /** Whether a remote has the branch wanted: `there` (also with none wanted), `gone`, or `away`: it can't be reached now. */

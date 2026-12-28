@@ -34,10 +34,10 @@ Project coordinator. An agent makes one when asked to, where it may make places.
    its own in there.
 3. **Make** clones it: leave the page open meanwhile, a large one takes minutes. Then write what you want done.
 
-It is cloned with `gh`, so for a private project be signed in on that computer (`gh auth login`), or with git alone, also
-through ssh where you paste such an address. In what `gh` cloned git signs in as `gh` does, so threads can push. A clone
-that is there already is used as it is, and nothing is made over a folder with something else in it. For a project that isn't on GitHub, clone it
-yourself and choose its folder under **Threads work in**.
+It is cloned with `gh`, so for a private project be signed in on that computer (`gh auth login`), or with git alone,
+also through ssh where you paste such an address. Where you are signed in to `gh`, git signs in as it does in the clone,
+so threads can push. A clone that is there already is used as it is, and nothing is made over a folder with something
+else in it. For a project that isn't on GitHub, clone it yourself and choose its folder under **Threads work in**.
 
 What happens then is under [Threads that change code](#threads-that-change-code) and [Pull requests](#pull-requests).
 For a coordinator you already have, set the folder in the place's Settings under Session defaults: it counts for new

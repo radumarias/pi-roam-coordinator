@@ -26,15 +26,15 @@ if (of !== undefined) {
 	process.exit(0);
 }
 if (process.argv[2] === "repo") {
-	const [, , , , asked, folder] = process.argv;
+	const [, , , , asked, folder, , ...more] = process.argv;
 	const whole = "github.com/" + nowNamed(asked.replace("github.com/", ""));
-	const args = ["clone", "--quiet", "https://" + whole + ".git", folder];
-	const git = (...words) => require("node:child_process").spawnSync("git", words, { stdio: "ignore" }).status;
-	const status = git(...args);
+	const args = ["clone", ...more, "https://" + whole + ".git", folder];
+	const git = (...words) => require("node:child_process").spawnSync("git", words, { encoding: "utf8" });
+	const { status, stderr } = git(...args);
 	// As of a fork: what it was forked from.
 	git("-C", folder, "remote", "add", "upstream", "https://github.com/leo/tea.git");
 	if (fails !== "") { console.error(fails); process.exit(1); }
-	if (status !== 0) console.error("GraphQL: Could not resolve to a Repository with the name '" + whole.replace(/^[^/]+[/]/, "") + "'. (repository)");
+	if (status !== 0) console.error(stderr.includes("filter") || stderr.includes("already exists") ? stderr : "GraphQL: Could not resolve to a Repository with the name '" + whole.replace(/^[^/]+[/]/, "") + "'. (repository)");
 	process.exit(status === 0 ? 0 : 1);
 }
 const nameWithOwner = given("owner") + "/" + given("name");

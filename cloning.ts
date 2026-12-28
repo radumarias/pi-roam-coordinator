@@ -23,7 +23,7 @@ import { MachineConnections, type MachineHost } from "@earendil-works/pi-roam/v1
 import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { PROJECTS, type Wanted, wantedIn } from "./clone.ts";
 import type { CloneInput } from "./contract.ts";
-import { addressesOf, cloneInto, isTop, readied } from "./git.ts";
+import { addressesOf, asGh, cloneInto, isTop, withoutUpstream } from "./git.ts";
 import { isGitHub, isSame, nameOf, type Repository, repositoryAt, troubleIn } from "./github.ts";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -127,34 +127,40 @@ async function folderOf(at: MachineHost, into: string | undefined, wanted: Wante
 }
 
 /**
- * Clones `wanted` into `folder`, which isn't there: with `gh` first, or through ssh where the address says so, and with
- * the other where that can't.
+ * Clones `wanted` into `folder`, which isn't there: through ssh where its address says so, else or where that can't with
+ * `gh`, and at last with git by the project's page.
  */
 async function clone(at: MachineHost, wanted: Wanted, folder: string, cwd: string, ctx: Root): Promise<void> {
 	const { address, repository } = wanted;
 	const { owner, name, ssh } = repository;
 	const host = await told(wanted, hostOf(at, repository, ctx), ctx);
 	const git = gitOn(at, ctx, CLONE_SECONDS, NO_WINDOW);
-	/** Gives what keeps `gh` from it, as `troubleIn`. */
-	const byGh = async () => {
-		const gh = ghOn(at, ctx, CLONE_SECONDS, NO_WINDOW);
-		// Quiet, git says first what went wrong.
-		const ran = await gh(["gh", "repo", "clone", `${host}/${owner}/${name}`, folder, "--", "--quiet"], cwd);
-		if (ran.code === -1) throw failed(wanted, troubleIn(ran));
-		if (ran.code === 0) await told(wanted, readied(git, folder, host), ctx);
-		// It may have failed only after the clone.
-		else must(wanted, await at.env.remove(folder, { recursive: true, force: true }, ctx));
-		return troubleIn(ran);
+	// A clone may fail with its folder made, where the next would find it.
+	const cleared = async () => must(wanted, await at.env.remove(folder, { recursive: true, force: true }, ctx));
+	const byGit = async (from: string, settings: readonly string[]) => {
+		const found = await told(wanted, cloneInto(git, cwd, from, folder, settings), ctx);
+		if (found !== undefined) await cleared();
+		return found;
 	};
-	let trouble = ssh ? undefined : await byGh();
-	if (trouble === "") return;
-	const found = await told(wanted, cloneInto(git, cwd, address, folder), ctx);
+	if (ssh) {
+		const found = await byGit(address, []);
+		if (found === undefined) return;
+		if (!isGitHub(host)) throw failed(wanted, found.why);
+	}
+	// Quiet, git says first what went wrong.
+	const flags = ["--quiet", ...asGh(host, true)];
+	const gh = ghOn(at, ctx, CLONE_SECONDS, NO_WINDOW);
+	const ran = await gh(["gh", "repo", "clone", `${host}/${owner}/${name}`, folder, "--", ...flags], cwd);
+	const trouble = troubleIn(ran);
+	if (ran.code === -1) throw failed(wanted, trouble);
+	if (trouble === "") return told(wanted, withoutUpstream(git, folder), ctx);
+	await cleared();
+	const isSignedIn = trouble !== "missing" && trouble !== "signedOut";
+	const found = await byGit(`https://${host}/${owner}/${name}.git`, isSignedIn ? asGh(host, false) : []);
 	if (found === undefined) return;
-	if (ssh && isGitHub(host)) trouble = await byGh();
-	if (trouble === "") return;
 	// Signed in, `gh` knows better.
-	if (trouble !== undefined && trouble !== "missing" && trouble !== "signedOut") throw failed(wanted, trouble);
-	if (trouble === undefined || !found.isUnknown) throw failed(wanted, found.why);
+	if (isSignedIn) throw failed(wanted, trouble);
+	if (!found.isUnknown) throw failed(wanted, found.why);
 	throw invalid("args", `coordinator: no ${owner}/${name} without a sign-in: run gh auth login on the computer`, {
 		message: messages.message("cloneSignIn", `${owner}/${name}`),
 	});

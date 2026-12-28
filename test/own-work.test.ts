@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { heldBack } from "../own-work.ts";
-import { coordinatorText } from "../prompts.ts";
+import { coordinatorText, threadText } from "../prompts.ts";
 import { toolName } from "../tool-names.ts";
 
 it("runs no commands and changes no files, and is told what to call instead", () => {
@@ -26,4 +26,9 @@ it("is told first of all that threads do the work, and shown how one is started"
 	// Two at once would write over each other's files.
 	assert.match(coordinatorText({ goal: "" }), /`shared: true`/);
 	assert.match(coordinatorText({ goal: "" }), new RegExp(`${toolName("start")}\\(\\{ title: `));
+});
+
+it("tells a thread in the folder made for the coordinator to keep its files apart, and no other", () => {
+	assert.match(threadText({ goal: "", isBeside: true }), /subfolder of its own/);
+	assert.doesNotMatch(threadText({ goal: "", isBeside: false }), /subfolder/);
 });

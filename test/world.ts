@@ -323,6 +323,19 @@ export function say(
 	});
 }
 
+/** What this plugin tells session `session`'s main agent of itself, once that began to work. */
+export function toldIn(world: World, session: SessionId): Promise<string> {
+	return as(world, world.owner, async (ctx) => {
+		const feed = withTicks((await mainOf(session, ctx)).feed, "read")!;
+		const told = (view: unknown) =>
+			((view as ConversationView | null)?.entries ?? [])
+				.flatMap(({ model = [] }) => model)
+				.map((message) => (message.role === "system" ? message.sections?.coordinator : undefined))
+				.find((section) => section !== undefined) ?? "";
+		return told(await until(feed.view, (view) => told(view) !== "", within("what it is told", ctx)));
+	});
+}
+
 /** Session `session`'s main conversation as text, once `test` holds of it. */
 export function saidIn(
 	world: World,

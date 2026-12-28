@@ -16,7 +16,9 @@ import {
 	type Ctx,
 	defineFacet,
 	isChordError,
+	lastName,
 	type PiRoamPrincipal,
+	type SessionId,
 	sessionOf,
 	until,
 	Workspace,
@@ -185,10 +187,16 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 				case "coordinator":
 					return coordinatorText({ goal });
 				case "thread":
-					return threadText({ goal });
+					return threadText({ goal, isBeside: isBeside(read.session.value, objects) });
 			}
 		},
 	};
+}
+
+/** Whether the session works in the folder Roam made for the coordinator's, which is named like that. */
+function isBeside(coordinator: SessionId | null, { agent }: SessionObjects): boolean {
+	const folder = agent.location.value?.folder;
+	return coordinator !== null && folder !== undefined && lastName(folder) === coordinator;
 }
 
 /** What is known of the folder, by conversation: a subagent may go on after the main one's run. */

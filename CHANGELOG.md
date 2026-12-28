@@ -14,7 +14,7 @@
 ### Fixed
 
 - In a workspace without a folder each thread worked in an empty one of its own, so its Files didn't show what it made
-  for the others. Those the coordinator starts now share its own.
+  for the others. Those the coordinator starts now share its own, each told to keep its files in a subfolder there.
 - A thread failed at once where its workspace has no model set for new sessions. It now starts on the coordinator's own, and one
   that began without gets it with the coordinator's next message.
 - A thread waiting for a person's answer was at times reported as done, when Pi recorded its question a moment late.

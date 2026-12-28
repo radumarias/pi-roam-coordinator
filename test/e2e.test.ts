@@ -189,7 +189,7 @@ describe("a coordinated workspace", () => {
 		assert.notEqual(own, undefined);
 		// What its Files show.
 		assert.equal(await folderIt(world, names.get("Green tea")!), own);
-		assert.match(await toldIn(world, names.get("Green tea")!), /subfolder of its own/);
+		assert.match(await toldIn(world, names.get("Green tea")!), /in a subfolder/);
 	});
 
 	it("has each thread in a folder of its own where the workspace is set to that, or the coordinator's is gone", async () => {

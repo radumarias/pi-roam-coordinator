@@ -103,8 +103,8 @@ ${goalText(goal)}
 
 /** For a thread among others in a folder with no order of its own: files of one name would replace each other. */
 const BESIDE = `
-- You work in the coordinator's own folder, as other threads do. Put all files you make in a subfolder of its own, named
-  after your task, unless your task names another place or goes on with files there. Say their full path in your report.`;
+- You began in the coordinator's own folder, which other threads share. Put all files you make there in a subfolder
+  named after your task, unless your task names another place or goes on with files there.`;
 
 /** What the main agent of a session someone made Private is told. */
 export function privateText({ goal }: Facts): string {

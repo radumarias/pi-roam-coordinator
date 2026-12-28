@@ -31,16 +31,13 @@ Project coordinator. An agent makes one when asked to, where it may make places.
 
 There is no field for a GitHub address yet, so clone the project first, on the computer threads are to work on:
 
-1. `gh repo clone <owner>/<repository> ~/dev/<repository>`. `gh` must be signed in there: threads open their pull
-   requests with it.
+1. `gh repo clone <owner>/<repository> ~/dev/<repository>`. Stay signed in to `gh` there.
 2. **New coordinator**, press **Threads work in**, choose the computer, then the cloned folder.
 3. **Make**, and write what you want done.
 
-Each piece of work then gets its own branch, folder and pull request; your clone stays as it is. For a coordinator you
-already have, set the folder in the place's Settings under Session defaults: it counts for new threads.
-
-A capable model makes the most difference: the coordinator uses the one chosen below its message box, and so do its
-threads unless the place has one set.
+What happens then is under [Threads that change code](#threads-that-change-code) and [Pull requests](#pull-requests).
+For a coordinator you already have, set the folder in the place's Settings under Session defaults: it counts for new
+threads.
 
 ## How it works
 
@@ -151,7 +148,8 @@ someone the chat's session alone was shared with. Their role in the place decide
 - It sends no notifications, and tells no thread of failed checks, conflicts or review comments: tell it
   yourself.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to. Only the
-  coordinator's own commands and changes to files are refused.
+  coordinator's own commands and changes to files are refused. Choose a capable one below the chat's message box: its
+  threads use that too, unless the place has one set.
 - Only a run whose end the plugin saw is reported. What a thread did while the plugin was off, or in another place, isn't
   pieced together: within about a minute the coordinator gets one line saying when it missed something, and is told to
   read the thread before acting on it. A thread it never heard of gets no such line; `look` lists it.

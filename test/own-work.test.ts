@@ -29,6 +29,6 @@ it("is told first of all that threads do the work, and shown how one is started"
 });
 
 it("tells a thread in the folder made for the coordinator to keep its files apart, and no other", () => {
-	assert.match(threadText({ goal: "", isBeside: true }), /subfolder of its own/);
+	assert.match(threadText({ goal: "", isBeside: true }), /in a subfolder/);
 	assert.doesNotMatch(threadText({ goal: "", isBeside: false }), /subfolder/);
 });

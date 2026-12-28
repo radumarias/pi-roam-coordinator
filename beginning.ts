@@ -15,11 +15,13 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import type { Location, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { Gives, NEW_AGENTS } from "@earendil-works/pi-roam/v1/server";
 import { machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
+import { listOffers } from "@earendil-works/pi-roam/v1/server/providers";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
-import type { Own } from "./standing.ts";
+import { type Own, placed } from "./standing.ts";
 
 /** How long a thread's worker may take to say that it has its model. */
 const KNOWN_MS = 2_000;
@@ -42,9 +44,21 @@ async function agentOf(session: SessionId, root: Root) {
 	};
 }
 
-/** What a thread works with where nobody named a model: what its workspace has set, else the coordinator's own. */
-export async function modelFor({ place, session }: Own, root: Root): Promise<ModelChoice | null> {
-	return (await nearestDefaults(place, root)).model ?? (await agentOf(session, root))?.model ?? null;
+/** What the coordinator itself works with and where; none while its session is archived or not made yet. */
+async function ownAgent({ session }: Own, root: Root) {
+	return session === "" || (await placed(session, root)) === undefined ? undefined : agentOf(session, root);
+}
+
+/**
+ * What a thread works with where nobody named a model: what its workspace has set, else the coordinator's own; `null`
+ * too where that is for the coordinator's session alone.
+ */
+export async function modelFor(own: Own, root: Root): Promise<ModelChoice | null> {
+	const { model: set } = await nearestDefaults(own.place, root);
+	const model = set ?? (await ownAgent(own, root))?.model ?? null;
+	if (set !== null || model === null) return model;
+	const offered = await root.get(SessionModels, { workspace: own.place, agents: "new" });
+	return (await listOffers(offered, model, root)) ? model : null;
 }
 
 /**
@@ -53,18 +67,19 @@ export async function modelFor({ place, session }: Own, root: Root): Promise<Mod
  * an empty one of its own.
  */
 export async function workPlace(
-	{ place, session }: Own,
+	own: Own,
 	root: Root,
 ): Promise<{ readonly location: Location; readonly own: boolean } | undefined> {
-	const { location: set } = await nearestDefaults(place, root);
+	const { location: set } = await nearestDefaults(own.place, root);
 	// New folders may be what people chose.
 	if (set !== null) return set.kind === "folder" ? { location: set.location, own: false } : undefined;
-	const location = session === "" ? null : ((await agentOf(session, root))?.location ?? null);
+	const location = (await ownAgent(own, root))?.location ?? null;
 	if (location === null) return undefined;
 	// The machine may be there for the coordinator's session alone: what a new session's agents get here decides.
-	const { answers } = await root.get(Gives, { workspace: place, callerKey: NEW_AGENTS });
+	const { answers } = await root.get(Gives, { workspace: own.place, callerKey: NEW_AGENTS });
 	const machine = (await until(answers, () => true, root))[location.machine];
-	const may = machine?.implements === Machine.name && machineAvailable({ kind: "agent", session }, machine);
+	const may =
+		machine?.implements === Machine.name && machineAvailable({ kind: "agent", session: own.session }, machine);
 	return may ? { location, own: true } : undefined;
 }
 

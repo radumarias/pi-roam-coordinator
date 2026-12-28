@@ -197,15 +197,21 @@ const FOLDERS = ".pi-coordinator";
 /** A thread's branch and folder to be: its row, and where its session works. */
 export type Planned = { readonly id: string; readonly branch: string; readonly location: LocationChoiceInput };
 
-/** The folder threads work in (`workPlace`) on its machine, none for one of the coordinator's that is gone. */
-async function workedIn({ keep }: Pick<Working, "keep">, own: Own, ctx: Root) {
-	const found = await workPlace(own, ctx);
-	if (found === undefined) return undefined;
+/** The machine of `found`, where threads work; none where that is a folder of the coordinator's that is gone. */
+async function machineOf(
+	{ keep }: Pick<Working, "keep">,
+	own: Own,
+	found: NonNullable<Awaited<ReturnType<typeof workPlace>>>,
+	ctx: Root,
+): Promise<MachineHost | undefined> {
 	const at = await reached(keep(), own.place, found.location.machine, ctx);
 	if (at === undefined)
 		throw invalid("args", "coordinator: the machine this workspace's folder is on can't be reached now");
-	if (found.own && !(await placedFolder(at.env, found.location.folder, ctx)).ok) return undefined;
-	return { ...found, at };
+	if (!found.own) return at;
+	const real = await placedFolder(at.env, found.location.folder, ctx);
+	if (real.ok) return at;
+	if (real.error.code === "not_found" || real.error.code === "not_directory") return undefined;
+	throw invalid("args", `coordinator: the coordinator's own folder can't be used now: ${real.error.message}`);
 }
 
 /** Where a thread without a folder of its own works, where Roam doesn't put it there by itself: with the coordinator. */
@@ -214,8 +220,9 @@ export async function besideOwn(
 	own: Own,
 	ctx: Root,
 ): Promise<LocationChoiceInput | undefined> {
-	const found = await workedIn(known, own, ctx);
-	return found?.own ? { kind: "folder", location: found.location } : undefined;
+	const found = await workPlace(own, ctx);
+	if (found?.own !== true || (await machineOf(known, own, found, ctx)) === undefined) return undefined;
+	return { kind: "folder", location: found.location };
 }
 
 /**
@@ -223,9 +230,9 @@ export async function besideOwn(
  * can't be told now, which then holds for every new thread that changes code.
  */
 export async function repositoryFor(known: Pick<Working, "keep">, own: Own, ctx: Root) {
-	const found = await workedIn(known, own, ctx);
-	if (found === undefined) return undefined;
-	const { at } = found;
+	const found = await workPlace(own, ctx);
+	const at = found && (await machineOf(known, own, found, ctx));
+	if (found === undefined || at === undefined) return undefined;
 	const { machine, folder: people } = found.location;
 	const repository = await repositoryOf(gitOn(at, ctx), people).catch((error: Error) => {
 		throw invalid("args", `coordinator: git can't tell whether ${people} is in a repository: ${error.message}`);

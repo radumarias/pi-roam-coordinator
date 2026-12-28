@@ -29,10 +29,11 @@ import { ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { workPlace } from "../beginning.ts";
 import { CoordinatedWorkspace, type CoordinatorId, CoordinatorKind, CoordinatorToolsKind } from "../contract.ts";
-import { ownOf } from "../standing.ts";
+import { type Own, ownOf } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { toolName } from "../tool-names.ts";
 import { Turns } from "../turns.ts";
+import { besideOwn } from "../worktrees.ts";
 import {
 	as,
 	coordinating,
@@ -42,6 +43,7 @@ import {
 	listedFor,
 	makePlace,
 	modelAnswering,
+	moving,
 	newSession,
 	notesOf,
 	pluginCopy,
@@ -52,6 +54,7 @@ import {
 	sessionsIn,
 	startOn,
 	steering,
+	type Tea,
 	TOOLS,
 	teaAt,
 	thisMachine,
@@ -201,13 +204,48 @@ describe("a coordinated workspace", () => {
 		}
 	});
 
+	it("gives threads no model that only the coordinator's own session has", async () => {
+		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
+		const start = script(`return await ${TOOLS}start({ title: "Green tea", brief: "Write the note." });`);
+		const own = { ...world, pi: tea.session };
+		const model = await modelAnswering(own, [start, "Started.", "Heard."]);
+		await steering(world, world.owner, tea.session, async ({ agent }, ctx) => {
+			await withTicks(agent, "configure")!.setModel({ conversation: agent.main.value!, model }, ctx);
+		});
+		await say(world, tea.session, "Write a note on green tea");
+		// It is there, for a person to choose one.
+		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
+		assert.equal(
+			await steering(world, world.owner, names.get("Green tea")!, async ({ agent }) => agent.model.value),
+			null,
+		);
+	});
+
+	/** Asks as the server where threads of `tea` work. */
+	const asked = <T>(tea: Tea, ask: (own: Own, ctx: Ctx<PiRoamPrincipal>) => Promise<T>) =>
+		world.t.host.root(
+			async (ctx) =>
+				ask(await ownOf({ store: await ctx.get(CoordinatorStore, {}), ...tea, turns: new Turns() }, ctx), ctx),
+			context,
+		);
+
+	it("needs no machine to tell that threads work in the workspace's own folder", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."], { folder: world.t.home });
+		const keep = () => {
+			throw new Error("asked for a machine");
+		};
+		assert.equal(await asked(tea, (own, ctx) => besideOwn({ keep }, own, ctx)), undefined);
+	});
+
+	it("knows no folder for threads while the coordinator's session is archived", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		await moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: tea.session, archived: true }, ctx));
+		assert.equal(await asked(tea, workPlace), undefined);
+	});
+
 	it("has threads work beside the coordinator only on a machine the workspace may use", async () => {
 		const tea = await coordinatorAnswering(world, ["Hi."]);
-		const where = () =>
-			world.t.host.root(async (ctx) => {
-				const own = await ownOf({ store: await ctx.get(CoordinatorStore, {}), ...tea, turns: new Turns() }, ctx);
-				return workPlace(own, ctx);
-			}, context);
+		const where = () => asked(tea, workPlace);
 		const machine = await thisMachine(world);
 		const folder = await folderIt(world, tea.session);
 		assert.deepEqual(await where(), { location: { machine, folder }, own: true });

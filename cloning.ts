@@ -23,7 +23,7 @@ import { MachineConnections, type MachineHost } from "@earendil-works/pi-roam/v1
 import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { PROJECTS, type Wanted, wantedIn } from "./clone.ts";
 import type { CloneInput } from "./contract.ts";
-import { addressesOf, cloneInto, isTop, signedInAsGh } from "./git.ts";
+import { addressesOf, cloneInto, isTop, readied } from "./git.ts";
 import { isGitHub, isSame, nameOf, type Repository, repositoryAt, troubleIn } from "./github.ts";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -107,7 +107,7 @@ async function folderOf(at: MachineHost, into: string | undefined, wanted: Wante
 	const usual = appendedPath(at.home, PROJECTS)!;
 	if (into === undefined) must(wanted, await env.createDir(usual, { recursive: true }, ctx));
 	const parent = must(wanted, await placedFolder(env, into ?? usual, ctx));
-	if (into !== undefined && (await isCloneOf(at, parent, wanted, ctx))) return parent;
+	if (into !== undefined && (await told(wanted, isCloneOf(at, parent, wanted, ctx), ctx))) return parent;
 	const folder = appendedPath(parent, name)!;
 	if (!(await isThere(at, folder, wanted, ctx))) {
 		const partial = appendedPath(parent, `.${name}.cloning-${crypto.randomUUID().slice(0, 8)}`)!;
@@ -126,28 +126,35 @@ async function folderOf(at: MachineHost, into: string | undefined, wanted: Wante
 	return must(wanted, await placedFolder(env, folder, ctx));
 }
 
-/** Clones `wanted` into `folder`, which isn't there. */
+/**
+ * Clones `wanted` into `folder`, which isn't there: with `gh` first, or through ssh where the address says so, and with
+ * the other where that can't.
+ */
 async function clone(at: MachineHost, wanted: Wanted, folder: string, cwd: string, ctx: Root): Promise<void> {
 	const { address, repository } = wanted;
-	const { host, owner, name } = repository;
+	const { owner, name, ssh } = repository;
+	const host = await told(wanted, hostOf(at, repository, ctx), ctx);
 	const git = gitOn(at, ctx, CLONE_SECONDS, NO_WINDOW);
-	let trouble = "";
-	if (isGitHub(host)) {
+	/** Gives what keeps `gh` from it, as `troubleIn`. */
+	const byGh = async () => {
 		const gh = ghOn(at, ctx, CLONE_SECONDS, NO_WINDOW);
 		// Quiet, git says first what went wrong.
 		const ran = await gh(["gh", "repo", "clone", `${host}/${owner}/${name}`, folder, "--", "--quiet"], cwd);
-		if (ran.code === 0) return signedInAsGh(gitOn(at, ctx, ASK_SECONDS, NO_WINDOW), folder, host);
-		trouble = troubleIn(ran);
-		// Cut off, it took as long as it may.
-		if (ran.code === -1) throw failed(wanted, trouble);
+		if (ran.code === -1) throw failed(wanted, troubleIn(ran));
+		if (ran.code === 0) await told(wanted, readied(git, folder, host), ctx);
 		// It may have failed only after the clone.
-		must(wanted, await at.env.remove(folder, { recursive: true, force: true }, ctx));
-	}
-	const why = await cloneInto(git, cwd, address, folder);
-	if (why === undefined) return;
+		else must(wanted, await at.env.remove(folder, { recursive: true, force: true }, ctx));
+		return troubleIn(ran);
+	};
+	let trouble = ssh ? undefined : await byGh();
+	if (trouble === "") return;
+	const found = await told(wanted, cloneInto(git, cwd, address, folder), ctx);
+	if (found === undefined) return;
+	if (ssh && isGitHub(host)) trouble = await byGh();
+	if (trouble === "") return;
 	// Signed in, `gh` knows better.
-	if (trouble !== "" && trouble !== "missing" && trouble !== "signedOut") throw failed(wanted, trouble);
-	if (why !== "signIn") throw failed(wanted, why);
+	if (trouble !== undefined && trouble !== "missing" && trouble !== "signedOut") throw failed(wanted, trouble);
+	if (trouble === undefined || !found.isUnknown) throw failed(wanted, found.why);
 	throw invalid("args", `coordinator: no ${owner}/${name} without a sign-in: run gh auth login on the computer`, {
 		message: messages.message("cloneSignIn", `${owner}/${name}`),
 	});
@@ -157,26 +164,22 @@ async function clone(at: MachineHost, wanted: Wanted, folder: string, cwd: strin
 async function isThere(at: MachineHost, folder: string, wanted: Wanted, ctx: Root): Promise<boolean> {
 	const found = await at.env.fileInfo(folder, ctx);
 	if (!found.ok && found.error.code === "not_found") return false;
-	if (must(wanted, found).kind !== "file" && (await isCloneOf(at, folder, wanted, ctx))) return true;
+	if (must(wanted, found).kind !== "file" && (await told(wanted, isCloneOf(at, folder, wanted, ctx), ctx)))
+		return true;
 	throw invalid("args", `coordinator: there is something else in ${folder}`, {
 		message: messages.message("cloneTaken", folder),
 	});
 }
 
-/** Whether folder `folder` is a clone of `wanted`; refused where git can't tell. */
+/** Whether folder `folder` is a clone of `wanted`; throws git's words where that can't tell. */
 async function isCloneOf(at: MachineHost, folder: string, wanted: Wanted, ctx: Root): Promise<boolean> {
 	const run = gitOn(at, ctx);
-	try {
-		if (!(await isTop(run, folder))) return false;
-		for (const address of await addressesOf(run, folder, "")) {
-			const repository = repositoryAt(address);
-			if (repository !== undefined && (await isSameProject(at, repository, wanted.repository, ctx))) return true;
-		}
-		return false;
-	} catch (error) {
-		ctx.abortSignal?.throwIfAborted();
-		throw failed(wanted, (error as Error).message);
+	if (!(await isTop(run, folder))) return false;
+	for (const address of await addressesOf(run, folder, "")) {
+		const repository = repositoryAt(address);
+		if (repository !== undefined && (await isSameProject(at, repository, wanted.repository, ctx))) return true;
 	}
+	return false;
 }
 
 /** Whether both are one project, by whatever names ssh's settings have for its server and it had at GitHub. */
@@ -192,6 +195,16 @@ async function isSameProject(at: MachineHost, one: Repository, other: Repository
 	};
 	const [name, wanted] = await Promise.all([one, other].map(nameNow));
 	return name !== undefined && wanted !== undefined && isSame(name, wanted);
+}
+
+/** What git or ssh told; refused with their words where they couldn't. */
+async function told<T>(wanted: Wanted, asked: Promise<T>, ctx: Root): Promise<T> {
+	try {
+		return await asked;
+	} catch (error) {
+		ctx.abortSignal?.throwIfAborted();
+		throw failed(wanted, (error as Error).message);
+	}
 }
 
 /** What a machine answered; refused with its words where it couldn't. */

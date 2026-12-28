@@ -35,12 +35,23 @@ const GITHUB = await mkdtemp(join(tmpdir(), "coordinator-github-"));
 const locked = createServer((_, answer) => answer.writeHead(401, { "www-authenticate": 'Basic realm="GitHub"' }).end());
 await new Promise<void>((done) => locked.listen(0, "127.0.0.1", done));
 after(() => locked.close());
+/** `ssh` without a key for anyone, in whose settings `work` is GitHub. */
+await mkdir(join(GITHUB, "bin"));
+await writeFile(
+	join(GITHUB, "bin", "ssh"),
+	`#!/bin/sh
+if [ "$1" = -G ]; then echo "hostname $(echo "$2" | sed s/^work$/github.com/)"; exit 0; fi
+echo "git@github.com: Permission denied (publickey)." >&2
+exit 255
+`,
+	{ mode: 0o755 },
+);
 /** What an editor's terminal leaves in the environment: a program that would ask for a password in a window. */
 const ASKED = join(GITHUB, "asked");
 await writeFile(join(GITHUB, "ask"), `#!/bin/sh\necho "$1" >> "${ASKED}"\n`, { mode: 0o755 });
 Object.assign(process.env, {
 	GIT_ASKPASS: join(GITHUB, "ask"),
-	GIT_SSH_COMMAND: "echo 'git@github.com: Permission denied (publickey).' >&2; exit 255;",
+	PATH: `${GITHUB}/bin:${process.env.PATH}`,
 	GIT_CONFIG_COUNT: "2",
 	GIT_CONFIG_KEY_1: `url.http://127.0.0.1:${(locked.address() as AddressInfo).port}/.insteadOf`,
 	GIT_CONFIG_VALUE_1: "https://github.com/locked/",
@@ -134,11 +145,17 @@ describe("a coordinator made with a project from GitHub", () => {
 		assert.deepEqual((await readdir(dev)).sort(), ["new", "pot", "tea"]);
 	});
 
-	it("is cloned with gh too where its address is one of ssh, which may have no key", async () => {
+	it("is cloned with gh where ssh lets nobody in, whatever ssh calls GitHub", async () => {
 		await make(cloneOf("git@github.com:ann/tea.git"));
+		await rm(join(dev, "tea"), { recursive: true });
+		await make(cloneOf("git@work:ann/tea.git"));
 		assert.deepEqual(await readdir(dev), ["tea"]);
+		// Nothing of GitHub's helps elsewhere.
+		const asked = ghAsked().length;
+		await assert.rejects(make(cloneOf("git@git.example.com:ann/black.git")), /Permission denied \(publickey\)/);
+		assert.equal(ghAsked().length, asked);
 		ghAnswers({}, { signedOut: true });
-		await assert.rejects(make(cloneOf("git@github.com:ann/black.git")), /gh auth login/);
+		await assert.rejects(make(cloneOf("git@work:ann/black.git")), /gh auth login/);
 	});
 
 	it("is the folder chosen where that is the project already, with no clone inside it", async () => {
@@ -159,18 +176,13 @@ describe("a coordinator made with a project from GitHub", () => {
 		assert.deepEqual(await readdir(dev), ["tea"]);
 	});
 
-	it("has git sign in as gh does in the clone of a private project, where git can't by itself", async () => {
-		ghAnswers({}, { lent: { "locked/tea": join(GITHUB, "ann", "tea.git") } });
-		await make(cloneOf("locked/tea"));
-		const helpers = (name: string) =>
-			run(["git", "config", "--local", "--get-regexp", "^credential"], join(dev, name));
-		assert.equal(
-			(await helpers("tea")).out,
-			"credential.https://github.com.helper \ncredential.https://github.com.helper !gh auth git-credential\n",
-		);
-		await git(GITHUB, "clone", "-q", "--bare", join(GITHUB, "ann", "tea.git"), join(GITHUB, "ann", "pot.git"));
-		await make(cloneOf("ann/pot"));
-		assert.equal((await helpers("pot")).out, "");
+	it("has git sign in as gh does in what that cloned, and knows no project it was forked from", async () => {
+		await make(cloneOf("ann/tea"));
+		const folder = join(dev, "tea");
+		const { out } = await run(["git", "config", "--local", "--get-regexp", "^credential"], folder);
+		const key = "credential.https://github.com.helper";
+		assert.equal(out, `${key} \n${key} !gh auth git-credential\n`);
+		assert.equal(await git(folder, "remote"), "origin");
 	});
 
 	it("is not made over a folder with something else in it", async () => {

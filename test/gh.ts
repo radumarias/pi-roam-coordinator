@@ -17,7 +17,7 @@ const { appendFileSync, readFileSync } = require("node:fs");
 const given = (key) => process.argv.find((one) => one.startsWith(key + "="))?.slice(key.length + 1);
 const branches = process.argv.flatMap((one) => /^b\\d+=(.*)$/.exec(one)?.slice(1) ?? []);
 appendFileSync(${JSON.stringify(ASKED)}, JSON.stringify(process.argv.slice(2).filter((one) => !one.startsWith("query="))) + "\\n");
-const { signedOut, unreadable, renamed, fails, lent, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
+const { signedOut, unreadable, renamed, fails, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
 if (signedOut) { console.error("To get started with GitHub CLI, please run:  gh auth login"); process.exit(4); }
 const nowNamed = (name) => renamed[name] ?? name;
 const of = process.argv.find((one) => one.startsWith("repos/"));
@@ -28,11 +28,11 @@ if (of !== undefined) {
 if (process.argv[2] === "repo") {
 	const [, , , , asked, folder] = process.argv;
 	const whole = "github.com/" + nowNamed(asked.replace("github.com/", ""));
-	const from = lent[whole.replace("github.com/", "")];
-	const args = ["clone", "--quiet", from ?? "https://" + whole + ".git", folder];
+	const args = ["clone", "--quiet", "https://" + whole + ".git", folder];
 	const git = (...words) => require("node:child_process").spawnSync("git", words, { stdio: "ignore" }).status;
 	const status = git(...args);
-	if (from !== undefined) git("-C", folder, "remote", "set-url", "origin", "https://" + whole + ".git");
+	// As of a fork: what it was forked from.
+	git("-C", folder, "remote", "add", "upstream", "https://github.com/leo/tea.git");
 	if (fails !== "") { console.error(fails); process.exit(1); }
 	if (status !== 0) console.error("GraphQL: Could not resolve to a Repository with the name '" + whole.replace(/^[^/]+[/]/, "") + "'. (repository)");
 	process.exit(status === 0 ? 0 : 1);
@@ -58,7 +58,6 @@ export function ghAnswers(
 		unreadable = [],
 		renamed = {},
 		fails = "",
-		lent = {},
 	}: {
 		readonly signedOut?: boolean;
 		readonly unreadable?: readonly string[];
@@ -66,11 +65,9 @@ export function ghAnswers(
 		readonly renamed?: Readonly<Record<string, string>>;
 		/** What it says of any clone, after it was made. */
 		readonly fails?: string;
-		/** Private projects by where they are found with `gh`'s sign-in, which it lends git for the clone alone. */
-		readonly lent?: Readonly<Record<string, string>>;
 	} = {},
 ): void {
-	writeFileSync(ANSWERS, JSON.stringify({ signedOut, unreadable, renamed, fails, lent, pulls }));
+	writeFileSync(ANSWERS, JSON.stringify({ signedOut, unreadable, renamed, fails, pulls }));
 }
 
 /** What `gh` was asked so far, its question's text left out. */

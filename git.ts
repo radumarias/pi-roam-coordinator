@@ -227,24 +227,32 @@ export async function addressesOf(run: Run, root: string, wanted: string): Promi
 const NO_SIGN_IN =
 	/could not read (Username|Password)|Authentication failed|Permission denied \(|Host key verification failed|Repository not found/i;
 
-/** Clones `address` into `folder`; gives why it couldn't, `signIn` where it lacks one: also for one there isn't. */
-export async function cloneInto(run: Run, cwd: string, address: string, folder: string): Promise<string | undefined> {
-	const ran = await git(run, cwd, ["clone", "--quiet", "--", address, folder]);
+/** Why a clone failed, in git's words or ssh's; `isUnknown`: for want of a sign-in, also where there is no such one. */
+export type Unclonable = { readonly why: string; readonly isUnknown: boolean };
+
+/** Clones `address` into `folder`; gives why it couldn't, and throws where it was cut off. */
+export async function cloneInto(
+	run: Run,
+	cwd: string,
+	address: string,
+	folder: string,
+): Promise<Unclonable | undefined> {
+	const ran = await answered(run, cwd, ["clone", "--quiet", "--", address, folder]);
 	if (ran.code === 0) return undefined;
-	return NO_SIGN_IN.test(ran.err) ? "signIn" : wordsOf(ran);
+	const unknown = ran.err.split("\n").find((line) => NO_SIGN_IN.test(line));
+	return { why: unknown ?? wordsOf(ran), isUnknown: unknown !== undefined };
 }
 
 /**
- * Has git sign in at `host` as `gh` does, in the clone at `root` alone, where it can't by itself: `gh` lends its sign-in
- * only to the git it runs, and threads fetch and push without it.
+ * Has git alone work in what `gh` cloned from `host` to `root`: with `gh`'s sign-in, which that lends only the git it
+ * runs itself, and with no remote it was forked from, where `gh` would open pull requests.
  */
-export async function signedInAsGh(run: Run, root: string, host: string): Promise<void> {
-	const asked = await git(run, root, ["ls-remote", "origin", "HEAD"]);
-	if (asked.code === 0 || !NO_SIGN_IN.test(asked.err)) return;
+export async function readied(run: Run, root: string, host: string): Promise<void> {
 	const key = `credential.https://${host}.helper`;
-	// As `gh auth setup-git` does for all: the empty one first, so none set elsewhere answers wrongly before it.
+	// As `gh auth setup-git` does for all: the empty one first, so none set elsewhere answers before it.
 	for (const helper of ["", "!gh auth git-credential"])
 		await said(run, root, ["config", "--local", "--add", key, helper]);
+	if ((await remotesOf(run, root)).includes("upstream")) await said(run, root, ["remote", "remove", "upstream"]);
 }
 
 /** Whether a remote has the branch wanted: `there` (also with none wanted), `gone`, or `away`: it can't be reached now. */

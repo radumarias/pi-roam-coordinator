@@ -24,6 +24,6 @@ it("is told first of all that threads do the work, and shown how one is started"
 	const [first] = coordinatorText({ goal: "" }).split("\n\n");
 	assert.match(first!, /never do the work yourself/i);
 	// Two at once would write over each other's files.
-	assert.match(coordinatorText({ goal: "" }), /In no repository, threads share one folder/);
+	assert.match(coordinatorText({ goal: "" }), /`shared: true`/);
 	assert.match(coordinatorText({ goal: "" }), new RegExp(`${toolName("start")}\\(\\{ title: `));
 });

@@ -3,9 +3,11 @@
 // was not where people, the coordinator or the next thread look for it.
 
 import {
+	appendedPath,
 	type Ctx,
 	epochNow,
 	idOf,
+	invalid,
 	isChordError,
 	type PiRoamPrincipal,
 	type SessionId,
@@ -23,9 +25,13 @@ import { listOffers } from "@earendil-works/pi-roam/v1/server/providers";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { type Own, placed } from "./standing.ts";
+import { WorkStore } from "./work-store.ts";
 
 /** How long a thread's worker may take to say that it has its model. */
 const KNOWN_MS = 2_000;
+
+/** How long the workspace's providers may take to say which models they have. */
+const OFFERED_MS = 10_000;
 
 type Root = Ctx<PiRoamPrincipal>;
 
@@ -58,8 +64,13 @@ export async function modelFor(own: Own, root: Root): Promise<ModelChoice | null
 	const { model: set } = await nearestDefaults(own.place, root);
 	const model = set ?? (await ownAgent(own, root))?.model ?? null;
 	if (set !== null || model === null) return model;
-	const offered = await root.get(SessionModels, { workspace: own.place, agents: "new" });
-	return (await listOffers(offered, model, root)) ? model : null;
+	const offered = async () =>
+		listOffers(await root.get(SessionModels, { workspace: own.place, agents: "new" }), model, root);
+	// It waits for every provider's list, and whatever else is started or told for this.
+	const is = await Promise.race([offered(), sleep(OFFERED_MS, root)]);
+	if (typeof is !== "boolean")
+		throw invalid("args", "coordinator: which models threads may use isn't known yet: try again in a minute");
+	return is ? model : null;
 }
 
 /**
@@ -82,7 +93,29 @@ export async function workPlace(
 	const machine = (await until(answers, () => true, root))[location.machine];
 	const may =
 		machine?.implements === Machine.name && machineAvailable({ kind: "agent", session: own.session }, machine);
-	return may ? { location, own: true } : undefined;
+	return may ? { location: await peoplesOwn(location, root), own: true } : undefined;
+}
+
+/** `location`, but where a thread's own folder was made from for one in there: that folder goes with its thread. */
+async function peoplesOwn(location: Location, root: Root): Promise<Location> {
+	const { machine, folder } = location;
+	const { folders } = await root.get(WorkStore, {});
+	let after: string | undefined;
+	do {
+		const page = await folders.standing.page({}, 500, root, after === undefined ? {} : { after });
+		const its = page.items.find(
+			(row) =>
+				row.machine === machine &&
+				folder.startsWith(row.folder) &&
+				/^([\\/]|$)/.test(folder.slice(row.folder.length)),
+		);
+		if (its !== undefined) {
+			// Cast: a full path as the machine spells it, as git gave it.
+			return { machine, folder: appendedPath(its.root, its.inside) as Location["folder"] };
+		}
+		after = page.next;
+	} while (after !== undefined);
+	return location;
 }
 
 /** Gives a thread that began without a model the one a new thread would have by now. */

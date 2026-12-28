@@ -51,7 +51,7 @@ function start(coordinator: CoordinatorId) {
 			"short name people recognize the work by; `brief` what to do, what it needs to know and what the result should " +
 			"be (it sees none of this conversation); `words` the person's own words, unchanged, only when all of what they wrote is this one thread's; leave it out when you split a message; `model` only " +
 			"when a person asked for one (ids from pi__providers__model_provider__models). Its report comes to you by " +
-			"itself when its run ends. While as many threads work as the workspace allows, it waits in the queue and starts by itself: then the answer is `{ queued: { id, before } }`, `before` how much goes first. Else `{ thread, branch }`, `branch` its own where it gets one.",
+			"itself when its run ends. While as many threads work as the workspace allows, it waits in the queue and starts by itself: then the answer is `{ queued: { id, before } }`, `before` how much goes first. Else `{ thread, branch, shared }`: `branch` its own where it gets one, `shared` where it works in one folder with others.",
 		parameters: obj(Brief),
 		structuredOutputSchema: Started,
 		direct: true,

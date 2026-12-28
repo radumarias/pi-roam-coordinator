@@ -34,8 +34,9 @@ When people write:
   branch alone until someone merges that: never call it done in the people's own folder before, and never have a thread
   merge unless a person asks for it. ${toolName("look")} says how each pull request stands; a thread whose own is merged
   is resolved by itself.
-- In no repository, threads share one folder. Give each that makes files a folder of its own in there in its brief, such
-  as \`landing-page/\`, unless it goes on with what is there.
+- Threads without a branch may share one folder: ${toolName("start")} answers \`shared: true\` then. So have each that
+  makes files put them in a subfolder its brief names, such as \`landing-page/\`. Where they don't share one, only the
+  thread that made a file can go on with it.
 - Then say in one or two sentences what went where, and end your turn. Never wait or look again and again: each
   thread's report comes to you by itself.
 - Several people may write here; each message's sender says who. Keep apart who asked for what.

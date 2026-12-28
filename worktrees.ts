@@ -201,21 +201,25 @@ export type Planned = { readonly id: string; readonly branch: string; readonly l
 const BESIDE_MS = 5_000;
 
 /**
- * Where a thread without a folder of its own works, where Roam doesn't put it there by itself: with the coordinator.
- * Nowhere in particular where that can't be told now: an empty folder does for what changes no code.
+ * Where a thread without a folder of its own works: `shared` with others there, at `location` where Roam doesn't put it
+ * there by itself, which is with the coordinator. In an empty one where that can't be told now: that does for what
+ * changes no code.
  */
 export async function besideOwn(
 	{ keep }: Pick<Working, "keep">,
 	own: Own,
 	ctx: Root,
-): Promise<LocationChoiceInput | undefined> {
+): Promise<{ readonly shared: boolean; readonly location?: LocationChoiceInput }> {
 	const found = await workPlace(own, ctx);
-	if (found?.own !== true) return undefined;
+	if (found?.own !== true) return { shared: found !== undefined };
 	const { location } = found;
+	const isThere = async () => {
+		const at = await reached(keep(), own.place, location.machine, ctx);
+		return at !== undefined && (await placedFolder(at.env, location.folder, ctx)).ok;
+	};
 	// Whatever else is started or told waits for this.
-	const at = await Promise.race([reached(keep(), own.place, location.machine, ctx), sleep(BESIDE_MS, ctx)]);
-	const is = at !== undefined && (await placedFolder(at.env, location.folder, ctx)).ok;
-	return is ? { kind: "folder", location } : undefined;
+	const shared = (await Promise.race([isThere(), sleep(BESIDE_MS, ctx)])) === true;
+	return shared ? { shared, location: { kind: "folder", location } } : { shared };
 }
 
 /**
@@ -229,10 +233,14 @@ export async function repositoryFor({ keep }: Pick<Working, "keep">, own: Own, c
 	const at = await reached(keep(), own.place, machine, ctx);
 	if (at === undefined)
 		throw invalid("args", "coordinator: the machine this workspace's folder is on can't be reached now");
-	if (found.own && (await isMissing(at, { folder: people }, ctx))) return undefined;
+	// The folder Roam made for the coordinator's session, named like it, may be gone, and needs no git that works.
+	const isMade = found.own && lastName(people) === own.session;
+	if (found.own && (await isMissing(at, { folder: people }, ctx))) {
+		if (isMade) return undefined;
+		throw invalid("args", `coordinator: the coordinator's folder ${people} isn't there now`);
+	}
 	const repository = await repositoryOf(gitOn(at, ctx), people).catch((error: Error) => {
-		// The empty folder Roam made for the coordinator's session, named like it, needs no git that works.
-		if (found.own && lastName(people) === own.session) return undefined;
+		if (isMade) return undefined;
 		throw invalid("args", `coordinator: git can't tell whether ${people} is in a repository: ${error.message}`);
 	});
 	return repository === undefined ? undefined : { at, machine, ...repository };

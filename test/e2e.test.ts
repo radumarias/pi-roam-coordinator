@@ -182,6 +182,7 @@ describe("a coordinated workspace", () => {
 		await say(world, tea.session, "Write a note on green tea");
 		const said = await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
 		assert.match(said, /toolResult: Green/);
+		assert.match(said, /"shared":true/);
 		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
 		const own = await folderIt(world, tea.session);
 		assert.notEqual(own, undefined);
@@ -202,6 +203,7 @@ describe("a coordinated workspace", () => {
 			const own = await folderIt(world, names.get("Green tea")!);
 			assert.notEqual(own, undefined);
 			assert.notEqual(own, await folderIt(world, tea.session));
+			assert.doesNotMatch(await saidIn(world, tea.session, (text) => text.includes("Started."), "it"), /"shared"/);
 		}
 	});
 
@@ -235,17 +237,17 @@ describe("a coordinated workspace", () => {
 		const keep = () => {
 			throw new Error("asked for a machine");
 		};
-		assert.equal(await asked(tea, (own, ctx) => besideOwn({ keep }, own, ctx)), undefined);
+		assert.deepEqual(await asked(tea, (own, ctx) => besideOwn({ keep }, own, ctx)), { shared: true });
 	});
 
 	it("has a thread that changes no code start in a folder of its own while the machine can't be reached", async () => {
 		const tea = await coordinatorAnswering(world, ["Hi."]);
 		// Nothing keeps a connection there.
 		const keep = () => ({}) as MachineKeep;
-		assert.equal(await asked(tea, (own, ctx) => besideOwn({ keep }, own, ctx)), undefined);
+		assert.deepEqual(await asked(tea, (own, ctx) => besideOwn({ keep }, own, ctx)), { shared: false });
 		// One asleep never answers: what else the coordinator starts isn't held up for long.
 		const asleep = () => new Proxy({}, { get: () => () => new Promise(() => {}) }) as MachineKeep;
-		assert.equal(await asked(tea, (own, ctx) => besideOwn({ keep: asleep }, own, ctx)), undefined);
+		assert.deepEqual(await asked(tea, (own, ctx) => besideOwn({ keep: asleep }, own, ctx)), { shared: false });
 		await assert.rejects(
 			asked(tea, (own, ctx) => repositoryFor({ keep }, own, ctx)),
 			/can't be reached/,

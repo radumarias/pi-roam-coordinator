@@ -63,7 +63,7 @@ Threads at work at once don't get into each other's changes, and none touches yo
 place whose folder is kept in a git repository, and git 2.31 or newer on that computer. Where the place has no folder
 set, the one the coordinator itself works in counts. In any other place threads share that folder. For
 an empty one each, choose Scratch folder for a new coordinator where it asks what threads work in: left as it is, though
-it says the same, they share the coordinator's.
+it says the same, those the coordinator starts share its own.
 
 - A thread's folder is a git worktree in `~/.pi-coordinator/<repository>/`, on a new branch (`thread/<title>-<id>`).
   It begins at the remote's newest default branch; without a remote, at what your copy has checked out. The list shows
@@ -80,7 +80,8 @@ it says the same, they share the coordinator's.
 - **Files git ignores go with the folder**, such as a `.env` or build output: nothing counts them as changes.
 - A thread told something after its folder was removed gets it back, on its branch. While someone has that checked out,
   it goes on from it on a new one.
-- Threads you start yourself, and those the coordinator says need no code, work in the place's own folder.
+- Threads you start yourself, and those the coordinator says need no code, work in the place's own folder. Where it has
+  none, those you start yourself get an empty one, as Roam gives every session.
 
 ## Pull requests
 

@@ -23,11 +23,11 @@ import { MachineConnections, type MachineHost } from "@earendil-works/pi-roam/v1
 import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { PROJECTS, type Wanted, wantedIn } from "./clone.ts";
 import type { CloneInput } from "./contract.ts";
-import { addressesOf, cloneInto, repositoryOf } from "./git.ts";
-import { isSame, type Repository, repositoryAt, troubleIn } from "./github.ts";
+import { addressesOf, cloneInto, isTop } from "./git.ts";
+import { isGitHub, isSame, nameOf, type Repository, repositoryAt, troubleIn } from "./github.ts";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { ghOn, gitOn, hostOf, reached } from "./worktrees.ts";
+import { ASK_SECONDS, ghOn, gitOn, hostOf, reached } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
@@ -126,13 +126,14 @@ async function folderOf(at: MachineHost, into: string | undefined, wanted: Wante
 async function clone(at: MachineHost, wanted: Wanted, folder: string, cwd: string, ctx: Root): Promise<void> {
 	const { address, repository } = wanted;
 	const { host, owner, name, ssh } = repository;
-	if (!ssh) {
+	if (isGitHub(host)) {
 		const gh = ghOn(at, ctx, CLONE_SECONDS);
 		const project = `${host}/${owner}/${name}`;
 		// Quiet, git says first what went wrong.
 		const trouble = troubleIn(await gh(["gh", "repo", "clone", project, folder, "--", "--quiet"], cwd));
 		if (trouble === "") return;
-		if (trouble !== "missing" && trouble !== "signedOut") throw failed(wanted, trouble);
+		// Someone may be let in through ssh as somebody else.
+		if (!ssh && trouble !== "missing" && trouble !== "signedOut") throw failed(wanted, trouble);
 	}
 	const why = await cloneInto(gitOn(at, ctx, CLONE_SECONDS), cwd, address, folder);
 	if (why === undefined) return;
@@ -147,21 +148,32 @@ async function isThere(at: MachineHost, folder: string, wanted: Wanted, ctx: Roo
 	const found = await at.env.fileInfo(folder, ctx);
 	if (!found.ok && found.error.code === "not_found") return false;
 	const { kind } = must(wanted, found);
-	const run = gitOn(at, ctx);
-	const own = kind === "file" ? undefined : await repositoryOf(run, folder);
-	for (const address of own?.inside === "" ? await addressesOf(run, own.root, "") : []) {
-		const repository = repositoryAt(address);
-		if (repository !== undefined && (await isSameProject(at, repository, wanted.repository, ctx))) return true;
+	try {
+		const run = gitOn(at, ctx);
+		if (kind !== "file" && (await isTop(run, folder)))
+			for (const address of await addressesOf(run, folder, "")) {
+				const repository = repositoryAt(address);
+				if (repository !== undefined && (await isSameProject(at, repository, wanted.repository, ctx))) return true;
+			}
+	} catch (error) {
+		ctx.abortSignal?.throwIfAborted();
+		throw failed(wanted, (error as Error).message);
 	}
 	throw invalid("args", `coordinator: there is something else in ${folder}`, {
 		message: messages.message("cloneTaken", folder),
 	});
 }
 
-/** Whether both are one project, by whatever name ssh's settings have for its server. */
-async function isSameProject(at: MachineHost, one: Repository, other: Repository, ctx: Root): Promise<boolean> {
-	if (!isSame(one.owner, other.owner) || !isSame(one.name, other.name)) return false;
-	return (await hostOf(at, one, ctx)) === (await hostOf(at, other, ctx));
+/** Whether a clone's remote `there` is the project `wanted`, by whatever name ssh's settings have for its server. */
+async function isSameProject(at: MachineHost, there: Repository, wanted: Repository, ctx: Root): Promise<boolean> {
+	const host = await hostOf(at, wanted, ctx);
+	if ((await hostOf(at, there, ctx)) !== host) return false;
+	const name = `${there.owner}/${there.name}`;
+	if (isSame(name, `${wanted.owner}/${wanted.name}`)) return true;
+	if (!isGitHub(host)) return false;
+	// Renamed since, it is cloned by the name it has now.
+	const ran = await ghOn(at, ctx, ASK_SECONDS)(nameOf({ ...wanted, host }), at.home);
+	return ran.code === 0 && isSame(ran.out.trim(), name);
 }
 
 /** What a machine answered; refused with its words where it couldn't. */

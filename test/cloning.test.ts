@@ -35,7 +35,12 @@ const GITHUB = await mkdtemp(join(tmpdir(), "coordinator-github-"));
 const locked = createServer((_, answer) => answer.writeHead(401, { "www-authenticate": 'Basic realm="GitHub"' }).end());
 await new Promise<void>((done) => locked.listen(0, "127.0.0.1", done));
 after(() => locked.close());
+/** What an editor's terminal leaves in the environment: a program that would ask for a password in a window. */
+const ASKED = join(GITHUB, "asked");
+await writeFile(join(GITHUB, "ask"), `#!/bin/sh\necho "$1" >> "${ASKED}"\n`, { mode: 0o755 });
 Object.assign(process.env, {
+	GIT_ASKPASS: join(GITHUB, "ask"),
+	GIT_SSH_COMMAND: "echo 'git@github.com: Permission denied (publickey).' >&2; exit 255;",
 	GIT_CONFIG_COUNT: "2",
 	GIT_CONFIG_KEY_1: `url.http://127.0.0.1:${(locked.address() as AddressInfo).port}/.insteadOf`,
 	GIT_CONFIG_VALUE_1: "https://github.com/locked/",
@@ -114,6 +119,23 @@ describe("a coordinator made with a project from GitHub", () => {
 		await assert.rejects(make(cloneOf("ann/tea")), /something else/);
 	});
 
+	it("goes on in the clone of a project without a commit, and of one that has another name by now", async () => {
+		await git(GITHUB, "init", "-q", "--bare", "-b", "main", join(GITHUB, "ann", "new.git"));
+		await make(cloneOf("ann/new"));
+		await make(cloneOf("ann/new"));
+		ghAnswers({}, { renamed: { "ann/pot": "ann/tea" } });
+		await make(cloneOf("ann/pot"));
+		await make(cloneOf("ann/pot"));
+		assert.deepEqual((await readdir(dev)).sort(), ["new", "pot"]);
+	});
+
+	it("is cloned with gh too where its address is one of ssh, which may have no key", async () => {
+		await make(cloneOf("git@github.com:ann/tea.git"));
+		assert.deepEqual(await readdir(dev), ["tea"]);
+		ghAnswers({}, { signedOut: true });
+		await assert.rejects(make(cloneOf("git@github.com:ann/black.git")), /gh auth login/);
+	});
+
 	it("is not made over a folder with something else in it", async () => {
 		await mkdir(join(dev, "tea"), { recursive: true });
 		await writeFile(join(dev, "tea", "mine.md"), "Mine\n");
@@ -130,6 +152,7 @@ describe("a coordinator made with a project from GitHub", () => {
 		ghAnswers({}, { signedOut: true });
 		await assert.rejects(make(cloneOf("ann/black")), /could not be cloned/);
 		await assert.rejects(make(cloneOf("locked/tea")), /gh auth login/);
+		await assert.rejects(readFile(ASKED), { code: "ENOENT" });
 		assert.deepEqual(await readdir(dev), []);
 		await assert.rejects(make(cloneOf("gitlab.com/ann/tea")), /owner\/repository/);
 		await assert.rejects(make({ ...cloneOf("ann/tea"), location: { kind: "scratch", machine: "x" } }), /location/);

@@ -15,7 +15,7 @@ export function wantedIn(typed: string): Wanted | undefined {
 	const address = /^[\w-]+\/[\w.-]+$/.test(text) ? `https://github.com/${text}` : text;
 	const web = /^(?:https?:\/\/)?(?:[^@/\s]*@)?(?:www\.)?([\w.-]+)\/([^/\s]+)\/([^/\s?#]+)(?:[/?#]\S*)?$/.exec(address);
 	const repository = repositoryAt(web === null ? address : `https://${web[1]}/${web[2]}/${web[3]}`);
-	if (repository === undefined || repository.name === ".git") return undefined;
+	if (repository === undefined || repository.name.toLowerCase() === ".git") return undefined;
 	const { host, owner, name, ssh } = repository;
 	// The name before the @ goes to ssh: no option, and no password.
 	if (ssh) return /^(ssh:\/\/)?\w[\w.-]*@/.test(address) ? { repository, address } : undefined;

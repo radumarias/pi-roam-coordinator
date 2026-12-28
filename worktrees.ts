@@ -89,7 +89,7 @@ export type Working = { readonly work: Store; readonly keep: () => MachineKeep; 
 
 /** How long git may take, how long it may wait for the remote's answer, and for all that is new there, in seconds. */
 const GIT_SECONDS = 300;
-const ASK_SECONDS = 60;
+export const ASK_SECONDS = 60;
 const FETCH_SECONDS = 1_800;
 
 /** How long the set-up command may take, in seconds, and how much of the end of what it says is kept. */
@@ -122,8 +122,14 @@ export async function ranOn(
 	return { code: missing ? 127 : -1, out, err: err || message };
 }
 
-/** Nothing asks for a password, as nobody would see it. */
-const ASKS_NOTHING = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", LC_ALL: "C" };
+/** Nothing asks for a password, in a terminal or a window: nobody would see it. */
+const ASKS_NOTHING = {
+	GIT_TERMINAL_PROMPT: "0",
+	GIT_ASKPASS: "",
+	GCM_INTERACTIVE: "never",
+	SSH_ASKPASS_REQUIRE: "never",
+	LC_ALL: "C",
+};
 
 /** Git on machine `at`. */
 export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS): Run {

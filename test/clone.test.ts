@@ -63,6 +63,7 @@ describe("the project to clone", () => {
 			"git@-host:ann/tea",
 			"ann/..",
 			"ann/.git",
+			"ann/.GIT",
 			"ann/tea; rm x",
 			"ann/tea black/tea",
 		])

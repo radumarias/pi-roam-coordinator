@@ -66,6 +66,13 @@ export async function repositoryOf(run: Run, folder: string): Promise<Repository
 	return kept ? { root, inside } : undefined;
 }
 
+/** Whether `folder` is the top of a repository's working copy, also of one without a commit. */
+export async function isTop(run: Run, folder: string): Promise<boolean> {
+	const ran = await git(run, folder, ["rev-parse", "--is-inside-work-tree", "--show-prefix"]);
+	if (ran.code !== 0 && !NO_REPOSITORY.test(ran.err)) throw new Error(wordsOf(ran));
+	return ran.out.trim() === "true";
+}
+
 /** The commit `name` names; none where there is no such. */
 async function commitOf(run: Run, root: string, name: string): Promise<string | undefined> {
 	const { code, out } = await git(run, root, [
@@ -216,8 +223,9 @@ export async function addressesOf(run: Run, root: string, wanted: string): Promi
 	return [await said(run, root, ["ls-remote", "--get-url", remote]), remote];
 }
 
-/** What git says where it would have to ask who someone is. */
-const NO_SIGN_IN = /could not read (Username|Password)|Authentication failed/i;
+/** What git, or ssh under it, says to someone it doesn't know, or can't ask. */
+const NO_SIGN_IN =
+	/could not read (Username|Password)|Authentication failed|Permission denied \(|Host key verification failed|Repository not found/i;
 
 /** Clones `address` into `folder`; gives why it couldn't, `signIn` where it lacks one: also for one there isn't. */
 export async function cloneInto(run: Run, cwd: string, address: string, folder: string): Promise<string | undefined> {

@@ -98,6 +98,11 @@ export function askFor({ host, owner, name }: Repository, branches: readonly str
 	return ["gh", "api", "graphql", "--hostname", host, ...fields.flatMap((field) => ["-f", field])];
 }
 
+/** The command that asks what a repository is called now: GitHub answers to the names it had, too. */
+export function nameOf({ host, owner, name }: Repository): readonly string[] {
+	return ["gh", "api", "--hostname", host, `repos/${owner}/${name}`, "--jq", ".full_name"];
+}
+
 /** What may be missing: GitHub leaves out what someone may not read. */
 const maybe = <S extends Schema>(schema: S) => opt(union([schema, nul()]));
 const Counts = maybe(arr(openObject({ state: str(), count: int() })));

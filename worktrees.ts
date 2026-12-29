@@ -202,7 +202,7 @@ export async function setWork(
 ): Promise<null> {
 	if (caller.kind !== "person") throw forbidden("coordinator: a person sets how threads work on code");
 	if (drafts !== undefined) await (await ctx.get(PullStore, {})).set({ coordinator, drafts }, ctx);
-	if (follows !== undefined) await (await ctx.get(FollowStore, {})).set({ coordinator, follows }, ctx);
+	if (follows !== undefined) await (await ctx.get(FollowStore, {})).set({ coordinator, follows, at: epochNow() }, ctx);
 	const { base, prefix, setup } = changes;
 	if (base !== undefined && base !== "" && !isRefText(base))
 		throw invalid("args", `coordinator: "${base}" is no name for a branch`);

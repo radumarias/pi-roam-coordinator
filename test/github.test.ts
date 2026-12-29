@@ -269,6 +269,8 @@ it("tells what keeps `gh` from answering, a missing or signed out one apart", ()
 
 it("has a thread open its pull request, as a draft where that is set, and merge none", () => {
 	const text = (drafts: boolean, base: string, remote = "origin") => pullText({ drafts, base, remote });
+	// So that it isn't told its own words as someone else's.
+	assert.match(text(false, "main"), /<!-- by a thread -->/);
 	assert.match(text(false, ""), /`git push -u origin HEAD`.*`gh pr create`/);
 	assert.match(text(true, "develop", "up"), /`git push -u up HEAD`.*`gh pr create --draft --base develop`/);
 	assert.match(text(false, "it's/$(new)"), /--base 'it'\\''s\/\$\(new\)'`/);

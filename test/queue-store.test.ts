@@ -8,7 +8,7 @@ import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Reference } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind } from "../contract.ts";
-import { QueueStore, serveQueueStore } from "../queue-store.ts";
+import { isNews, newsId, QueueStore, serveQueueStore } from "../queue-store.ts";
 import { storeHost } from "./store-host.ts";
 
 const COORDINATOR = ids.thing("c1", CoordinatorKind);
@@ -123,4 +123,24 @@ it("keeps why one didn't start until it is put first, and the thread made for it
 	assert.deepEqual(await now(), [thread, "f1", true, "no machine", true]);
 	await store.first(of("start"), context);
 	assert.deepEqual(await now(), [thread, "f1", true, "", true]);
+});
+
+it("keeps the news of a thread's pull request apart from its other work, its newest words alone", async () => {
+	const thread = ids.session("t1");
+	const news = (id: string, text: string) => {
+		const task = { title: "", text, line: text, model: null, code: false };
+		return store.put({ id, coordinator: COORDINATOR, thread, ...task }, context);
+	};
+	const id = newsId();
+	assert.deepEqual([isNews(id), isNews("a")], [true, false]);
+	assert.equal(await news(id, "One failed"), true);
+	await add("a");
+	await add("more", { thread });
+	assert.equal(await news(id, "Two failed"), true);
+	assert.deepEqual(await items(), [id, "a", "more"]);
+	assert.equal(await store.text({ id }, context), "Two failed");
+	assert.equal(await store.text({ id: "more" }, context), "Do more");
+	await store.sending({ id }, context);
+	assert.equal(await news(id, "Three failed"), false);
+	assert.equal(await store.text({ id }, context), "Two failed");
 });

@@ -113,6 +113,9 @@ export function askFor({ host, owner, name }: Repository, branches: readonly str
 	return graphql(host, fields);
 }
 
+/** What a thread ends its own comments with, so they aren't passed on to it. */
+export const OWN_MARK = "<!-- by a thread -->";
+
 /** The command that asks `host` a question in GitHub's own language, `fields` its text and what is put in there. */
 export function graphql(host: string, fields: readonly string[]): readonly string[] {
 	return ["gh", "api", "graphql", "--hostname", host, ...fields.flatMap((field) => ["-f", field])];
@@ -308,7 +311,8 @@ export function pullText({ drafts, base, remote }: PullTo): string {
 		"\n- Unless your task says otherwise, end work that changes the repository with a pull request, but only where " +
 		`\`gh auth status\` says that you are signed in: push your branch (\`git push -u ${inShell(remote)} HEAD\`) and open ` +
 		`one with \`${command}\`, its text saying what changed and why. Told more later, push to the same branch while it ` +
-		"is open. Put its address in your report. Never merge it, unless a person says so: this thread is resolved by " +
+		`is open. End a comment you write there with \`${OWN_MARK}\`, so it doesn't come back to you as someone's. Put its ` +
+		"address in your report. Never merge it, unless a person says so: this thread is resolved by " +
 		"itself once it is merged."
 	);
 }

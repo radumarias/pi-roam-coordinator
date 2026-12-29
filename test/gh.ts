@@ -18,7 +18,7 @@ const given = (key) => process.argv.find((one) => one.startsWith(key + "="))?.sl
 const after = (option) => process.argv[process.argv.indexOf(option) + 1];
 const branches = process.argv.flatMap((one) => /^b\\d+=(.*)$/.exec(one)?.slice(1) ?? []);
 appendFileSync(${JSON.stringify(ASKED)}, JSON.stringify(process.argv.slice(2).filter((one) => !one.startsWith("query="))) + "\\n");
-const { signedOut, signedInAt, unreadable, renamed, fails, waitsFor, details, logs, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
+const { signedOut, signedInAt, unreadable, renamed, fails, waitsFor, details, logs, mayPush, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
 if (signedOut) { console.error("To get started with GitHub CLI, please run:  gh auth login"); process.exit(4); }
 if (process.argv[2] === "auth") {
 	const host = process.argv.at(-1);
@@ -33,13 +33,22 @@ if (process.argv[2] === "run") {
 }
 if (given("number") !== undefined) {
 	const none = { nodes: [] };
-	const blank = { baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", commits: none, comments: none, reviews: none, reviewThreads: none };
+	if (given("query").includes("$endCursor")) {
+		const { checks = [], headRefOid = "c1" } = details[given("number")] ?? {};
+		for (const check of checks) console.log(JSON.stringify({ ...check, commit: headRefOid }));
+		process.exit(0);
+	}
+	const blank = { baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", comments: none, reviews: none, reviewThreads: none };
 	const found = details[given("number")];
 	console.log(JSON.stringify({ data: { repository: { pullRequest: found === undefined ? null : { ...blank, ...found } } } }));
 	process.exit(0);
 }
 const nowNamed = (name) => renamed[name] ?? name;
 const of = process.argv.find((one) => one.startsWith("repos/"));
+if (of?.endsWith("/permission")) {
+	console.log(mayPush.includes(of.split("/").at(-2)) ? "write" : "read");
+	process.exit(0);
+}
 if (of !== undefined) {
 	console.log(nowNamed(of.slice("repos/".length)));
 	process.exit(0);
@@ -83,6 +92,7 @@ export function ghAnswers(
 		waitsFor = "",
 		details = {},
 		logs = {},
+		mayPush = [],
 	}: {
 		readonly signedOut?: boolean;
 		/** The servers of GitHub's kind someone signed in to, besides its own; `gh` finds fault with one account there. */
@@ -94,15 +104,17 @@ export function ghAnswers(
 		readonly fails?: string;
 		/** A file there has to be before it clones anything. */
 		readonly waitsFor?: string;
-		/** What it says of a pull request in detail, by its number, over one all is well with. */
+		/** What it says of a pull request in detail, by its number, over one all is well with; `checks` its checks. */
 		readonly details?: Readonly<Record<number, object>>;
 		/** What the failed steps of a job said, by its number. */
 		readonly logs?: Readonly<Record<string, string>>;
+		/** Who may push there, where it is asked that of someone. */
+		readonly mayPush?: readonly string[];
 	} = {},
 ): void {
 	writeFileSync(
 		ANSWERS,
-		JSON.stringify({ signedOut, signedInAt, unreadable, renamed, fails, waitsFor, details, logs, pulls }),
+		JSON.stringify({ signedOut, signedInAt, unreadable, renamed, fails, waitsFor, details, logs, mayPush, pulls }),
 	);
 }
 

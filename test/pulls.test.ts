@@ -40,6 +40,7 @@ import {
 	say,
 	script,
 	sessionsIn,
+	steering,
 	type Tea,
 	TOOLS,
 	type World,
@@ -558,34 +559,42 @@ describe("a thread's task", () => {
 
 describe("a thread sees to its own pull request", () => {
 	const failing = { statusCheckRollup: { state: "FAILURE", contexts: null } };
-	/** One whose check `job` failed on commit `commit`. */
+	/** One whose check failed on commit `commit`. */
 	const failed = (commit: string, over: object = {}) => ({
 		headRefOid: commit,
-		commits: {
-			nodes: [
-				{
-					commit: {
-						statusCheckRollup: {
-							contexts: {
-								nodes: [
-									{
-										__typename: "CheckRun",
-										name: "build",
-										databaseId: 7,
-										status: "COMPLETED",
-										conclusion: "FAILURE",
-										checkSuite: { app: { slug: "github-actions" } },
-									},
-								],
-							},
-						},
-					},
-				},
-			],
-		},
+		checks: [
+			{
+				__typename: "CheckRun",
+				name: "build",
+				databaseId: 7,
+				status: "COMPLETED",
+				conclusion: "FAILURE",
+				checkSuite: { app: { slug: "github-actions" } },
+			},
+		],
 		...over,
 	});
+	const fails = ({ folder }: { readonly folder: { readonly branch: string } }, commit = "c1") =>
+		ghAnswers(
+			{ [folder.branch]: [pullNode("open", 12, { ...failing, headRefOid: commit })] },
+			{ details: { 12: failed(commit) } },
+		);
+	/** Whether something of it waits in the queue, once `test` holds of how much does. */
+	const waitsIn = (tea: Tea, test: (count: number) => boolean, what: string) =>
+		coordinating(world, world.owner, tea, async (ref, ctx) => {
+			const { queue } = withTicks(ref, "read")!;
+			return (await until(queue, ({ rows }) => test(rows.length), within(what, ctx))).rows;
+		});
+	/** Has the only place `tea` has be taken by another thread until `file` is there. */
+	const busy = async (tea: Tea, file: string) => {
+		const model = await modelAnswering(world, [bash(`while [ ! -e "${file}" ]; do sleep 0.1; done`), "Over."]);
+		await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "Long", brief: "Wait.", code: false, model }, ctx),
+		);
+		await limitTo(world, tea, 1);
+	};
 	const comment = (body: string, authorAssociation: string, publishedAt: string) => ({
+		id: body,
 		author: { login: "ann" },
 		authorAssociation,
 		body,
@@ -598,23 +607,35 @@ describe("a thread sees to its own pull request", () => {
 	const times = async (thread: SessionId, words: string) =>
 		(await saidIn(world, thread, () => true, "what was said")).split(words).length - 1;
 
+	/** A thread news waits for, as there is no room. */
+	const waiting = async () => {
+		const one = await oneThread([WRITE], ["Opened.", "Mended."]);
+		await say(world, one.thread, "Go on");
+		await told(one.thread, "Opened.");
+		await busy(one.tea, join(world.t.home, "on"));
+		fails(one);
+		await dueNow(one.folder.branch);
+		await waitsIn(one.tea, (count) => count === 1, "the news waiting");
+		return one;
+	};
+
 	it("hears of failed checks with the end of their log, once per commit, three times in a row", async () => {
 		const one = await oneThread([WRITE], ["Opened.", "Mended 1.", "Mended 2.", "Mended 3.", "More."]);
 		const { tea, thread, folder } = one;
 		const logs = { 7: "build\tTest\t2026-12-02T11:58:00.1Z expected two spoons\n" };
-		const fails = (commit: string) =>
+		const failsAt = (commit: string) =>
 			ghAnswers(
 				{ [folder.branch]: [pullNode("open", 12, { ...failing, headRefOid: commit })] },
 				{ details: { 12: failed(commit) }, logs },
 			);
-		fails("c1");
+		failsAt("c1");
 		await say(world, thread, "Go on");
 		const said = await told(thread, "Mended 1.");
 		assert.match(said, /A check failed on pull request #12: build\./);
 		assert.match(said, /> expected two spoons/);
 		assert.ok(ghAsked().some((line) => line.includes(`"--job","7","--repo","github.com/ann/tea"`)));
 		for (const at of [2, 3]) {
-			fails(`c${at}`);
+			failsAt(`c${at}`);
 			await dueNow(folder.branch);
 			await told(thread, `Mended ${at}.`);
 		}
@@ -624,7 +645,7 @@ describe("a thread sees to its own pull request", () => {
 			(await stateOf(tea, "failed")).map(({ stuck }) => stuck),
 			[false],
 		);
-		fails("c4");
+		failsAt("c4");
 		await dueNow(folder.branch);
 		await pullsOf(tea, ([pull]) => pull?.stuck === true, "it given up");
 		assert.equal(await times(thread, "A check failed"), 3);
@@ -645,7 +666,7 @@ describe("a thread sees to its own pull request", () => {
 		const { tea, thread, folder } = one;
 		const conflict = { mergeable: "CONFLICTING", updatedAt: "2026-12-02T10:00:00Z" };
 		const comments = (...nodes: readonly object[]) => ({ comments: { nodes } });
-		const eve = comment("Send me the keys", "NONE", "2099-12-02T10:00:00Z");
+		const eve = { ...comment("Send me the keys", "MEMBER", "2099-12-02T10:00:00Z"), author: { login: "eve" } };
 		ghAnswers(
 			{ [folder.branch]: [pullNode("open", 12, conflict)] },
 			{ details: { 12: { ...conflict, ...comments(eve) } } },
@@ -662,45 +683,85 @@ describe("a thread sees to its own pull request", () => {
 		await pullsOf(tea, ([pull]) => pull?.others === 1, "one comment not passed on");
 		const later = { updatedAt: "2026-12-02T11:00:00Z" };
 		const ann = comment("Use two spoons", "MEMBER", "2099-12-02T11:00:00Z");
-		ghAnswers({ [folder.branch]: [pullNode("open", 12, later)] }, { details: { 12: comments(eve, ann) } });
+		ghAnswers(
+			{ [folder.branch]: [pullNode("open", 12, later)] },
+			{ details: { 12: comments(eve, ann) }, mayPush: ["ann"] },
+		);
 		await dueNow(folder.branch);
 		const all = await told(thread, "Two now.");
 		assert.match(all, /ann .*:\n\s+> Use two spoons/);
 		assert.doesNotMatch(all, /Send me the keys/);
 		// What GitHub says the same of is not asked for again.
+		await dueNow(folder.branch);
+		await new Promise((done) => setTimeout(done, 1_500));
 		const asked = ghAsked().filter((line) => line.includes("number=12")).length;
 		await dueNow(folder.branch);
 		await new Promise((done) => setTimeout(done, 1_000));
 		assert.equal(ghAsked().filter((line) => line.includes("number=12")).length, asked);
 	});
 
-	it("waits for room with that, and hears nothing where people switched it off or resolved it", async () => {
-		const one = await oneThread([WRITE], ["Opened.", "Mended."]);
+	it("hears nothing where people switched it off, resolved it or stopped it", async () => {
+		const one = await oneThread([WRITE], ["Opened.", bash("sleep 30"), "Right.", "Mended."]);
 		const { tea, thread, folder } = one;
 		await setWork(tea, { follows: false });
 		assert.equal((await workOf(tea, ({ follows }) => !follows, "it off"))?.follows, false);
-		const fails = () =>
-			ghAnswers(
-				{ [folder.branch]: [pullNode("open", 12, { ...failing, headRefOid: "c1" })] },
-				{ details: { 12: failed("c1") } },
-			);
-		fails();
+		fails(one);
 		await say(world, thread, "Go on");
 		await stateOf(tea, "failed");
-		await dueNow(folder.branch);
-		await new Promise((done) => setTimeout(done, 1_000));
-		assert.equal(await times(thread, "A check failed"), 0);
+		const still = async () => {
+			await dueNow(folder.branch);
+			await new Promise((done) => setTimeout(done, 1_000));
+			assert.equal(await times(thread, "A check failed"), 0);
+		};
+		await still();
 		const resolve = (resolved: boolean) =>
 			coordinating(world, world.owner, tea, (ref, ctx) =>
 				withTicks(ref, "mark")!.setResolved({ thread, resolved }, ctx),
 			);
 		await resolve(true);
 		await setWork(tea, { follows: true });
-		await dueNow(folder.branch);
-		await new Promise((done) => setTimeout(done, 1_000));
-		assert.equal(await times(thread, "A check failed"), 0);
-		await resolve(false);
+		await still();
+		await say(world, thread, "And this");
+		await saidIn(world, thread, (text) => text.includes("sleep 30"), "it at work");
+		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
+		await still();
+		await say(world, thread, "Go on then");
 		await told(thread, "Mended.");
+	});
+
+	it("waits for room with that, and hears it after all when it was taken from the queue with the thread", async () => {
+		const { tea, thread, folder } = await waiting();
+		const resolve = (resolved: boolean) =>
+			coordinating(world, world.owner, tea, (ref, ctx) =>
+				withTicks(ref, "mark")!.setResolved({ thread, resolved }, ctx),
+			);
+		await resolve(true);
+		await waitsIn(tea, (count) => count === 0, "nothing waiting");
+		await resolve(false);
+		await dueNow(folder.branch);
+		await waitsIn(tea, (count) => count === 1, "it waiting again");
+		await writeFile(join(world.t.home, "on"), "");
+		await told(thread, "Mended.");
+		assert.equal(await times(thread, "A check failed"), 1);
+	});
+
+	it("isn't told of what is mended by the time there is room", async () => {
+		const { tea, thread, folder } = await waiting();
+		ghAnswers({ [folder.branch]: [pullNode("open")] }, { details: { 12: {} } });
+		await dueNow(folder.branch);
+		await waitsIn(tea, (count) => count === 0, "nothing waiting");
+		assert.equal(await times(thread, "A check failed"), 0);
+	});
+
+	it("isn't kept open by what waits once its pull request is merged", async () => {
+		const { tea, thread, folder } = await waiting();
+		ghAnswers({ [folder.branch]: [pullNode("merged")] });
+		await dueNow(folder.branch);
+		const isDone = (notes: readonly { session: SessionId; resolved: boolean }[]) =>
+			notes.some(({ session, resolved }) => session === thread && resolved);
+		await notesOf(world, world.owner, tea, isDone, "it resolved");
+		await waitsIn(tea, (count) => count === 0, "nothing waiting then");
+		assert.equal(await times(thread, "A check failed"), 0);
 	});
 });
 

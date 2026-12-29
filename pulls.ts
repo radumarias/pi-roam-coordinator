@@ -14,17 +14,18 @@ import {
 	type PiRoamPrincipal,
 	type Reference,
 	reportError,
+	type SessionId,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineHost, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import type { Bell } from "./bell.ts";
 import { isOver } from "./contract.ts";
-import { followUp, isFollowing, type Open } from "./following.ts";
+import { followsSet, followUp, type Open } from "./following.ts";
 import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs } from "./git.ts";
 import { askFor, type Found, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { PullStore, type StoredPull } from "./pull-store.ts";
-import { QueueStore } from "./queue-store.ts";
+import { isNews, QueueStore } from "./queue-store.ts";
 import { giving, QUEUE_MAX, type Queueing } from "./room.ts";
 import { Beside, scoped } from "./scope.ts";
 import { foldersOf, followsOf, type Known, ownOf, placed, settles, standing } from "./standing.ts";
@@ -69,9 +70,23 @@ export function servePulls(host: FacetHost<PiRoamPrincipal>, given: Given): void
 		const connections = self.registry(MachineConnections);
 		self.onLive(async (ctx) => {
 			const beside = new Beside(given.pulls);
+			const seeing = { ...given, keep: () => connections.value };
 			// One that takes long to look at keeps nobody else's from being asked about.
 			const following = new Beside(given.pulls);
-			const seeing = { ...given, keep: () => connections.value };
+			const opens = new Map<SessionId, Open>();
+			/** Sees to `open` once what is under way for its thread is done: the newest alone. */
+			const follow = (open: Open) => {
+				const { session } = open;
+				opens.set(session, open);
+				following.start(session, false, async () => {
+					for (let one = opens.get(session); one !== undefined; one = opens.get(session)) {
+						const now = one;
+						opens.delete(session);
+						const { host } = runtime.value;
+						await scoped(host, (root) => followUp(seeing, now, root), "seeing to a pull request", ctx);
+					}
+				});
+			};
 			let rung = false;
 			try {
 				for (;;) {
@@ -82,17 +97,7 @@ export function servePulls(host: FacetHost<PiRoamPrincipal>, given: Given): void
 							beside.start(coordinator, rung, () =>
 								scoped(
 									host,
-									async (root) => {
-										for (const open of await askAbout(seeing, rows, root))
-											following.start(open.session, false, () =>
-												scoped(
-													host,
-													(root) => followUp(seeing, open, root),
-													"seeing to a pull request",
-													ctx,
-												),
-											);
-									},
+									async (root) => (await askAbout(seeing, rows, root)).forEach(follow),
 									"asking about pull requests",
 									ctx,
 								),
@@ -104,7 +109,9 @@ export function servePulls(host: FacetHost<PiRoamPrincipal>, given: Given): void
 					rung = await given.pulls.wait(LOOP_MS, ctx);
 				}
 			} finally {
-				await Promise.all([beside.ended(), following.ended()]);
+				// The first may still give the other something.
+				await beside.ended();
+				await following.ended();
 			}
 		});
 		return {};
@@ -209,7 +216,7 @@ async function newsOf(
 	const open = found.filter(
 		({ of, thread }) => !isOver(of.pull.state) && thread.here && !thread.private && !thread.resolved,
 	);
-	if (open.length === 0 || !(await isFollowing(coordinator, root))) return [];
+	if (open.length === 0 || !(await followsSet(coordinator, root)).follows) return [];
 	const told = await followsOf(
 		open.map(({ row }) => row.session),
 		root,
@@ -217,7 +224,8 @@ async function newsOf(
 	return open.flatMap(({ row: { id, session }, of: { pull, from } }) => {
 		const { url, number, stands } = pull;
 		const before = told.get(session);
-		if (before !== undefined && before.url === url && before.looked === stands) return [];
+		if (before !== undefined && before.coordinator === coordinator && before.url === url && before.looked === stands)
+			return [];
 		const { place, machine } = folders.get(id)!;
 		return [{ coordinator, session, place, machine, host: from.repository.host, url, number, stands }];
 	});
@@ -381,9 +389,9 @@ async function landed(seeing: Seeing, known: Asking, { row, of, next, goesOn }: 
 		const own = await ownOf(known, root);
 		// Archived or elsewhere, it is seen to when it is back.
 		if (at?.parent !== own.place) return true;
-		// Also with work that waits for its folder or for room, or was just sent.
+		// Also with work that waits for its folder or for room, or was just sent; news of what is over is none.
 		const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
-		if (items.some((item) => item.thread === session)) return true;
+		if (items.some((item) => item.thread === session && !isNews(item.id))) return true;
 		const { working, rows, threads } = await standing(known, own, root);
 		const thread = rows.get(session);
 		const touchedAt = threads.find((one) => one.session === session)?.touchedAt ?? NO_TIME;
@@ -393,6 +401,7 @@ async function landed(seeing: Seeing, known: Asking, { row, of, next, goesOn }: 
 		if (thread?.asking === true) return true;
 		// Told more after the merge, it has work that is in no pull request yet.
 		if (await goesOn(of)) return true;
+		await queue.forget({ thread: session, coordinator }, root);
 		if (thread?.resolved !== true) await marked(known, own, { thread: session, resolved: true }, root);
 		await pulls.settle({ id, url: of.pull.url, asked: next, at: epochNow() }, root);
 		seeing.bell.ring();

@@ -4,11 +4,14 @@
 import {
 	arr,
 	bool,
+	EpochMs,
 	eq,
 	type FacetHost,
 	inArray,
 	int,
+	json,
 	method,
+	NO_TIME,
 	nul,
 	obj,
 	type PiRoamPrincipal,
@@ -20,19 +23,23 @@ import {
 	union,
 } from "@earendil-works/pi-roam/v1";
 import { CoordinatorId, isOver, type ThreadPull } from "./contract.ts";
-import { FOLLOWED } from "./follow.ts";
+import { Followed } from "./follow.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 
+/** What a thread will have been told once it heard what waits for it under `id` in the queue. */
+const Waits = union([obj({ id: str(), told: Followed }), nul()]);
+
 /**
- * What a thread was told of the pull request at `url` (see `FOLLOWED`). `looked`: how GitHub said it stood when all of it
- * was seen to, so the same is looked at once; `isStuck`: a person has to see to it; `others`: how many comments there
- * weren't passed on.
+ * What a thread was `told` of the pull request at `url`, and what `waits` for it. `looked`: how GitHub said it stood
+ * when all of it was seen to, so the same is looked at once; `isStuck`: a person has to see to it; `others`: how many
+ * comments there weren't passed on.
  */
 const Follow = {
 	session: SessionId,
 	coordinator: CoordinatorId,
 	url: str(),
-	...FOLLOWED,
+	told: Followed,
+	waits: Waits,
 	looked: str(),
 	isStuck: bool(),
 	others: int(),
@@ -51,11 +58,11 @@ export function standsAt(
 	return { stuck: told.isStuck && !isOver(state), others: told.others };
 }
 
-/** Whether threads see to their pull requests by themselves. */
-const StoredFollowSettings = obj({ coordinator: CoordinatorId, follows: bool() });
+/** Whether threads see to their pull requests by themselves, and since when, where it was off before. */
+const StoredFollowSettings = obj({ coordinator: CoordinatorId, follows: bool(), since: EpochMs });
 
 /** What is set where nothing is. */
-export const NO_FOLLOWS_SET = { follows: true };
+export const NO_FOLLOWS_SET = { follows: true, since: NO_TIME };
 
 const Of = obj({ coordinator: CoordinatorId });
 
@@ -73,21 +80,24 @@ export const FollowStore = coordinatorPlugin.local("follows", {
 		one: method(obj({ session: str() }), union([StoredFollow, nul()])),
 		keep: method(StoredFollow, nul()),
 		forget: method(obj({ session: str() }), nul()),
-		set: method(obj({ coordinator: CoordinatorId, follows: bool() }), nul()),
+		/** Thread `session` heard what waited for it under `id`, or isn't to. */
+		given: method(obj({ session: str(), id: str() }), nul()),
+		/** Set at `at`. */
+		set: method(obj({ coordinator: CoordinatorId, follows: bool(), at: EpochMs }), nul()),
 		clear: method(Of, nul()),
 	},
 });
 
 const Follows = coordinatorPlugin.table("follows", {
 	version: 1,
-	columns: Follow,
+	columns: { ...Follow, told: json(Followed, { version: 1 }), waits: json(Waits, { version: 1 }) },
 	key: ["session"],
 	indexes: { by_coordinator: ["coordinator", "session"] },
 });
 
 const Settings = coordinatorPlugin.table("follow-settings", {
 	version: 1,
-	columns: { coordinator: CoordinatorId, follows: bool() },
+	columns: { coordinator: CoordinatorId, follows: bool(), since: EpochMs },
 	key: ["coordinator"],
 	indexes: {},
 });
@@ -97,11 +107,11 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(FollowStore, (_params, self) => {
 		const follows = self.table(Follows);
 		const settings = self.table(Settings);
-		// Index `by_coordinator`.
+		// Index `by_coordinator`; in the order of their pull requests (`pull-store.ts`), so as many of these are the same.
 		const ofCoordinator = ({ coordinator }: { readonly coordinator: CoordinatorId }) =>
 			query(Follows)
 				.where((row) => eq(row.coordinator, coordinator))
-				.orderBy((row) => row.session);
+				.orderBy((row) => row.session, "desc");
 		return {
 			follows: self.queries(
 				follows,
@@ -135,13 +145,22 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.delete(follows, { session: session as SessionId });
 					return null;
 				}, ctx),
-			set: (row, ctx) =>
+			given: ({ session, id }, ctx) =>
 				self.tx(async (tx) => {
-					tx.put(settings, row);
+					const key = { session: session as SessionId };
+					const waits = (await tx.get(follows, key))?.waits;
+					if (waits?.id === id) tx.update(follows, key, { told: waits.told, waits: null });
+					return null;
+				}, ctx),
+			set: ({ coordinator, follows: on, at }, ctx) =>
+				self.tx(async (tx) => {
+					const before = (await tx.get(settings, { coordinator })) ?? NO_FOLLOWS_SET;
+					const since = on && !before.follows ? at : before.since;
+					tx.put(settings, { coordinator, follows: on, since });
 					// Whoever switches it off sees to it, and on again it starts anew.
-					if (!row.follows)
-						for await (const { session } of tx.rows(follows, ofCoordinator(row)))
-							tx.update(follows, { session }, { isStuck: false, tries: 0 });
+					if (!on)
+						for await (const { session, told } of tx.rows(follows, ofCoordinator({ coordinator })))
+							tx.update(follows, { session }, { isStuck: false, looked: "", told: { ...told, tries: 0 } });
 					return null;
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>

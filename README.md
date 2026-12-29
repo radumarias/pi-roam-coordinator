@@ -124,12 +124,15 @@ otherwise. The coordinator reads GitHub's side of it through `gh`, GitHub's comm
 - An Editor can have them opened as drafts, in the settings.
 - **A thread sees to its own pull request.** When checks failed it hears which, with the end of their logs, once all have
   ended; when there are conflicts, to merge the branch it goes to; and what people wrote there. That waits in the queue
-  like other work, and not while the thread works, asks you something or is resolved. An Editor can switch it off.
+  like other work, and not while the thread works, asks you something, was stopped or is resolved. While it waits it is
+  kept up to date, and dropped once there is nothing left to mend. An Editor can switch it off; on again, threads hear
+  only what is written from then on.
 - After three tries in a row that didn't have its checks pass or its conflicts gone, the thread is left alone and stands
   under **Waiting for you**. It goes on once its checks pass, or you write a comment there.
-- **Only comments by who may change the repository are passed on**: its owner, members and collaborators, and whoever
-  `gh` is signed in as. Anyone can comment on a public repository, and a thread does as it is told. The list says how many
-  others there are.
+- **Only comments by who may push to the repository are passed on**, and by whoever `gh` is signed in as. Anyone can
+  comment on a public repository, and a thread does as it is told. GitHub is asked what each may do; where it doesn't
+  tell, as of a project that isn't yours, they don't count. Nor do programs' comments, which may quote anyone. The list
+  says how many others there are.
 
 ## Who sees and does what
 

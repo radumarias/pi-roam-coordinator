@@ -48,6 +48,14 @@ describe("a report", () => {
 		);
 	});
 
+	it("says that it needs nothing, where its thread did", () => {
+		const text = reportText({ ...TEA, outcome: "answered", text: "Done.", said: "", made: [], quiet: true });
+		assert.match(
+			text,
+			/^Thread "Tea" \(s1\) finished a run\.\n\nDone\.\n\n\(It says that this needs nothing of you: /,
+		);
+	});
+
 	it("names what people can open from it", () => {
 		const made = [{ thing: "d1" as ThingId, kind: DocumentKind.name, name: "Green tea" }];
 		assert.match(

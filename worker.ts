@@ -37,11 +37,12 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
+import { serveOwnChat } from "./own-chat.ts";
 import { heldBack } from "./own-work.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
-import { coordinatorTools, noteTool } from "./tools.ts";
+import { coordinatorTools, noteTool, quietTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
 import { isMadeFor, needsFolder } from "./work.ts";
 
@@ -65,6 +66,7 @@ export default defineFacet((host, self) => {
 	/** The calls that asked a person something, by their ids: the history cuts long ones, and may have them late. */
 	const questions = new Map<string, AskCall>();
 	serveThreadMessages(host, (call) => questions.get(call)?.args);
+	serveOwnChat(host);
 	const asked = hook(ToolTask, {
 		beforeTool: (call) => {
 			if (call.name !== ASK) return undefined;
@@ -82,6 +84,8 @@ export default defineFacet((host, self) => {
 	});
 	/** The conversations that have the folder in the run under way: asked once each, before the first tool. */
 	const folder: Ready = new Map();
+	/** Whether the run under way said that its report needs nothing: after a restart it is told like any other. */
+	const quiet: Quiet = { is: false };
 	let here: SessionObjects["here"] | undefined;
 	switchedTools(self, CoordinatorToolsKind, [makeTool(() => here)], COORDINATORS);
 	switchesTools(self, CoordinatorToolsKind, {
@@ -103,7 +107,8 @@ export default defineFacet((host, self) => {
 					held,
 					objects,
 					[asked, readying(held, objects, folder)],
-					ending(held, objects, questions, turns, folder),
+					ending(held, objects, questions, turns, folder, quiet),
+					quiet,
 				);
 	});
 });
@@ -115,13 +120,22 @@ async function workedIn(conversation: ConversationKey, { agent }: SessionObjects
 	return own(conversation) ?? own(agent.main.value) ?? agent.location.value;
 }
 
+/** Whether the run under way said that its report needs nothing of the coordinator. */
+type Quiet = { is: boolean };
+
 type Hook = NonNullable<HarnessPart["hooks"]>[number];
 
 /**
  * What a session right below the Coordinator `held` gets, by its role there; `before` are a thread's hooks on its tools
- * (its questions remembered, its folder seen to), `ending` tells of its runs.
+ * (its questions remembered, its folder seen to), `ending` tells of its runs, and whether they were `quiet`.
  */
-function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], ending: Hook): HarnessPart {
+function partOf(
+	held: HeldCoordinator,
+	objects: SessionObjects,
+	before: Hook[],
+	ending: Hook,
+	quiet: Quiet,
+): HarnessPart {
 	const session = withTicks(held.ref, "read")?.session;
 	// Not read yet, or taken away: nothing until the grant gives it.
 	if (session === undefined) return {};
@@ -149,8 +163,14 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 		case "thread":
 			return {
 				again,
-				description: "The workspace's coordinator: note in one line where your work stands.",
-				tools: [noteTool(held.thing)],
+				description:
+					"The workspace's coordinator: note in one line where your work stands, or say that a report needs nothing of it.",
+				tools: [
+					noteTool(held.thing),
+					quietTool(() => {
+						quiet.is = true;
+					}),
+				],
 				prompt: [sectionOf(held, objects)],
 				hooks: [...before, ending],
 			};
@@ -246,17 +266,24 @@ function ending(
 	questions: ReadonlyMap<string, AskCall>,
 	turns: Turns,
 	folder: Ready,
+	quiet: Quiet,
 ): Hook {
 	return hook(GenerationTask, {
 		onRunEnd: async (end, api, context) => {
 			if (!isMain(api.conversationId, objects)) return;
 			folder.clear();
+			const isQuiet = quiet.is;
+			quiet.is = false;
 			const reading = runEnded(end, api, questions, context);
 			await turns.in("ended", async () => {
 				const run = await reading;
 				if (run === undefined) return;
 				await chord(
-					async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ended(run, ctx),
+					async (ctx) =>
+						(await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ended(
+							{ ...run, quiet: isQuiet },
+							ctx,
+						),
 					context,
 				);
 			});

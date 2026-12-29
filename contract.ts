@@ -425,6 +425,8 @@ export type ReportData = {
 	readonly outcome: Outcome;
 	readonly text: string;
 	readonly made?: Made[];
+	/** The thread said that nothing is needed of the coordinator, which was not woken for it. */
+	readonly quiet?: true;
 };
 
 /**

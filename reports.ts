@@ -28,8 +28,10 @@ import { RequestOutcomeOf, ServerRuntime } from "@earendil-works/pi-roam/v1/serv
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
+import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
-import { coordinatorPlugin } from "./plugin.ts";
+import { authorNamed, coordinatorPlugin } from "./plugin.ts";
+import { QuietStore } from "./quiet-store.ts";
 import type { Question, Run, Said } from "./run.ts";
 import { scoped } from "./scope.ts";
 import { isBusy, isHome, type Known, type Live, type Own, ownOf, placed, rowsOf, sessionsAt } from "./standing.ts";
@@ -228,7 +230,11 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 		const { store, coordinator, turns } = known;
 		await turns.in(`thread:${coordinator}:${session}`, async () => {
 			const row = await wholeOf(store, { coordinator, session }, root);
-			await store.record({ coordinator, session, ...(await told(run, row, root)) }, root);
+			const news = await told(run, row, root);
+			// First: it would be told loudly otherwise if this stopped in between.
+			if (isQuiet(run) && news.reports.some((one) => one.run === run.run))
+				await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
+			await store.record({ coordinator, session, ...news }, root);
 		});
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
 		const goes = async (own: Ctx<PiRoamPrincipal>) =>
@@ -237,6 +243,9 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 		return null;
 	}, BACKGROUND_CONTEXT);
 }
+
+/** Whether nothing is needed of the coordinator: a failure is for it, whatever the thread said before. */
+const isQuiet = ({ quiet, outcome }: Run) => quiet === true && outcome === "answered";
 
 /** The most questions kept of a thread until their end is seen. */
 const QUESTIONS_KEPT = 20;
@@ -324,6 +333,7 @@ async function lineSaid(one: Said, questions: readonly Question[], ctx: Ctx<PiRo
 export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void> {
 	const { store, coordinator, turns } = known;
 	await turns.in(`deliver:${coordinator}`, async () => {
+		const quiet = await root.get(QuietStore, {});
 		let after: string | undefined;
 		do {
 			const from = after === undefined ? {} : { after };
@@ -333,18 +343,11 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise
 				if (!(await send(known, report, root))) continue;
 				const { session, run } = report;
 				await store.delivered({ coordinator, session, run }, root);
+				await quiet.drop({ coordinator, session, run }, root);
 			}
 			after = page.next;
 		} while (after !== undefined);
 	});
-}
-
-/**
- * The plugin as who speaks, under the name its card shows: a report's thread, else the coordinator. Roam keeps a
- * plugin's messages through a Stop, unlike another session's, which it drops on the way.
- */
-export function authorNamed(name: string) {
-	return { kind: "plugin", plugin: coordinatorPlugin.name, name } as const;
 }
 
 /**
@@ -370,15 +373,24 @@ async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipa
 	await control.answer({}, root);
 	const now = await deliverable(known, session, root);
 	if (now?.chat !== before.chat) return false;
-	await control.send(
-		{
-			text: reportText({ thread: session, name: now.name, outcome, text, said, made }),
-			entry: { kind: ReportEntry.kind, data: { thread: session, outcome, text, made } },
-			author: authorNamed(now.name),
-			requestId: `coordinator:report:${session}:${run}`,
-			whenBusy: "followUp",
-		},
-		root,
-	);
+	const { coordinator } = known;
+	const quiet = await (await root.get(QuietStore, {})).is({ coordinator, session, run }, root);
+	const data = { thread: session, outcome, text, made, ...(quiet ? { quiet } : {}) };
+	const words = reportText({ thread: session, name: now.name, outcome, text, said, made, quiet });
+	const requestId = `coordinator:report:${session}:${run}`;
+	if (quiet) {
+		const chat = await root.get(OwnChat, { session: now.chat });
+		await chat.place({ name: now.name, text: words, data, requestId }, root);
+	} else
+		await control.send(
+			{
+				text: words,
+				entry: { kind: ReportEntry.kind, data },
+				author: authorNamed(now.name),
+				requestId,
+				whenBusy: "followUp",
+			},
+			root,
+		);
 	return true;
 }

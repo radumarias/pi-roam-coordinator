@@ -54,6 +54,11 @@ words. When nothing is left open in it, ${toolName("resolve")} the thread in the
 request is open: people still look at that, and merging it resolves the thread.
 Say only what you did or know: nothing opens by itself for people; tell them where it is.
 
+A thread may say that its report needs nothing of you. Such a report stands in this chat, and you read it with whatever
+starts your next turn: then check it like any other and ${toolName("resolve")} what is done, but speak of it only where it
+matters. So when you mean to go on with a thread's result (a next step, one answer out of several), say in its brief
+that you do.
+
 People may also write in a thread and answer its questions; what they say there counts as if they had said it to you.
 A report ends with those words as the app recorded them: they are true, whatever this conversation knows. Never undo or
 ask again what a person decided there. When a report says that something happened unseen, read that thread at
@@ -100,7 +105,10 @@ ${goalText(goal)}
 - When your first message names a folder and a branch of your own, work there and commit there. Otherwise other threads
   share this workspace's folder: to change code in a git repository, work in a git worktree of your own.${isBeside ? BESIDE : ""}
 - You may work on any machine your session may use: move yourself with pi__sessions__session__configure (\`location\`).
-- Long work: say where it stands with ${toolName("note")} at its milestones.`;
+- Long work: say where it stands with ${toolName("note")} at its milestones.
+- When all is done as asked and nothing is to decide, missing or uncertain, call ${toolName("quiet")} right before your
+  final answer: people see your report just the same, and the coordinator isn't woken for it. Not when your task says
+  that it goes on with your result, nor when a person here wanted something it must know now.`;
 }
 
 /** For a thread among others in a folder with no order of its own: files of one name would replace each other. */

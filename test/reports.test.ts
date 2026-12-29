@@ -394,6 +394,49 @@ describe("a report", () => {
 	});
 });
 
+describe("a report that needs nothing", () => {
+	/** A thread that says before `answers` that nothing is needed of the coordinator. */
+	const quietly = (...answers: readonly string[]) =>
+		modelAnswering(world, [script(`return await ${TOOLS}quiet({});`), ...answers]);
+
+	it("stands in the chat at once, and is read with what a person writes next", async () => {
+		const threads = await quietly("The note is written.", "One more line.");
+		const tea = await coordinatorAnswering(world, ["Heard.", "Both heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
+		await tellAs(tea, thread, "Write the note");
+		const chat = await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the report");
+		assert.match(chat, /Thread "Green tea" [^\n]*finished a run\.\n\nThe note is written\./);
+		assert.match(chat, /needs nothing of you/);
+		await eventually(async () => (await pending(tea)) === 0, "it delivered");
+		await sweeping();
+		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "the chat"), /assistant:/);
+		// The mark holds for the one run alone.
+		await tellAs(tea, thread, "Add a line");
+		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the next report");
+		assert.equal(await reportsHeard(tea), 2);
+		await say(world, tea.session, "And?");
+		await saidIn(world, tea.session, (text) => text.includes("assistant: Both heard."), "an answer");
+	});
+
+	it("waits for a coordinator's session that was archived, and still starts nothing", async () => {
+		const threads = await quietly("The note is written.");
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
+		const archive = (archived: boolean) =>
+			moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: tea.session, archived }, ctx));
+		await archive(true);
+		await giveTo(thread);
+		await answeredBy(thread);
+		await sweeping();
+		await archive(false);
+		await sweeping();
+		await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the report");
+		await sweeping();
+		assert.equal(await reportsHeard(tea), 1);
+		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "the chat"), /assistant:/);
+	});
+});
+
 describe("what happened unseen", () => {
 	/** What the coordinator hears of it: when, and where to read it, and nothing of what was said. */
 	const missedAt = async (tea: Tea) => {

@@ -14,6 +14,8 @@
   removes its folder. It needs GitHub's command `gh`, signed in on the computer threads work on.
 - A thread sees to its own pull request: it hears of failed checks with their logs, of conflicts, and of comments by
   people who may change the repository. After three tries in a row it waits for you.
+- A thread may say that its report needs nothing of the coordinator: it stands in the chat at once, and the coordinator
+  reads it with what comes next instead of taking a turn for it alone.
 
 ### Fixed
 

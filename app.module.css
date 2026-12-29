@@ -388,6 +388,12 @@ a.goal:hover {
 	line-clamp: 2;
 }
 
+/* Why the coordinator says nothing to it. */
+.quiet {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+}
+
 .reportLine > button {
 	flex: none;
 	block-size: 1lh;

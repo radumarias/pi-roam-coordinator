@@ -59,8 +59,9 @@ export function reportText(report: {
 	readonly text: string;
 	readonly said: string;
 	readonly made: readonly Made[];
+	readonly quiet?: boolean;
 }): string {
-	const { thread, name, outcome, text, said, made } = report;
+	const { thread, name, outcome, text, said, made, quiet } = report;
 	const how = HOW[outcome];
 	const answer = text.trim() === "" ? "" : `\n\n${text.trim()}`;
 	const people =
@@ -69,7 +70,11 @@ export function reportText(report: {
 			: `\n\nWhat people said in this thread, as the app recorded it (it counts as if they had said it to you):\n${said}`;
 	const things =
 		made.length === 0 ? "" : `\n\nIts report shows people links to: ${made.map((thing) => thing.name).join(", ")}.`;
-	return `Thread "${name}" (${thread}) ${how}.${answer}${things}${people}`;
+	const nothing =
+		quiet === true
+			? "\n\n(It says that this needs nothing of you: you were not woken, and nobody waits for a word on it.)"
+			: "";
+	return `Thread "${name}" (${thread}) ${how}.${answer}${things}${people}${nothing}`;
 }
 
 /** The most kept of what people said in a thread between two reports. */

@@ -42,7 +42,8 @@ export type Said = Static<typeof Said>;
  * A run of a thread's main conversation, named by its last entry (`run`): how it ended, its final answer or what failed,
  * what people did in it, the questions it asked, whether anyone but people gave it something to do (`work`), whether
  * anything did at all but a question's end (`news`). Times are the worker's clock, as the session's own: `endedAt`, and
- * `before`, when the conversation last did something before this run (`NO_TIME`: never).
+ * `before`, when the conversation last did something before this run (`NO_TIME`: never). `quiet`: the thread said that
+ * nothing is needed of the coordinator.
  */
 export const Run = obj({
 	run: int(),
@@ -54,6 +55,7 @@ export const Run = obj({
 	news: bool(),
 	endedAt: EpochMs,
 	before: EpochMs,
+	quiet: opt(bool()),
 });
 
 /** A run of a thread (see `Run`). */

@@ -1,5 +1,5 @@
-// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, resolve) and a thread's one
-// (note). Each is only in the main conversation and opens the Coordinator for its call as the agents; the server decides
+// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, resolve) and a thread's
+// (note, quiet). Each is only in the main conversation and opens the Coordinator for its call as the agents; the server decides
 // who may do what. Those that hand work out (start, tell) are offered to the model itself, as the tools that read and
 // write files are: what it had to look up first was passed over for those. The rest is behind code mode in the
 // Coordinator's namespace.
@@ -181,6 +181,24 @@ function queue(coordinator: CoordinatorId) {
 		scope: "main",
 		execute: async (args, _api, context) => {
 			await chord(async (ctx) => (await coordinating(coordinator, ctx)).arrange(args, ctx), context);
+			return answered({});
+		},
+	});
+}
+
+/** Has a thread say that its report needs nothing of the coordinator: `onQuiet` notes it for the run under way. */
+export function quietTool(onQuiet: () => void): HarnessTool {
+	return defineTool({
+		name: toolName("quiet"),
+		description:
+			"Says that this run's report needs nothing of the coordinator, right before your final answer: the work is done as " +
+			"asked, and nothing is to decide, missing or uncertain. People see the report at once; the coordinator reads it " +
+			"when it is next at work. Never when your task says that it goes on with your result. Answers `{}`.",
+		parameters: obj({}),
+		structuredOutputSchema: obj({}),
+		scope: "main",
+		execute: async () => {
+			onQuiet();
 			return answered({});
 		},
 	});

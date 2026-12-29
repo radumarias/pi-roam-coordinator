@@ -22,7 +22,7 @@ export function ReportBody({ entry }: EntryRendererProps<ReportData>) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
 	const [open, setOpen] = useState(false);
-	const { thread, outcome, text, made = NONE } = entry.data;
+	const { thread, outcome, text, made = NONE, quiet } = entry.data;
 	const line = outcome === "failed" ? t("reportFailed") : outcome === "missed" ? t("reportMissed") : lineOf(text);
 	const href = links.href({ kind: "workspace", workspace: thread });
 	// A line may be cut by its two rows: then the whole of it is one press away too.
@@ -34,6 +34,7 @@ export function ReportBody({ entry }: EntryRendererProps<ReportData>) {
 				<a className={open ? undefined : styles.clamped} href={href}>
 					{open ? t("openThread") : line === "" ? t("reportEmpty") : line}
 				</a>
+				{quiet === true ? <span className={styles.quiet}>{t("reportQuiet")}</span> : null}
 				{more ? (
 					<Collapsible.Trigger aria-label={t(open ? "reportLess" : "reportMore")} className={styles.fold}>
 						{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}

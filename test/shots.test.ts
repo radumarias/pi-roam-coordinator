@@ -385,6 +385,25 @@ describe("the app", () => {
 		await shot(b, "57-pull-settings");
 	});
 
+	it("marks a report that needs nothing, which the coordinator didn't answer", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const model = await modelAnswering(world, [
+			script(`return await ${TOOLS}quiet({});`),
+			"The three prices are in the table.\n\nNothing is missing.",
+		]);
+		const title = "Compare the shop prices";
+		const start = `return await ${TOOLS}start({ title: "${title}", brief: "Compare them", model: ${JSON.stringify(model)} });`;
+		const tea = await coordinatorAnswering(world, [script(start), "One thread is on it."]);
+		await say(world, tea.session, title);
+		await saidIn(world, tea.session, (text) => text.includes("The three prices"), "the report");
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.wait(shown("[data-coordinator-report]"));
+		assert.match(await b.text("[data-coordinator-report]"), /The three prices are in the table\.\s*Needs nothing/);
+		await b.settled("[data-coordinator-report]");
+		await shot(b, "60-quiet-report");
+	});
+
 	it("lists what waits for room, and has who may put it first or take it out", BROWSER, async () => {
 		const world = await opened(DESKTOP);
 		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 240" })]);

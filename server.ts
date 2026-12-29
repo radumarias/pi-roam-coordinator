@@ -264,10 +264,10 @@ export default defineFacet((host, self) => {
 						[theRow(), kept.value, follows, seenSessions()],
 						([own, { rows, moreAfter }, { rows: followed }, sessions]) => {
 							const visible = new Set(sessions.split(" "));
-							const told = new Map(followed.map((row) => [row.id, row]));
+							const told = new Map(followed.map((row) => [row.session, row]));
 							const shown = own === null ? [] : rows.filter(({ session }) => visible.has(session));
 							return {
-								rows: shown.map(({ id, session, number, url, title, state, failed }): ThreadPull => {
+								rows: shown.map(({ session, number, url, title, state, failed }): ThreadPull => {
 									return {
 										session,
 										number,
@@ -275,7 +275,7 @@ export default defineFacet((host, self) => {
 										title,
 										state,
 										failed,
-										...standsAt({ url, state }, told.get(id)),
+										...standsAt({ url, state }, told.get(session)),
 									};
 								}),
 								moreAfter,

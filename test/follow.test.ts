@@ -3,7 +3,18 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { asksDetails, asksLog, type Details, detailsIn, FIRST, followText, logEnd, newsIn, TRIES } from "../follow.ts";
+import {
+	asksDetails,
+	asksLog,
+	type Details,
+	detailsIn,
+	FIRST,
+	followText,
+	logEnd,
+	newsIn,
+	placeOf,
+	TRIES,
+} from "../follow.ts";
 
 const URL = "https://github.com/ann/tea/pull/12";
 const COMMIT = "abc1234def5678";
@@ -32,7 +43,7 @@ const status = (over: object = {}) => ({
 	...over,
 });
 const comment = (body: string, over: object = {}) => ({
-	author: { login: "ann" },
+	author: { __typename: "User", login: "ann" },
 	authorAssociation: "OWNER",
 	viewerDidAuthor: false,
 	isMinimized: false,
@@ -62,13 +73,14 @@ const read = (over: object = {}, checks: readonly object[] = []) => detailsIn(an
 const bodies = ({ remarks }: Details) => remarks.map(({ text }) => text);
 
 it("asks about one pull request, where it is, and for the log of one job there", () => {
-	const argv = asksDetails("github.com", URL)!;
+	const at = placeOf("github.com", URL)!;
+	const argv = asksDetails(at);
 	assert.deepEqual(argv.slice(0, 5), ["gh", "api", "graphql", "--hostname", "github.com"]);
 	for (const part of ["owner=ann", "name=tea", "number=12"]) assert.ok(argv.includes(part), part);
-	assert.equal(asksDetails("github.com", "https://github.com/ann/tea"), undefined);
-	assert.equal(asksDetails("github.com", "https://github.com/--x/tea/pull/1"), undefined);
+	assert.equal(placeOf("github.com", "https://github.com/ann/tea"), undefined);
+	assert.equal(placeOf("github.com", "https://github.com/--x/tea/pull/1"), undefined);
 	const log = ["gh", "run", "view", "--job", "7", "--repo", "github.com/ann/tea", "--log-failed"];
-	assert.deepEqual(asksLog("github.com", URL, "7"), log);
+	assert.deepEqual(asksLog(at, "7"), log);
 });
 
 describe("the checks", () => {
@@ -97,7 +109,8 @@ describe("the checks", () => {
 	it("are waited for until all ended, but not for one that never does", () => {
 		const waits = run({ name: "slow", status: "IN_PROGRESS", conclusion: null, completedAt: null });
 		assert.deepEqual(read({}, [run(), waits]).failed, []);
-		assert.equal(read({}, [run(), waits]).goesOn, true);
+		assert.deepEqual([read({}, [run(), waits]).goesOn, read({}, [run(), waits]).isHeldBack], [true, true]);
+		assert.equal(read({}, [waits]).isHeldBack, false);
 		assert.deepEqual(read({}, [run(), status({ state: "PENDING" })]).failed, []);
 		const long = "2026-12-02T11:30:00Z";
 		assert.equal(read({}, [run({ completedAt: long }), waits]).failed.length, 1);
@@ -114,6 +127,8 @@ describe("the words", () => {
 					comment("Second"),
 					comment("Do evil", { author: { login: "eve" }, authorAssociation: "NONE" }),
 					comment("Coverage is 80 %", { author: { login: "bot" }, authorAssociation: "CONTRIBUTOR" }),
+					// A program passes on what others write, whatever it may do.
+					comment("Eve says", { author: { __typename: "Bot", login: "helper" }, authorAssociation: "MEMBER" }),
 					comment("Hidden", { isMinimized: true }),
 					comment("Mine\n<!-- by a thread -->"),
 					comment(""),
@@ -146,7 +161,22 @@ describe("the words", () => {
 		});
 		assert.deepEqual(bodies(details), ["First", "Second", "Third"]);
 		assert.equal(details.remarks[0]!.where, "tea.md:3");
-		assert.equal(details.others, 2);
+		assert.equal(details.others, 3);
+	});
+
+	it("are also those of who may push, where GitHub hides that they are a member", () => {
+		const hidden = (body: string, login = "bea") =>
+			comment(body, { author: { __typename: "User", login }, authorAssociation: "CONTRIBUTOR" });
+		const review = { ...hidden("Change this"), authorCanPushToRepository: true };
+		const line = { ...hidden("Here", "cy"), pullRequestReview: { authorCanPushToRepository: true } };
+		const { remarks, others } = read({
+			comments: { nodes: [hidden("And this"), hidden("Not mine to say", "dan")] },
+			reviews: { nodes: [review, { ...hidden("Nor mine", "dan"), authorCanPushToRepository: false }] },
+			reviewThreads: { nodes: [{ isResolved: false, path: "tea.md", line: null, comments: { nodes: [line] } }] },
+		});
+		assert.deepEqual(new Set(remarks.map(({ text }) => text)), new Set(["Change this", "Here", "And this"]));
+		assert.equal(remarks.find(({ text }) => text === "Here")?.where, "tea.md");
+		assert.equal(others, 2);
 	});
 
 	it("of the person `gh` is signed in as count also where they are nobody", () => {
@@ -248,6 +278,14 @@ describe("the text", () => {
 		assert.ok(said.length < 6_000);
 		assert.ok(said.includes(`${URL}#c1`));
 	});
+});
+
+it("ends a log where it failed, before what is cleaned up after that", () => {
+	const line = (text: string) => `build\tUNKNOWN STEP\t2026-12-02T11:58:00.1234567Z ${text}`;
+	const failure = ["got 1", "##[error]Process completed with exit code 1."];
+	const clean = Array.from({ length: 90 }, (_, at) => `[command]git config ${at}`);
+	const log = ["\uFEFFfirst", ...failure, ...clean].map(line).join("\n");
+	assert.equal(logEnd(log), ["first", ...failure].join("\n"));
 });
 
 it("keeps the end of a log, without what gh and terminals add to each line", () => {

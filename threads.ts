@@ -30,7 +30,7 @@ import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredPull } from "./pull-store.ts";
 import type { StoredQueued, Task } from "./queue-store.ts";
-import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, wait, waiting } from "./room.ts";
+import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, wait, waiting } from "./room.ts";
 import {
 	followsOf,
 	isHome,
@@ -229,10 +229,8 @@ export function tell(
 			const all = await waiting(acting, found, root);
 			const waits = all.some((item) => item.thread === thread);
 			// It hears what waits for it first, once it is done with what it does now; only what steers goes past that.
-			if (works ? waits && steer !== true : waits || !mayBegin(own, found, all)) {
-				const task = { title: "", text: message, line: lineOf(message), model: null, code: false };
-				return wait(acting, thread, task, found, root);
-			}
+			if (works ? waits && steer !== true : waits || !mayBegin(own, found, all))
+				return wait(acting, thread, toHear(message), found, root);
 			await give(acting, own, thread, message, `coordinator:tell:${crypto.randomUUID()}`, steer === true, root);
 			return {};
 		},

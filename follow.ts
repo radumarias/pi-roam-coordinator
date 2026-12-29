@@ -5,22 +5,9 @@
 // Anyone may comment on a public repository, and a thread does as it is told: only the words of who may change the
 // repository are passed on, or of who `gh` is signed in as. How many others there are is shown to people.
 
-import {
-	arr,
-	bool,
-	checkValue,
-	int,
-	nul,
-	obj,
-	oneOf,
-	openObject,
-	opt,
-	type Schema,
-	type Static,
-	str,
-	union,
-} from "@earendil-works/pi-roam/v1";
-import { repositoryAt } from "./github.ts";
+import { stripVTControlCharacters } from "node:util";
+import { arr, bool, checkValue, int, obj, oneOf, openObject, type Static, str } from "@earendil-works/pi-roam/v1";
+import { graphql, maybe, type Repository, repositoryAt } from "./github.ts";
 import { cut } from "./words.ts";
 
 /** How many times in a row a thread is told of checks that fail or conflicts, before a person has to see to it. */
@@ -53,11 +40,15 @@ export type Remark = {
 	readonly url: string;
 };
 
-/** A pull request in detail: `goesOn`, checks still run; `others`, how many comments are by people who may not change it. */
+/**
+ * A pull request in detail: `goesOn`, checks still run; `isHeldBack`, some failed that wait for those; `others`, how many
+ * comments are by people who may not change it.
+ */
 export type Details = {
 	readonly commit: string;
 	readonly base: string;
 	readonly goesOn: boolean;
+	readonly isHeldBack: boolean;
 	readonly failed: readonly Check[];
 	readonly isConflict: boolean;
 	readonly remarks: readonly Remark[];
@@ -66,14 +57,17 @@ export type Details = {
 
 const PAGE = /^(https:\/\/[^/]+\/[^/]+\/[^/]+)\/pull\/(\d+)$/;
 
-/** The repository and number of the pull request at `url`. */
-function placeOf(url: string) {
+/** A pull request by its number in a repository, as `gh` is asked for it. */
+export type Place = Pick<Repository, "host" | "owner" | "name"> & { readonly number: string };
+
+/** Where the pull request at `url` is, `gh` being asked at `host`; none for what is no pull request's address. */
+export function placeOf(host: string, url: string): Place | undefined {
 	const [, home, number] = PAGE.exec(url) ?? [];
 	const repository = home === undefined ? undefined : repositoryAt(home);
-	return repository === undefined ? undefined : { ...repository, number: number! };
+	return repository === undefined ? undefined : { ...repository, host, number: number! };
 }
 
-const WORDS = "author { login } authorAssociation viewerDidAuthor isMinimized body publishedAt url";
+const WORDS = "author { __typename login } authorAssociation viewerDidAuthor isMinimized body publishedAt url";
 const DETAILS = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     baseRefName headRefOid mergeable
@@ -83,32 +77,30 @@ const DETAILS = `query($owner: String!, $name: String!, $number: Int!) {
       ... on StatusContext { context state description targetUrl createdAt }
     } } } } } }
     comments(last: 50) { nodes { ${WORDS} } }
-    reviews(last: 30) { nodes { ${WORDS} } }
-    reviewThreads(last: 50) { nodes { isResolved path line comments(last: 10) { nodes { ${WORDS} } } } }
+    reviews(last: 30) { nodes { authorCanPushToRepository ${WORDS} } }
+    reviewThreads(last: 50) { nodes { isResolved path line comments(last: 10) { nodes {
+      pullRequestReview { authorCanPushToRepository } ${WORDS}
+    } } } }
   } }
 }`;
 
-/** The command that asks about the pull request at `url` in detail; none for what is no pull request's address. */
-export function asksDetails(host: string, url: string): readonly string[] | undefined {
-	const place = placeOf(url);
-	if (place === undefined) return undefined;
-	const { owner, name, number } = place;
-	const texts = [`query=${DETAILS}`, `owner=${owner}`, `name=${name}`].flatMap((field) => ["-f", field]);
+/** The command that asks about a pull request in detail. */
+export function asksDetails({ host, owner, name, number }: Place): readonly string[] {
 	// `-F`: as a number, which digits are.
-	return ["gh", "api", "graphql", "--hostname", host, ...texts, "-F", `number=${number}`];
+	return [...graphql(host, [`query=${DETAILS}`, `owner=${owner}`, `name=${name}`]), "-F", `number=${number}`];
 }
 
-/** The command that asks for what the failed steps of `job` said, of the pull request at `url`. */
-export function asksLog(host: string, url: string, job: string): readonly string[] {
-	const { owner, name } = placeOf(url)!;
+/** The command that asks for what the failed steps of `job` said, one of a pull request's checks. */
+export function asksLog({ host, owner, name }: Place, job: string): readonly string[] {
 	return ["gh", "run", "view", "--job", job, "--repo", `${host}/${owner}/${name}`, "--log-failed"];
 }
 
-const maybe = <S extends Schema>(schema: S) => opt(union([schema, nul()]));
 const Words = openObject({
-	author: maybe(openObject({ login: str() })),
+	author: maybe(openObject({ __typename: maybe(str()), login: str() })),
 	authorAssociation: str(),
 	viewerDidAuthor: maybe(bool()),
+	authorCanPushToRepository: maybe(bool()),
+	pullRequestReview: maybe(openObject({ authorCanPushToRepository: maybe(bool()) })),
 	isMinimized: maybe(bool()),
 	body: str(),
 	publishedAt: maybe(str()),
@@ -176,12 +168,16 @@ export function detailsIn(out: string, now: number): Details | undefined {
 				comments.nodes.map((one) => ({ ...one, where: line ? `${path}:${line}` : path })),
 			),
 	].filter(({ body, isMinimized }) => body.trim() !== "" && isMinimized !== true && !body.includes(OWN_MARK));
-	const trusted = words.filter(isTrusted);
+	// Who may push is told of reviews alone: it holds for what else they wrote.
+	const pushers = new Set<string | undefined>(words.filter(canPush).flatMap(({ author }) => author?.login ?? []));
+	const trusted = words.filter((one) => isTrusted(one) || (!isBot(one) && pushers.has(one.author?.login)));
+	const isHeldBack = failed.length > 0 && goesOn && now - first < WAITS_MS;
 	return {
 		commit: pull.headRefOid,
 		base: pull.baseRefName,
 		goesOn,
-		failed: goesOn && now - first < WAITS_MS ? [] : failed.map(checkOf),
+		isHeldBack,
+		failed: isHeldBack ? [] : failed.map(checkOf),
 		isConflict: pull.mergeable === "CONFLICTING",
 		remarks: trusted
 			.map(({ author, publishedAt, body, where, url }) => ({
@@ -196,9 +192,20 @@ export function detailsIn(out: string, now: number): Details | undefined {
 	};
 }
 
-/** Whether someone may change the repository, or is who `gh` is signed in as. */
-function isTrusted({ authorAssociation, viewerDidAuthor }: Words): boolean {
-	return viewerDidAuthor === true || ["OWNER", "MEMBER", "COLLABORATOR"].includes(authorAssociation);
+/** A program, whatever it may do: it may pass on what anyone wrote. */
+const isBot = ({ author }: Words) => author?.__typename === "Bot";
+
+/** Whether a review says that its author may push. GitHub calls someone whose membership is hidden a contributor. */
+function canPush(one: Words): boolean {
+	return !isBot(one) && (one.authorCanPushToRepository ?? one.pullRequestReview?.authorCanPushToRepository) === true;
+}
+
+/** Whether someone is said to belong to the repository, or is who `gh` is signed in as. */
+function isTrusted(one: Words): boolean {
+	return (
+		one.viewerDidAuthor === true ||
+		(!isBot(one) && ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation))
+	);
 }
 
 /** Whether a check failed by itself: one that was ended, or waits for a person, nobody mends in the code. */
@@ -227,9 +234,10 @@ function checkOf(one: Context): Check {
  * What a thread was told of its pull request: `failed` and `conflict` the commits it was told of so, `tries` how often
  * in a row without its checks passing in between, `seen` when the last comment was written it was told.
  */
-export const Followed = obj({ failed: str(), conflict: str(), tries: int(), seen: str() });
+export const FOLLOWED = { failed: str(), conflict: str(), tries: int(), seen: str() };
+const Followed = obj(FOLLOWED);
 
-/** What a thread was told of its pull request (see `Followed`). */
+/** What a thread was told of its pull request (see `FOLLOWED`). */
 export type Followed = Static<typeof Followed>;
 
 /** What a thread knows of one nobody told it anything of. */
@@ -264,21 +272,26 @@ export function newsIn(before: Followed, details: Details) {
 	return { news, after, isStuck, more: unheard.length > remarks.length };
 }
 
-/** The end of what a job's failed steps said, without the names and times `gh` puts before each line. */
+/**
+ * The end of what a job's failed steps said, without the names and times `gh` puts before each line. Of a job GitHub
+ * tells no steps of it gives all: what comes after its last error only cleans up.
+ */
 export function logEnd(log: string): string {
-	const lines = log
-		.trimEnd()
-		.split("\n")
+	const lines = log.trimEnd().split("\n").map(bare);
+	const at = lines.findLastIndex((line) => line.startsWith("##[error]"));
+	return lines
+		.slice(0, at < 0 ? undefined : at + 1)
 		.slice(-LOG.lines)
-		.map((line) =>
-			line
-				.replace(/^[^\t]*\t[^\t]*\t/, "")
-				.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "")
-				// biome-ignore lint/suspicious/noControlCharactersInRegex: what terminals color with.
-				.replace(/\u001b\[[\d;]*[A-Za-z]/g, "")
-				.trimEnd(),
-		);
-	return lines.join("\n").slice(-LOG.length);
+		.join("\n")
+		.slice(-LOG.length);
+}
+
+/** A line of a job's log as its step wrote it. */
+function bare(line: string): string {
+	const said = line.replace(/^[^\t]*\t[^\t]*\t/, "").replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "");
+	return stripVTControlCharacters(said)
+		.replace(/^\uFEFF/, "")
+		.trimEnd();
 }
 
 const quote = (text: string) =>

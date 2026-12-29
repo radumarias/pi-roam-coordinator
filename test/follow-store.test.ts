@@ -15,6 +15,7 @@ const COORDINATOR = ids.thing("c1", CoordinatorKind);
 const OTHER = ids.thing("c2", CoordinatorKind);
 const T1 = ids.session("t1");
 const T2 = ids.session("t2");
+const T3 = ids.session("t3");
 
 let folder: string;
 let store: Reference<typeof FollowStore>;
@@ -37,7 +38,6 @@ afterEach(async () => {
 });
 
 const row = (id: string, coordinator: typeof COORDINATOR, session: typeof T1) => ({
-	id,
 	coordinator,
 	session,
 	url: `https://github.com/ann/tea/pull/${id}`,
@@ -52,15 +52,15 @@ const row = (id: string, coordinator: typeof COORDINATOR, session: typeof T1) =>
 const all = async (coordinator = COORDINATOR) => (await store.follows.of.page({ coordinator }, 9, context)).items;
 
 it("keeps what each thread was told, also after a restart, until its thread or Coordinator is gone", async () => {
-	const [one, two, three] = [row("1", COORDINATOR, T1), row("2", COORDINATOR, T2), row("3", OTHER, T2)];
+	const [one, two, three] = [row("1", COORDINATOR, T1), row("2", COORDINATOR, T2), row("3", OTHER, T3)];
 	for (const each of [one, two, three]) await store.keep(each, context);
 	await store.keep({ ...one, tries: 3 }, context);
 	await close();
 	await open();
-	assert.deepEqual(await store.one({ id: "1" }, context), { ...one, tries: 3 });
-	assert.equal(await store.one({ id: "9" }, context), null);
-	assert.deepEqual(new Set((await all()).map(({ id }) => id)), new Set(["1", "2"]));
-	await store.forget({ session: T2 }, context);
+	assert.deepEqual(await store.one({ session: T1 }, context), { ...one, tries: 3 });
+	assert.equal(await store.one({ session: "t9" }, context), null);
+	assert.deepEqual(new Set((await all()).map(({ session }) => session)), new Set([T1, T2]));
+	for (const session of [T2, T3]) await store.forget({ session }, context);
 	assert.deepEqual([(await all()).length, (await all(OTHER)).length], [1, 0]);
 	await store.clear({ coordinator: COORDINATOR }, context);
 	assert.deepEqual(await all(), []);
@@ -82,7 +82,7 @@ it("keeps whether threads see to their pull requests, which they do where nothin
 	assert.equal((await set())?.follows, false);
 	// Whoever switches it off sees to it: nothing waits for them, and later it starts anew.
 	await store.keep(row("1", COORDINATOR, T1), context);
-	await store.keep(row("3", OTHER, T2), context);
+	await store.keep(row("3", OTHER, T3), context);
 	await store.set({ coordinator: COORDINATOR, follows: false }, context);
 	assert.deepEqual(
 		[...(await all()), ...(await all(OTHER))].map(({ isStuck, tries }) => [isStuck, tries]),

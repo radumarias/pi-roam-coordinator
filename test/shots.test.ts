@@ -332,7 +332,7 @@ describe("the app", () => {
 				await store.later({ id, asked, next: NO_TIME, trouble: "signedOut" }, ctx);
 				if (at === 0) {
 					const told = { failed: "c3", conflict: "", tries: 3, seen: "", looked: "", isStuck: true, others: 2 };
-					await (await ctx.get(FollowStore, {})).keep({ ...told, id, coordinator, session, url: pull.url }, ctx);
+					await (await ctx.get(FollowStore, {})).keep({ ...told, coordinator, session, url: pull.url }, ctx);
 				}
 			}, context);
 		}

@@ -2,94 +2,112 @@
 // detail, and what is news to its thread (`follow.ts`) waits in the queue like other work, so the limit holds and nothing
 // under way is disturbed. A thread that works, waits for a person or is done with hears nothing; it is looked at again.
 
-import { type Ctx, type PiRoamPrincipal, type Reference, type SessionId, sleep } from "@earendil-works/pi-roam/v1";
-import type { MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
-import { asksDetails, asksLog, CHECKS_MAX, detailsIn, FIRST, followText, logEnd, type News, newsIn } from "./follow.ts";
-import { type FollowStore, NO_FOLLOWS_SET } from "./follow-store.ts";
+import type { Ctx, PiRoamPrincipal, SessionId } from "@earendil-works/pi-roam/v1";
+import type { MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
+import type { Bell } from "./bell.ts";
+import type { CoordinatorId } from "./contract.ts";
+import {
+	asksDetails,
+	asksLog,
+	CHECKS_MAX,
+	detailsIn,
+	FIRST,
+	followText,
+	logEnd,
+	type News,
+	newsIn,
+	type Place,
+	placeOf,
+} from "./follow.ts";
+import { FollowStore, NO_FOLLOWS_SET } from "./follow-store.ts";
 import type { Run } from "./git.ts";
 import type { Found } from "./github.ts";
-import { giving, type Queueing, wait } from "./room.ts";
-import { type Known, ownOf, standing } from "./standing.ts";
-import { lineOf } from "./words.ts";
-import { ghOn, type Thread } from "./worktrees.ts";
+import { QueueStore } from "./queue-store.ts";
+import { giving, type Queueing, toHear, wait } from "./room.ts";
+import { type Known, ownOf, settles, standing } from "./standing.ts";
+import { CoordinatorStore } from "./store.ts";
+import type { Turns } from "./turns.ts";
+import type { StoredFolder } from "./work-store.ts";
+import { ghOn, reached } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
 /** How long one question may take, in seconds: a job's log may be long. */
 const ASK_SECONDS = 120;
 
-/** How long a thread is waited for that isn't shown idle yet. */
-const SETTLE_MS = 5_000;
+/** What following needs of the plugin: the turns, the queue's bell and the machines. */
+type Given = { readonly turns: Turns; readonly next: Bell; readonly keep: () => MachineKeep };
 
-/** What following needs of a Coordinator. */
-export type Following = Known & Queueing & { readonly follows: Reference<typeof FollowStore> };
-
-/** An open pull request, its thread by its folder's id, and where `gh` is asked about it. */
-export type Open = {
-	readonly id: string;
-	readonly session: SessionId;
-	readonly thread: Thread;
-	readonly pull: Found;
-	readonly at: MachineHost;
-	readonly host: string;
-};
+/** An open pull request where something happened, its thread, and where `gh` is asked about it. */
+export type Open = Pick<Found, "url" | "number" | "stands"> &
+	Pick<StoredFolder, "place" | "machine"> & {
+		readonly coordinator: CoordinatorId;
+		readonly session: SessionId;
+		readonly host: string;
+	};
 
 /** Whether a Coordinator's threads see to their pull requests by themselves. */
-export async function isFollowing({ follows, coordinator }: Following, root: Root): Promise<boolean> {
-	return ((await follows.settings.one.page({ coordinator }, 1, root)).items[0] ?? NO_FOLLOWS_SET).follows;
+export async function isFollowing(coordinator: CoordinatorId, root: Root): Promise<boolean> {
+	const { settings } = await root.get(FollowStore, {});
+	return ((await settings.one.page({ coordinator }, 1, root)).items[0] ?? NO_FOLLOWS_SET).follows;
 }
 
 /** Has the thread of `open` hear what is news to it there, unless it can't now (see the file's head). */
-export async function followUp(known: Following, open: Open, root: Root): Promise<void> {
-	const { id, session, thread, pull, at, host } = open;
-	const { follows, coordinator } = known;
-	if (!thread.here || thread.private || thread.resolved) return;
-	const { url, number } = pull;
-	const kept = await follows.one({ id }, root);
-	const before = kept?.url === url ? kept : { ...FIRST, looked: "" };
-	if (before.looked === pull.stands) return;
-	// Its run's end, which has this asked, is known a moment before it is shown idle.
-	const until = Date.now() + SETTLE_MS;
-	while (!(await mayHear(known, session, root)).may) {
-		if (Date.now() > until) return;
-		await sleep(SETTLE_MS / 10, root);
-	}
-	const gh = ghOn(at, host, root, ASK_SECONDS);
-	const details = detailsIn((await gh(asksDetails(host, url) ?? [], at.home)).out, Date.now());
+export async function followUp({ turns, next, keep }: Given, open: Open, root: Root): Promise<void> {
+	const { coordinator, session, url, number, stands } = open;
+	const pull = placeOf(open.host, url);
+	if (pull === undefined) return;
+	const known: Known & Queueing = {
+		store: await root.get(CoordinatorStore, {}),
+		queue: await root.get(QueueStore, {}),
+		coordinator,
+		turns,
+		next,
+	};
+	// Its run's end has this asked.
+	let now = "works";
+	const rests = async () => {
+		({ now } = await hears(known, session, root));
+		return now !== "works";
+	};
+	if (!(await settles(rests, root)) || now !== "yes") return;
+	const at = await reached(keep(), open.place, open.machine, root);
+	if (at === undefined) return;
+	const gh = ghOn(at, open.host, root, ASK_SECONDS);
+	const details = detailsIn((await gh(asksDetails(pull), at.home)).out, Date.now());
 	if (details === undefined) return;
-	const { news, after, isStuck, more } = newsIn(before, details);
+	const follows = await root.get(FollowStore, {});
+	const kept = await follows.one({ session }, root);
+	const { news, after, isStuck, more } = newsIn(kept !== null && kept.url === url ? kept : FIRST, details);
 	if (news !== undefined) {
-		const text = followText({ number, url, news, logs: await logsOf(gh, open, news) });
-		if (!(await toHear(known, session, text, root))) return;
+		const text = followText({ number, url, news, logs: await logsOf(gh, pull, at.home, news) });
+		const isTold = await giving(known, async () => {
+			const { now, found } = await hears(known, session, root);
+			if (now !== "yes") return false;
+			await wait(known, session, toHear(text), found, root);
+			return true;
+		});
+		if (!isTold) return;
 	}
-	const looked = more || details.goesOn ? "" : pull.stands;
-	await follows.keep({ ...after, id, coordinator, session, url, looked, isStuck, others: details.others }, root);
+	// What is held back is looked at again, however it stands then.
+	const looked = more || details.isHeldBack ? "" : stands;
+	await follows.keep({ ...after, coordinator, session, url, looked, isStuck, others: details.others }, root);
 }
 
 /** The ends of the logs of the jobs that failed, by their numbers; without those GitHub doesn't give now. */
-async function logsOf(gh: Run, { host, pull, at }: Open, { failed }: News): Promise<ReadonlyMap<string, string>> {
-	const jobs = failed.slice(0, CHECKS_MAX).flatMap(({ job }) => (job === "" ? [] : [job]));
-	const logs = await Promise.all(
-		jobs.map(async (job) => [job, logEnd((await gh(asksLog(host, pull.url, job), at.home)).out)] as const),
-	);
-	return new Map(logs);
+async function logsOf(gh: Run, pull: Place, home: string, { failed }: News): Promise<ReadonlyMap<string, string>> {
+	const logs = new Map<string, string>();
+	// One after the other: `gh` gets those of a whole run at once, and keeps them.
+	for (const { job } of failed.slice(0, CHECKS_MAX))
+		if (job !== "") logs.set(job, logEnd((await gh(asksLog(pull, job), home)).out));
+	return logs;
 }
 
-/** Whether thread `session` may hear something now: not while it works, asks a person or is done with. */
-async function mayHear(known: Following, session: SessionId, root: Root) {
+/** Whether thread `session` may hear something `now`: not while it works, asks a person or is done with. */
+async function hears(known: Known, session: SessionId, root: Root) {
 	const found = await standing(known, await ownOf(known, root), root);
 	const row = found.rows.get(session);
 	const isHere = found.threads.some((one) => one.session === session);
-	const isHeld = found.working.has(session) || row?.asking === true || row?.resolved === true;
-	return { may: isHere && !isHeld, found };
-}
-
-/** Has `text` wait for thread `session` behind other work; `false` where it can't hear it any more (see `mayHear`). */
-function toHear(known: Following, session: SessionId, text: string, root: Root): Promise<boolean> {
-	return giving(known, async () => {
-		const { may, found } = await mayHear(known, session, root);
-		if (!may) return false;
-		await wait(known, session, { title: "", text, line: lineOf(text), model: null, code: false }, found, root);
-		return true;
-	});
+	if (found.working.has(session)) return { now: "works", found };
+	return { now: isHere && row?.asking !== true && row?.resolved !== true ? "yes" : "no", found };
 }

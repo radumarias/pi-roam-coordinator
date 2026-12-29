@@ -10,6 +10,7 @@ import {
 	int,
 	NO_TIME,
 	nul,
+	obj,
 	oneOf,
 	openObject,
 	opt,
@@ -18,7 +19,7 @@ import {
 	str,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import type { PullState, ThreadPull } from "./contract.ts";
+import { isOver, PullFacts, type PullState } from "./contract.ts";
 import type { Ran } from "./git.ts";
 
 /** A repository at a server; `ssh`: reached through it, so `host` may be a name of its settings, kept as written. */
@@ -30,7 +31,8 @@ export type Repository = {
 };
 
 /** A branch's pull request, `state` the one thing about it that matters most (see `PullState`). */
-export type Pull = Omit<ThreadPull, "session" | "stuck" | "others">;
+export type Pull = Static<typeof Pull>;
+const Pull = obj(PullFacts);
 
 /**
  * One as GitHub answers it, with when it was opened and its last commit (`""`: not told). `stands`: all that changes when
@@ -108,6 +110,11 @@ fragment Pull on PullRequest {
 export function askFor({ host, owner, name }: Repository, branches: readonly string[]): readonly string[] {
 	const names = branches.map((branch, at) => `b${at}=${branch}`);
 	const fields = [`query=${question(branches.length)}`, `owner=${owner}`, `name=${name}`, ...names];
+	return graphql(host, fields);
+}
+
+/** The command that asks `host` a question in GitHub's own language, `fields` its text and what is put in there. */
+export function graphql(host: string, fields: readonly string[]): readonly string[] {
 	return ["gh", "api", "graphql", "--hostname", host, ...fields.flatMap((field) => ["-f", field])];
 }
 
@@ -117,7 +124,7 @@ export function nameOf({ host, owner, name }: Repository): readonly string[] {
 }
 
 /** What may be missing: GitHub leaves out what someone may not read. */
-const maybe = <S extends Schema>(schema: S) => opt(union([schema, nul()]));
+export const maybe = <S extends Schema>(schema: S) => opt(union([schema, nul()]));
 const Counts = maybe(arr(openObject({ state: str(), count: int() })));
 
 /** What an answer has of a pull request, as far as it is read. Its address becomes a link, so it must be one. */
@@ -265,7 +272,7 @@ const QUIET_PART = 10;
  * while something goes on, else the longer nothing did the later; not at all where its thread is `resolved` without one.
  */
 export function nextAsk(state: PullState | undefined, at: EpochMs, now: EpochMs, resolved = false): EpochMs {
-	if (resolved && (state === undefined || state === "closed" || state === "merged")) return NO_TIME;
+	if (resolved && (state === undefined || isOver(state))) return NO_TIME;
 	const goesOn = state === "running" || state === "landing";
 	const quiet = Math.floor((now - at) / QUIET_PART);
 	return epochPlus(now, goesOn ? ASK_MS.soonest : Math.min(Math.max(quiet, ASK_MS.soonest), ASK_MS.latest));

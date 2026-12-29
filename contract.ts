@@ -133,6 +133,9 @@ export const PullState = oneOf(
 /** How a thread's pull request stands (see `PullState`). */
 export type PullState = Static<typeof PullState>;
 
+/** Whether nothing more comes of a pull request in `state`. */
+export const isOver = (state: PullState) => state === "merged" || state === "closed";
+
 /** What is known of a pull request, `failed` how many of its checks did. */
 export const PullFacts = { number: int(), url: str(), title: str(), state: PullState, failed: int() };
 

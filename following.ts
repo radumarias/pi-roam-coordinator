@@ -3,6 +3,7 @@
 // under way is disturbed. A thread that works, waits for a person, was stopped or is done with hears nothing; it is
 // looked at again. As long as news waits it is kept up to date, and it counts as told once the thread hears it.
 
+import { createHash } from "node:crypto";
 import type { Ctx, PiRoamPrincipal, SessionId } from "@earendil-works/pi-roam/v1";
 import type { MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import type { Bell } from "./bell.ts";
@@ -17,7 +18,8 @@ import {
 	asksDetails,
 	asksLog,
 	asksMay,
-	checksIn,
+	asksThreads,
+	checksSaid,
 	detailsIn,
 	mayIn,
 	type Place,
@@ -39,7 +41,7 @@ type Root = Ctx<PiRoamPrincipal>;
 const ASK_SECONDS = 120;
 
 /** Of how many people it is asked at once whether they may push. */
-const PEOPLE_MAX = 20;
+const PEOPLE_AT_ONCE = 10;
 
 /** How much of what a check says of itself is passed on. */
 const ABOUT_MAX = 1_500;
@@ -68,13 +70,9 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 	if (pull === undefined) return;
 	const queue = await root.get(QueueStore, {});
 	const known: Known & Queueing = { store: await root.get(CoordinatorStore, {}), queue, coordinator, turns, next };
-	let found: Standing | undefined;
-	const rests = async () => {
-		found = await standing(known, await ownOf(known, root), root);
-		return !found.working.has(session);
-	};
+	const rests = async () => !(await standing(known, await ownOf(known, root), root)).working.has(session);
 	// Its run's end has this asked.
-	if (!(await settles(rests, root)) || !mayHear(found!, session)) return;
+	if (!(await settles(rests, root))) return;
 	const at = await reached(keep(), open.place, open.machine, root);
 	if (at === undefined) return;
 	const gh = ghOn(at, open.host, root, ASK_SECONDS);
@@ -86,31 +84,48 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 	const { others, ...looked } = await lookedAt(ask, pull, told.heard);
 	const { since } = await followsSet(coordinator, root);
 	const { news, after, isStuck, more } = newsIn(told, looked, since);
-	const waited = kept?.waits ?? null;
-	const waits = waited !== null && (await queue.text({ id: waited.id }, root)) !== "" ? waited : null;
-	const isSaid = waits !== null && JSON.stringify(waits.told) === JSON.stringify(after);
+	const waits = kept?.waits ?? null;
+	const words = news === undefined ? "" : wordsOf(news);
+	const isThere = waits !== null && (await queue.text({ id: waits.id }, root)) !== "";
+	const isSaid = isThere && waits.words === words && JSON.stringify(waits.told) === JSON.stringify(after);
+	// Moved to another coordinated workspace, what waits is in the old one's queue.
+	const isHere = isSaid && kept?.coordinator === coordinator;
 	const text =
-		news === undefined || isSaid ? "" : followText({ number, url, news, whys: await whysOf(ask, pull, news) });
+		news === undefined || isHere ? "" : followText({ number, url, news, whys: await whysOf(ask, pull, news) });
 	await giving(known, async () => {
 		const now = await standing(known, await ownOf(known, root), root);
-		// It may have heard what waited meanwhile.
-		const isAsBefore = (await follows.one({ session }, root))?.waits?.id === kept?.waits?.id;
-		if (now.working.has(session) || !mayHear(now, session) || !isAsBefore) return;
-		const id = waits?.id ?? newsId();
-		if (text !== "") {
-			if (!(await queue.put({ id, coordinator, thread: session, ...toHear(text) }, root))) return;
-			next.ring();
-		} else if (news === undefined && waits !== null) await queue.remove({ id, coordinator }, root);
+		// It may have heard what waited meanwhile, and people may have switched this off.
+		const isAsBefore = (await follows.one({ session }, root))?.waits?.id === waits?.id;
+		if (now.working.has(session) || !isAsBefore || !(await followsSet(coordinator, root)).follows) return;
 		const row = { coordinator, session, url, isStuck, others };
-		// What waits, and what isn't all known yet, is looked at again however it stands then.
-		await follows.keep(
-			news === undefined
-				? { ...row, told: after, waits: null, looked: more || looked.isHeldBack ? "" : stands }
-				: { ...row, told, waits: { id, told: after }, looked: "" },
-			root,
-		);
+		// What it can't hear now, what waits, and what isn't all known yet is looked at again however it stands then.
+		const again = { ...row, looked: "" };
+		if (news !== undefined && !mayHear(now, session)) return follows.keep({ ...again, told, waits }, root);
+		// In place of what it said, unless that was sent already or is elsewhere.
+		const put = (id: string) => queue.put({ id, coordinator, thread: session, ...toHear(text) }, root);
+		const isIts = isThere && kept?.coordinator === coordinator;
+		let id = isIts ? waits.id : newsId();
+		if (isThere && !isIts) await queue.remove({ id: waits.id, coordinator: kept!.coordinator }, root);
+		if (news === undefined) {
+			if (isIts) await queue.remove({ id, coordinator }, root);
+			const isDone = !more && !looked.isHeldBack;
+			return follows.keep({ ...row, told: after, waits: null, looked: isDone ? stands : "" }, root);
+		}
+		if (text !== "" && !(await put(id))) {
+			await queue.remove({ id, coordinator }, root);
+			id = newsId();
+			await put(id);
+		}
+		next.ring();
+		return follows.keep({ ...again, told, waits: { id, told: after, words } }, root);
 	});
 }
+
+/** What tells news from other news about the same: what was written, which its author may change. */
+const wordsOf = ({ remarks }: News) =>
+	createHash("sha256")
+		.update(JSON.stringify(remarks.map(({ text }) => text)))
+		.digest("hex");
 
 /** Whether news that waited under `id` may still be told to `thread`: it, its pull request and the settings may have changed. */
 export async function isNewsStill(
@@ -131,27 +146,35 @@ type Asks = (argv: readonly string[]) => ReturnType<Run>;
 
 /** A pull request in detail, the comments by who may push alone and how many `others` there are; `heard`: known by id. */
 async function lookedAt(ask: Asks, pull: Place, heard: readonly string[]) {
-	const details = detailsIn((await ask(asksDetails(pull))).out);
-	const said = details && (await ask(asksChecks(pull)));
-	const checks = said?.code === 0 ? checksIn(said.out, details!.commit, Date.now()) : undefined;
-	if (details === undefined || checks === undefined)
+	const [said, threads] = await Promise.all([ask(asksDetails(pull)), ask(asksThreads(pull))]);
+	const details = said.code === 0 && threads.code === 0 ? detailsIn(said.out, threads.out) : undefined;
+	const checks = details && checksSaid(await ask(asksChecks(pull)), details.commit, Date.now());
+	const isPassed = details && (await passing(ask, pull, details.remarks, new Set(heard)));
+	// Nothing is lost: it is asked again.
+	if (details === undefined || checks === undefined || isPassed === undefined)
 		throw new Error(`what GitHub says of ${pull.owner}/${pull.name}#${pull.number} can't be read`);
 	const all = details.remarks;
-	const isPassed = await passing(ask, pull, all, new Set(heard));
 	const remarks = all.filter(isPassed).map(({ may: _may, ...one }): Passed => one);
 	return { ...details, ...checks, remarks, others: all.length - remarks.length };
 }
 
-/** Tells whose comments are passed on; of those GitHub's answer leaves open it is asked, but not of what was heard. */
+/**
+ * Tells whose comments are passed on; of those GitHub's answer leaves open it is asked, but not of what was heard.
+ * Nothing where it can't be asked now.
+ */
 async function passing(ask: Asks, pull: Place, remarks: readonly Remark[], heard: ReadonlySet<string>) {
 	const open = remarks.filter(({ id, may }) => may === null && !heard.has(id)).map(({ by }) => by);
+	const people = [...new Set(open)];
 	const pushers = new Set<string>();
-	await Promise.all(
-		[...new Set(open)].slice(-PEOPLE_MAX).map(async (login) => {
+	for (let from = 0; from < people.length; from += PEOPLE_AT_ONCE) {
+		const some = people.slice(from, from + PEOPLE_AT_ONCE).map(async (login) => {
 			const argv = asksMay(pull, login);
-			if (argv !== undefined && mayIn((await ask(argv)).out)) pushers.add(login);
-		}),
-	);
+			const may = argv === undefined ? false : mayIn(await ask(argv));
+			if (may === true) pushers.add(login);
+			return may;
+		});
+		if ((await Promise.all(some)).includes(undefined)) return undefined;
+	}
 	return ({ id, by, may }: Remark) => may ?? (heard.has(id) || pushers.has(by));
 }
 

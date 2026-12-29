@@ -18,6 +18,7 @@ import {
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import type { ThreadPull, WorkShown } from "../contract.ts";
+import { FollowStore } from "../follow-store.ts";
 import { PullStore } from "../pull-store.ts";
 import { CoordinatorStore } from "../store.ts";
 import { WorkStore } from "../work-store.ts";
@@ -129,6 +130,9 @@ const dueNow = (branch: string) =>
 		await (await ctx.get(PullStore, {})).ask({ id, coordinator, session, at: epochNow(), opened: false }, ctx);
 	}, context);
 
+/** What was asked of branches' pull requests, not of one in detail, which comes after. */
+const askedOfBranches = () => ghAsked().filter((line) => line.includes(`"b0=`));
+
 const there = (path: string) =>
 	access(path).then(
 		() => true,
@@ -154,7 +158,10 @@ describe("a thread's pull request", () => {
 				others: 0,
 			},
 		]);
-		assert.match(ghAsked().at(-1)!, new RegExp(`"github.com".*"owner=ann".*"name=tea".*"b0=${folder.branch}"`));
+		assert.match(
+			askedOfBranches().at(-1)!,
+			new RegExp(`"github.com".*"owner=ann".*"name=tea".*"b0=${folder.branch}"`),
+		);
 		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
 		assert.deepEqual(threads[0]!.pull, { number: 12, url: "https://github.com/ann/tea/pull/12", state: "failed" });
 		assert.equal(await there(folder.folder), true);
@@ -292,7 +299,7 @@ describe("a thread's pull request", () => {
 		await say(world, thread, "Go on");
 		await saidIn(world, thread, (text) => text.includes("More."), "it on the next branch");
 		await eventually(async () => ghAsked().length > asked, "asked again");
-		assert.match(ghAsked().at(-1)!, /=feature\/tea"/);
+		assert.match(askedOfBranches().at(-1)!, /=feature\/tea"/);
 		assert.equal((await stateOf(tea, "open"))[0]!.number, 14);
 	});
 
@@ -595,6 +602,7 @@ describe("a thread sees to its own pull request", () => {
 	};
 	const comment = (body: string, authorAssociation: string, publishedAt: string) => ({
 		id: body,
+		isOwn: false,
 		author: { login: "ann" },
 		authorAssociation,
 		body,
@@ -743,6 +751,21 @@ describe("a thread sees to its own pull request", () => {
 		await writeFile(join(world.t.home, "on"), "");
 		await told(thread, "Mended.");
 		assert.equal(await times(thread, "A check failed"), 1);
+	});
+
+	it("isn't woken by what waited once the coordinator stopped it", async () => {
+		const { tea, thread, folder } = await waiting();
+		const { stopped } = await coordinatingAs(world, tea, (ref, ctx) => ref.stop({ thread }, ctx));
+		assert.equal(stopped, true);
+		await dueNow(folder.branch);
+		await eventually(async () => {
+			const kept = await world.t.host.root(
+				async (ctx) => (await ctx.get(FollowStore, {})).one({ session: thread }, ctx),
+				context,
+			);
+			return kept?.waits === null && kept.looked !== "";
+		}, "it looked at");
+		await waitsIn(tea, (count) => count === 0, "nothing waiting");
 	});
 
 	it("isn't told of what is mended by the time there is room", async () => {

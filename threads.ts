@@ -25,7 +25,7 @@ import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roa
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { giveModel, modelFor } from "./beginning.ts";
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
-import { type StoredFollow, standsAt } from "./follow-store.ts";
+import { heard, type StoredFollow, standsAt } from "./follow-store.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredPull } from "./pull-store.ts";
@@ -295,12 +295,25 @@ async function isFollowed(known: Known, thread: SessionId, root: Ctx<PiRoamPrinc
 	return row !== undefined && row.touchedAt !== NO_TIME;
 }
 
-/** Takes out of the queue what waits for a thread, but not while it is being given; `false` for nothing. */
-async function unqueue(acting: Acting, thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+/**
+ * Takes out of the queue what waits for a thread, but not while it is being given; `false` for nothing. `forGood`: news of
+ * its pull request doesn't come back either.
+ */
+async function unqueue(
+	acting: Acting,
+	thread: SessionId,
+	forGood: boolean,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<boolean> {
 	const { queue, coordinator } = acting;
 	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
-	if (!items.some((item) => item.thread === thread)) return false;
-	return giving(acting, () => queue.forget({ thread, coordinator }, root));
+	const theirs = items.filter((item) => item.thread === thread);
+	if (theirs.length === 0) return false;
+	return giving(acting, async () => {
+		const isOut = await queue.forget({ thread, coordinator }, root);
+		if (forGood) for (const item of theirs) await heard(item, root);
+		return isOut;
+	});
 }
 
 /** Stops what a thread does now. */
@@ -315,7 +328,7 @@ export function stop(acting: Acting, thread: SessionId, ctx: Ctx<PiRoamPrincipal
 				const folder = await folderOf(work, thread, root);
 				return folder !== undefined && (await work.callOff({ id: folder.id }, root));
 			};
-			const waited = await unqueue(acting, thread, root);
+			const waited = await unqueue(acting, thread, true, root);
 			const called = (await callOff()) || waited;
 			if (called) await acting.store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
 			const { stopped } = await (await root.get(SessionControl, { session: thread })).stop({}, root);
@@ -446,7 +459,7 @@ export function resolve(
 			await threadAt(own, thread, root);
 		} else if (thread === own.session || (await placed(thread, root))?.parent !== own.place) throw notThread(thread);
 		// Done with, it isn't woken by what waited for it.
-		if (resolved) await unqueue(acting, thread, root);
+		if (resolved) await unqueue(acting, thread, false, root);
 		return marked(acting, own, { thread, resolved }, root);
 	}, ctx);
 }

@@ -27,17 +27,24 @@ export type Passed = Omit<Remark, "may">;
 export type Found = Omit<Details, "remarks"> & Checks & { readonly remarks: readonly Passed[] };
 
 /**
- * What a thread was told of its pull request: on `commit` the last time, the names of the checks that `failed` on it and
- * whether there was a `conflict`; `tries` on how many commits in a row, without all being well in between; `heard`: the
+ * What a thread was told of its pull request: on `commit` the last time, the keys of the checks that `failed` on it and
+ * whether there was a `conflict`; `broken`: the keys of those told last on any, until they pass; `tries` on how many commits in a row, without all being well in between; `heard`: the
  * ids of the comments.
  */
-export const Followed = obj({ commit: str(), failed: arr(str()), conflict: bool(), tries: int(), heard: arr(str()) });
+export const Followed = obj({
+	commit: str(),
+	failed: arr(str()),
+	conflict: bool(),
+	broken: arr(str()),
+	tries: int(),
+	heard: arr(str()),
+});
 
 /** What a thread was told of its pull request (see `Followed`). */
 export type Followed = Static<typeof Followed>;
 
 /** What a thread knows of one nobody told it anything of. */
-export const FIRST: Followed = { commit: "", failed: [], conflict: false, tries: 0, heard: [] };
+export const FIRST: Followed = { commit: "", failed: [], conflict: false, broken: [], tries: 0, heard: [] };
 
 /** What a thread is to hear now. */
 export type News = Pick<Found, "commit" | "base" | "failed" | "isConflict" | "remarks">;
@@ -52,21 +59,24 @@ export function newsIn(before: Followed, found: Found, since = 0) {
 	const heard = new Set(before.heard);
 	const unheard = found.remarks.filter(({ id, at }) => !heard.has(id) && !(Date.parse(at) < since));
 	const remarks = unheard.slice(0, REMARKS_MAX);
-	// Checks begin a while after a push: where it had some, there being none says nothing yet.
-	const isWell = found.merges && (found.passes || (!found.any && before.failed.length === 0));
+	// Checks begin a while after a push, some later than others: those that failed last must have passed.
+	const isMended = before.broken.every((key) => found.fine.includes(key));
+	const isWell = found.merges && isMended && (found.passes || !found.any);
 	const tried = isWell || remarks.length > 0 ? 0 : before.tries;
 	const isSame = before.commit === commit;
 	const told = isSame ? before : FIRST;
-	const fresh = found.failed.filter(({ name }) => !told.failed.includes(name));
+	const fresh = found.failed.filter(({ key }) => !told.failed.includes(key));
 	const clashes = found.isConflict && !told.conflict;
 	const isTry = (fresh.length > 0 || clashes) && !isSame;
 	const isStuck = isTry && tried >= TRIES;
 	const [failed, isConflict] = isStuck ? [[], false] : [fresh, clashes];
 	const isTold = failed.length > 0 || isConflict;
+	const keys = failed.map(({ key }) => key);
 	const after: Followed = {
 		commit: isTold ? commit : before.commit,
-		failed: isTold ? [...told.failed, ...failed.map(({ name }) => name)] : before.failed,
+		failed: isTold ? [...told.failed, ...keys] : before.failed,
 		conflict: isTold ? told.conflict || isConflict : before.conflict,
+		broken: keys.length > 0 ? keys : isWell ? [] : before.broken,
 		tries: isTry && isTold ? tried + 1 : tried,
 		heard: [...before.heard, ...remarks.map(({ id }) => id)].slice(-HEARD_MAX),
 	};

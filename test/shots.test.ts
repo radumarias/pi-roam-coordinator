@@ -331,7 +331,14 @@ describe("the app", () => {
 				await store.answered({ id, asked, pull, head: "", remote: "", next: NO_TIME }, ctx);
 				await store.later({ id, asked, next: NO_TIME, trouble: "signedOut" }, ctx);
 				if (at === 0) {
-					const told = { commit: "c3", failed: ["build"], conflict: false, tries: 3, heard: [] };
+					const told = {
+						commit: "c3",
+						failed: ["build"],
+						conflict: false,
+						broken: ["build"],
+						tries: 3,
+						heard: [],
+					};
 					const stuck = { told, waits: null, looked: "", isStuck: true, others: 2 };
 					await (await ctx.get(FollowStore, {})).keep({ ...stuck, coordinator, session, url: pull.url }, ctx);
 				}

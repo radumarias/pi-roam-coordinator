@@ -37,7 +37,7 @@ afterEach(async () => {
 	await rm(folder, { recursive: true, force: true });
 });
 
-const TOLD = { commit: "c1", failed: ["build"], conflict: false, tries: 2, heard: ["C1"] };
+const TOLD = { commit: "c1", failed: ["build"], conflict: false, broken: ["build"], tries: 2, heard: ["C1"] };
 const row = (id: string, coordinator: typeof COORDINATOR, session: typeof T1): StoredFollow => ({
 	coordinator,
 	session,
@@ -76,7 +76,7 @@ it("has a thread stand for as long as the same pull request is open", () => {
 
 it("counts as told what waited for a thread only once that heard it", async () => {
 	const after = { ...TOLD, commit: "c2", tries: 3 };
-	await store.keep({ ...row("1", COORDINATOR, T1), waits: { id: "w1", told: after } }, context);
+	await store.keep({ ...row("1", COORDINATOR, T1), waits: { id: "w1", told: after, words: "" } }, context);
 	await store.given({ session: T1, id: "w0" }, context);
 	assert.deepEqual((await store.one({ session: T1 }, context))?.told, TOLD);
 	await store.given({ session: T1, id: "w1" }, context);

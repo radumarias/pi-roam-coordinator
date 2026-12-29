@@ -4,6 +4,7 @@
 import {
 	arr,
 	bool,
+	type Ctx,
 	EpochMs,
 	eq,
 	type FacetHost,
@@ -25,9 +26,10 @@ import {
 import { CoordinatorId, isOver, type ThreadPull } from "./contract.ts";
 import { Followed } from "./follow.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { isNews } from "./queue-store.ts";
 
-/** What a thread will have been told once it heard what waits for it under `id` in the queue. */
-const Waits = union([obj({ id: str(), told: Followed }), nul()]);
+/** What a thread will have been told once it heard what waits for it under `id` in the queue; `words`: what tells that text from others. */
+const Waits = union([obj({ id: str(), told: Followed, words: str() }), nul()]);
 
 /**
  * What a thread was `told` of the pull request at `url`, and what `waits` for it. `looked`: how GitHub said it stood
@@ -101,6 +103,14 @@ const Settings = coordinatorPlugin.table("follow-settings", {
 	key: ["coordinator"],
 	indexes: {},
 });
+
+/** Notes that a thread heard, or isn't to hear, what waited for it: only news of its pull request is kept in mind. */
+export async function heard(
+	{ id, thread }: { readonly id: string; readonly thread: string },
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<void> {
+	if (isNews(id)) await (await ctx.get(FollowStore, {})).given({ session: thread, id }, ctx);
+}
 
 /** Serves `FollowStore` on `host`. */
 export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {

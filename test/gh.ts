@@ -33,14 +33,13 @@ if (process.argv[2] === "run") {
 }
 if (given("number") !== undefined) {
 	const none = { nodes: [] };
-	if (given("query").includes("$endCursor")) {
-		const { checks = [], headRefOid = "c1" } = details[given("number")] ?? {};
-		for (const check of checks) console.log(JSON.stringify({ ...check, commit: headRefOid }));
-		process.exit(0);
-	}
-	const blank = { baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", comments: none, reviews: none, reviewThreads: none };
-	const found = details[given("number")];
-	console.log(JSON.stringify({ data: { repository: { pullRequest: found === undefined ? null : { ...blank, ...found } } } }));
+	const { checks = [], threads = [], ...found } = details[given("number")] ?? {};
+	const query = given("query");
+	const each = query.includes("reviewThreads") ? threads : query.includes("statusCheckRollup") ? checks : undefined;
+	if (each === undefined) {
+		const blank = { baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", comments: none, reviews: none };
+		console.log(JSON.stringify({ ...blank, ...found }));
+	} else for (const one of each) console.log(JSON.stringify({ ...one, commit: found.headRefOid ?? "c1" }));
 	process.exit(0);
 }
 const nowNamed = (name) => renamed[name] ?? name;
@@ -104,7 +103,7 @@ export function ghAnswers(
 		readonly fails?: string;
 		/** A file there has to be before it clones anything. */
 		readonly waitsFor?: string;
-		/** What it says of a pull request in detail, by its number, over one all is well with; `checks` its checks. */
+		/** What it says of a pull request in detail, by its number, over one all is well with; `checks` its checks, `threads` what was said of its lines. */
 		readonly details?: Readonly<Record<number, object>>;
 		/** What the failed steps of a job said, by its number. */
 		readonly logs?: Readonly<Record<string, string>>;

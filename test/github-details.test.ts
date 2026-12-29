@@ -9,11 +9,14 @@ import {
 	asksDetails,
 	asksLog,
 	asksMay,
+	asksThreads,
 	checksIn,
+	checksSaid,
 	detailsIn,
 	mayIn,
 	placeOf,
 	type Remark,
+	UNKNOWN,
 } from "../github-details.ts";
 
 const URL = "https://github.com/ann/tea/pull/12";
@@ -43,8 +46,7 @@ const status = (over: object = {}) => ({
 	commit: COMMIT,
 	...over,
 });
-const checks = (...all: readonly object[]) =>
-	checksIn(all.map((one) => `${JSON.stringify(one)}\n`).join(""), COMMIT, NOW)!;
+const checks = (...all: readonly object[]) => checksIn(lines(all), COMMIT, NOW)!;
 let count = 0;
 const comment = (body: string, over: object = {}) => ({
 	id: `C${count++}`,
@@ -55,35 +57,36 @@ const comment = (body: string, over: object = {}) => ({
 	body,
 	publishedAt: "2026-12-02T10:00:00Z",
 	url: `${URL}#c1`,
+	isOwn: false,
 	...over,
 });
+/** What is said of a line, as each comes by itself. */
+const onLine = (path: string, line: number | null, body: string, over: object = {}) => ({
+	...comment(body, over),
+	path,
+	line,
+});
+const lines = (all: readonly object[]) => all.map((one) => `${JSON.stringify(one)}\n`).join("");
 const answer = (over: object = {}) =>
 	JSON.stringify({
-		data: {
-			repository: {
-				pullRequest: {
-					baseRefName: "main",
-					headRefOid: COMMIT,
-					mergeable: "MERGEABLE",
-					comments: { nodes: [] },
-					reviews: { nodes: [] },
-					reviewThreads: { nodes: [] },
-					...over,
-				},
-			},
-		},
+		baseRefName: "main",
+		headRefOid: COMMIT,
+		mergeable: "MERGEABLE",
+		comments: { nodes: [] },
+		reviews: { nodes: [] },
+		...over,
 	});
-const read = (over: object = {}) => detailsIn(answer(over))!;
+const read = (over: object = {}, threads: readonly object[] = []) => detailsIn(answer(over), lines(threads))!;
 const whose = (remarks: readonly Remark[]) => Object.fromEntries(remarks.map(({ text, may }) => [text, may]));
 
 it("asks about one pull request, where it is, and for what one of its checks says", () => {
 	const at = placeOf("github.com", URL)!;
-	for (const argv of [asksDetails(at), asksChecks(at)]) {
+	for (const argv of [asksDetails(at), asksThreads(at), asksChecks(at)]) {
 		assert.deepEqual(argv.slice(0, 5), ["gh", "api", "graphql", "--hostname", "github.com"]);
 		for (const part of ["owner=ann", "name=tea", "number=12"]) assert.ok(argv.includes(part), part);
 	}
 	// All pages of them: a large project has hundreds.
-	assert.ok(asksChecks(at).includes("--paginate"));
+	for (const argv of [asksThreads(at), asksChecks(at)]) assert.ok(argv.includes("--paginate"));
 	assert.equal(placeOf("github.com", "https://github.com/ann/tea"), undefined);
 	assert.equal(placeOf("github.com", "https://github.com/--x/tea/pull/1"), undefined);
 	const log = ["gh", "run", "view", "--job", "7", "--repo", "github.com/ann/tea", "--log-failed"];
@@ -91,7 +94,15 @@ it("asks about one pull request, where it is, and for what one of its checks say
 	assert.ok(asksAbout(at, "7").includes("repos/ann/tea/check-runs/7"));
 	assert.ok(asksMay(at, "bea")!.includes("repos/ann/tea/collaborators/bea/permission"));
 	assert.equal(asksMay(at, "../bea"), undefined);
-	assert.deepEqual(["admin\n", "write\n", "read\n", "none\n", ""].map(mayIn), [true, true, false, false, false]);
+	const ran = (code: number, out: string, err = "") => ({ code, out, err });
+	const said = ["admin\n", "write\n", "read\n", "none\n"].map((out) => mayIn(ran(0, out)));
+	assert.deepEqual(said, [true, true, false, false]);
+	// Of a project that isn't yours it isn't told; what went wrong for a moment is asked again.
+	const refused = "gh: Must have push access to view collaborator permission. (HTTP 403)";
+	assert.equal(mayIn(ran(1, `{"status":"403"}`, refused)), false);
+	assert.equal(mayIn(ran(1, "", "gh: Not Found (HTTP 404)")), false);
+	assert.equal(mayIn(ran(1, "", "gh: API rate limit exceeded (HTTP 403)")), undefined);
+	assert.equal(mayIn(ran(-1, "")), undefined);
 });
 
 describe("the checks", () => {
@@ -119,7 +130,7 @@ describe("the checks", () => {
 
 	it("are waited for until all ended, but not for one that never does", () => {
 		const waits = run({ name: "slow", status: "IN_PROGRESS", conclusion: null, completedAt: null });
-		assert.deepEqual(checks(run(), waits), { failed: [], isHeldBack: true, passes: false, any: true });
+		assert.deepEqual(checks(run(), waits), { ...UNKNOWN, isHeldBack: true });
 		assert.equal(checks(waits).isHeldBack, false);
 		assert.deepEqual(checks(run(), status({ state: "PENDING" })).failed, []);
 		assert.equal(checks(run({ completedAt: "2026-12-02T11:30:00Z" }), waits).failed.length, 1);
@@ -133,7 +144,7 @@ describe("the checks", () => {
 		assert.equal(checks(fine, skipped, status({ state: "SUCCESS" })).passes, true);
 		assert.equal(checks(fine, run({ name: "old", conclusion: "CANCELLED" })).passes, false);
 		assert.equal(checks(fine, run({ name: "slow", status: "QUEUED", conclusion: null })).passes, false);
-		assert.deepEqual(checks(), { failed: [], isHeldBack: false, passes: false, any: false });
+		assert.deepEqual(checks(), { ...UNKNOWN, any: false });
 	});
 
 	it("count by their newest run on the commit alone", () => {
@@ -147,12 +158,20 @@ describe("the checks", () => {
 		const other = run({
 			checkSuite: { app: { slug: "github-actions" }, workflowRun: { event: "push", workflow: { name: "X" } } },
 		});
+		const both = checks(run(), other);
 		assert.equal(checks(again, other).failed.length, 1);
+		assert.equal(new Set(both.failed.map(({ key }) => key)).size, 2);
+		assert.deepEqual(checks(again, other).fine, [checks(run()).failed[0]!.key]);
 		// Pushed to between the questions: nothing is known of these.
-		assert.deepEqual(checks(run({ commit: "c9" })), { failed: [], isHeldBack: true, passes: false, any: true });
+		assert.deepEqual(checks(run({ commit: "c9" })), { ...UNKNOWN, isHeldBack: true });
 	});
 
-	it("are unknown where an answer can't be read", () => {
+	it("are unknown where who asks may not read them, and nothing where an answer can't be read", () => {
+		const ran = (code: number, err: string) => ({ code, out: "", err });
+		const refused = "gh: Resource not accessible by personal access token";
+		assert.deepEqual(checksSaid(ran(1, refused), COMMIT, NOW), UNKNOWN);
+		assert.equal(checksSaid(ran(1, "gh: HTTP 502"), COMMIT, NOW), undefined);
+		assert.equal(checksSaid(ran(0, ""), COMMIT, NOW)?.any, false);
 		assert.equal(checksIn("{", COMMIT, NOW), undefined);
 		assert.equal(checksIn(`{"__typename":"CheckRun","name":3}\n`, COMMIT, NOW), undefined);
 	});
@@ -166,34 +185,29 @@ describe("the words", () => {
 	});
 
 	it("are all that is open, wherever it was written, the oldest first", () => {
-		const { remarks, commit, base } = read({
-			comments: {
-				nodes: [
-					comment("Second"),
-					comment("Hidden", { isMinimized: true }),
-					comment("Mine\n<!-- by a thread -->", { viewerDidAuthor: true }),
-					comment(""),
-				],
+		const { remarks, commit, base } = read(
+			{
+				comments: {
+					nodes: [
+						comment("Second"),
+						comment("Hidden", { isMinimized: true }),
+						comment("Mine", { viewerDidAuthor: true, isOwn: true }),
+						comment(""),
+					],
+				},
+				reviews: {
+					nodes: [
+						comment("Third", { publishedAt: "2026-12-02T10:30:00Z" }),
+						// Still being written.
+						comment("Draft", { viewerDidAuthor: true, publishedAt: null }),
+					],
+				},
 			},
-			reviews: { nodes: [comment("Third", { publishedAt: "2026-12-02T10:30:00Z", state: "COMMENTED" })] },
-			reviewThreads: {
-				nodes: [
-					{
-						isResolved: false,
-						path: "tea.md",
-						line: 3,
-						comments: { nodes: [comment("First", { publishedAt: "2026-12-02T09:00:00Z" })] },
-					},
-					{
-						isResolved: false,
-						path: "all.md",
-						line: null,
-						comments: { nodes: [comment("Fourth", { publishedAt: "2026-12-02T11:00:00Z" })] },
-					},
-					{ isResolved: true, path: "tea.md", line: 4, comments: { nodes: [comment("Done")] } },
-				],
-			},
-		});
+			[
+				onLine("tea.md", 3, "First", { publishedAt: "2026-12-02T09:00:00Z" }),
+				onLine("all.md", null, "Fourth", { publishedAt: "2026-12-02T11:00:00Z" }),
+			],
+		);
 		assert.deepEqual([commit, base], [COMMIT, "main"]);
 		assert.deepEqual(
 			remarks.map(({ text, where }) => [text, where]),
@@ -207,46 +221,39 @@ describe("the words", () => {
 	});
 
 	it("count by who may push, which GitHub is asked where its answer leaves that open", () => {
-		const { remarks } = read({
-			comments: {
-				nodes: [
-					comment("owner"),
-					comment("member", by("bea", "MEMBER")),
-					comment("contributor", by("cy", "CONTRIBUTOR")),
-					comment("stranger", by("eve", "NONE")),
-					comment("me", by("me", "NONE", { viewerDidAuthor: true })),
-					// A program passes on what others write, whatever it may do.
-					comment("bot", { ...by("helper", "MEMBER"), author: { __typename: "Bot", login: "helper" } }),
-					// Told of in their reviews, also in one without words.
-					comment("reads", by("rae", "MEMBER")),
-					comment("pushes", by("pat", "CONTRIBUTOR")),
-					comment("on a line", by("lou", "CONTRIBUTOR")),
-				],
+		const { remarks } = read(
+			{
+				comments: {
+					nodes: [
+						comment("owner"),
+						comment("member", by("bea", "MEMBER")),
+						comment("contributor", by("cy", "CONTRIBUTOR")),
+						comment("stranger", by("eve", "NONE")),
+						comment("me", by("me", "NONE", { viewerDidAuthor: true })),
+						// A program passes on what others write, whatever it may do.
+						comment("bot", { ...by("helper", "MEMBER"), author: { __typename: "Bot", login: "helper" } }),
+						// Told of in their reviews, also in one without words.
+						comment("reads", by("rae", "MEMBER")),
+						comment("pushes", by("pat", "CONTRIBUTOR")),
+						comment("also", by("lou", "CONTRIBUTOR")),
+					],
+				},
+				reviews: {
+					nodes: [
+						comment("", by("pat", "CONTRIBUTOR", { authorCanPushToRepository: true })),
+						comment("", by("rae", "MEMBER", { authorCanPushToRepository: false })),
+					],
+				},
 			},
-			reviews: {
-				nodes: [
-					comment("", by("pat", "CONTRIBUTOR", { authorCanPushToRepository: true })),
-					comment("", by("rae", "MEMBER", { authorCanPushToRepository: false })),
-				],
-			},
-			reviewThreads: {
-				nodes: [
-					{
-						isResolved: true,
-						path: "tea.md",
-						line: 1,
-						comments: {
-							nodes: [
-								comment(
-									"x",
-									by("lou", "CONTRIBUTOR", { pullRequestReview: { authorCanPushToRepository: true } }),
-								),
-							],
-						},
-					},
-				],
-			},
-		});
+			[
+				onLine(
+					"tea.md",
+					1,
+					"",
+					by("lou", "CONTRIBUTOR", { pullRequestReview: { authorCanPushToRepository: true } }),
+				),
+			],
+		);
 		assert.deepEqual(whose(remarks), {
 			owner: true,
 			member: null,
@@ -256,15 +263,16 @@ describe("the words", () => {
 			bot: false,
 			reads: false,
 			pushes: true,
-			"on a line": true,
+			also: true,
 		});
 	});
 
 	it("are none where the answer isn't GitHub's, or leaves the pull request out", () => {
-		assert.equal(detailsIn(""), undefined);
-		assert.equal(detailsIn("{"), undefined);
-		assert.equal(detailsIn(JSON.stringify({ data: { repository: { pullRequest: null } } })), undefined);
-		assert.equal(detailsIn(answer({ comments: { nodes: [{ body: 3 }] } })), undefined);
+		assert.equal(detailsIn("", ""), undefined);
+		assert.equal(detailsIn("{", ""), undefined);
+		assert.equal(detailsIn("null", ""), undefined);
+		assert.equal(detailsIn(answer({ comments: { nodes: [{ body: 3 }] } }), ""), undefined);
+		assert.equal(detailsIn(answer(), "{}\n"), undefined);
 	});
 });
 

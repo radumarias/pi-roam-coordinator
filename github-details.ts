@@ -15,16 +15,18 @@ import {
 	type Static,
 	str,
 } from "@earendil-works/pi-roam/v1";
+import type { Ran } from "./git.ts";
 import { graphql, maybe, OWN_MARK, type Repository, repositoryAt } from "./github.ts";
 
 /** How long checks that failed wait for the others to end. */
 const WAITS_MS = 15 * 60_000;
 
 /**
- * A check that failed: `id` its number (`""`: it has none), `isJob` whether GitHub Actions ran it, which keeps its log;
- * `about` what else it says.
+ * A check that failed: `key` tells it from others of its name, `id` its number (`""`: it has none), `isJob` whether GitHub
+ * Actions ran it, which keeps its log; `about` what else it says.
  */
 export type Check = {
+	readonly key: string;
 	readonly name: string;
 	readonly url: string;
 	readonly id: string;
@@ -57,14 +59,22 @@ export type Details = {
 
 /**
  * A commit's checks, `any` where it has some: those that `failed`, none while others go on (`isHeldBack`) unless that
- * takes long; `passes`: all ended, and well.
+ * takes long; `passes`: all ended, and well; `fine`: the keys of those that did.
  */
 export type Checks = {
 	readonly failed: readonly Check[];
 	readonly isHeldBack: boolean;
 	readonly passes: boolean;
 	readonly any: boolean;
+	readonly fine: readonly string[];
 };
+
+/** The checks of a commit nothing is known of. */
+export const UNKNOWN: Checks = { failed: [], isHeldBack: false, passes: false, any: true, fine: [] };
+
+/** How much of a comment is read, which is more than is passed on, and how many of the newest that are about no line. */
+const BODY_MAX = 4_100;
+const WORDS_MAX = 60;
 
 const PAGE = /^(https:\/\/[^/]+\/[^/]+\/[^/]+)\/pull\/(\d+)$/;
 
@@ -87,11 +97,17 @@ const pullRequest = (given: string, asked: string) => `query($owner: String!, $n
 const DETAILS = pullRequest(
 	"",
 	`baseRefName headRefOid mergeable
-    comments(last: 50) { nodes { ${WORDS} } }
-    reviews(last: 30) { nodes { authorCanPushToRepository ${WORDS} } }
-    reviewThreads(last: 50) { nodes { isResolved path line comments(last: 10) { nodes {
-      pullRequestReview { authorCanPushToRepository } ${WORDS}
-    } } } }`,
+    comments(last: ${WORDS_MAX}) { nodes { ${WORDS} } }
+    reviews(last: ${WORDS_MAX}) { nodes { authorCanPushToRepository ${WORDS} } }`,
+);
+const THREADS = pullRequest(
+	", $endCursor: String",
+	`reviewThreads(first: 100, after: $endCursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { isResolved path line comments(last: 20) { nodes {
+        pullRequestReview { authorCanPushToRepository } ${WORDS}
+      } } }
+    }`,
 );
 const CHECKS = pullRequest(
 	", $endCursor: String",
@@ -114,12 +130,30 @@ function asks(query: string, { host, owner, name, number }: Place): readonly str
 	return [...graphql(host, [`query=${query}`, `owner=${owner}`, `name=${name}`]), "-F", `number=${number}`];
 }
 
-/** The command that asks about a pull request, its checks left out. */
-export const asksDetails = (place: Place) => asks(DETAILS, place);
+const PULL = ".data.repository.pullRequest";
+
+/** Cuts a comment, as tables of programs are long, and says first whether a thread wrote it. */
+const CUT = `(.isOwn = (.body | contains(${JSON.stringify(OWN_MARK)})) | .body |= .[0:${BODY_MAX}])`;
+
+/** The command that asks about a pull request, its checks and what was said of its lines left out. */
+export const asksDetails = (place: Place) => [
+	...asks(DETAILS, place),
+	"--jq",
+	`${PULL} | .comments.nodes[] |= ${CUT} | .reviews.nodes[] |= ${CUT} | tojson`,
+];
+
+/** The command that asks for what was said of a pull request's lines and is open still: a comment a line, all pages. */
+export const asksThreads = (place: Place) => [
+	...asks(THREADS, place),
+	"--paginate",
+	"--jq",
+	`${PULL}.reviewThreads.nodes[] | select(.isResolved | not) | { path, line } as $at | ` +
+		`.comments.nodes[] | ${CUT} + $at | tojson`,
+];
 
 /** Each check as a line, with the commit it is of. */
 const EACH_CHECK =
-	".data.repository.pullRequest.commits.nodes[0].commit | .oid as $commit | " +
+	`${PULL}.commits.nodes[0].commit | .oid as $commit | ` +
 	".statusCheckRollup.contexts.nodes[]? | . + { commit: $commit } | tojson";
 
 /** The command that asks for the checks of a pull request's last commit, all pages of them. */
@@ -143,11 +177,17 @@ export function asksMay({ host, owner, name }: Place, login: string): readonly s
 	return ["gh", "api", "--hostname", host, path, "--jq", ".permission"];
 }
 
-/** Whether someone may push by what was answered to `asksMay`. */
-export const mayIn = (out: string) => ["admin", "write"].includes(out.trim());
+/**
+ * Whether someone may push by what was answered to `asksMay`: not where GitHub refuses to tell, as it does of what one
+ * can't push to oneself; nothing where it couldn't be asked now.
+ */
+export function mayIn({ code, out, err }: Ran): boolean | undefined {
+	if (code === 0) return ["admin", "write"].includes(out.trim());
+	return /HTTP 40[34]/.test(err) && !/rate limit/i.test(err) ? false : undefined;
+}
 
 const Pushes = { authorCanPushToRepository: maybe(bool()) };
-const Words = openObject({
+const WORD = {
 	id: str(),
 	author: maybe(openObject({ __typename: maybe(str()), login: str() })),
 	authorAssociation: str(),
@@ -156,26 +196,20 @@ const Words = openObject({
 	pullRequestReview: maybe(openObject(Pushes)),
 	isMinimized: maybe(bool()),
 	body: str(),
+	isOwn: bool(),
 	publishedAt: maybe(str()),
 	url: str(),
-});
+};
+const Words = openObject(WORD);
+const OnLine = openObject({ ...WORD, path: str(), line: maybe(int()) });
 type Words = Static<typeof Words>;
 const AllWords = openObject({ nodes: arr(Words) });
 const Answer = openObject({
-	data: openObject({
-		repository: openObject({
-			pullRequest: openObject({
-				baseRefName: str(),
-				headRefOid: str(),
-				mergeable: str(),
-				comments: AllWords,
-				reviews: AllWords,
-				reviewThreads: openObject({
-					nodes: arr(openObject({ isResolved: bool(), path: str(), line: maybe(int()), comments: AllWords })),
-				}),
-			}),
-		}),
-	}),
+	baseRefName: str(),
+	headRefOid: str(),
+	mergeable: str(),
+	comments: AllWords,
+	reviews: AllWords,
 });
 const Workflow = openObject({ event: maybe(str()), workflow: maybe(openObject({ name: str() })) });
 const Context = openObject({
@@ -208,17 +242,22 @@ function readAs<S extends Schema>(schema: S, said: string): Static<S> | undefine
 	}
 }
 
-/** What GitHub answered `asksDetails`; nothing where that isn't all there. */
-export function detailsIn(out: string): Details | undefined {
-	const pull = readAs(Answer, out)?.data.repository.pullRequest;
-	if (pull === undefined) return undefined;
-	const { comments, reviews, reviewThreads, headRefOid: commit, baseRefName: base, mergeable } = pull;
-	const inThreads = reviewThreads.nodes.flatMap(({ isResolved, path, line, comments }) =>
-		comments.nodes.map((one) => ({ ...one, isResolved, where: line ? `${path}:${line}` : path })),
-	);
+/** The lines of `out`, each read as `schema`; nothing where one isn't that. */
+function linesAs<S extends Schema>(schema: S, out: string): readonly Static<S>[] | undefined {
+	const lines = out.split("\n").filter((line) => line.trim() !== "");
+	const all = lines.flatMap((line) => readAs(schema, line) ?? []);
+	return all.length === lines.length ? all : undefined;
+}
+
+/** What GitHub answered `asksDetails` and `asksThreads`; nothing where that isn't all there. */
+export function detailsIn(out: string, threads: string): Details | undefined {
+	const pull = readAs(Answer, out);
+	const onLines = linesAs(OnLine, threads);
+	if (pull === undefined || onLines === undefined) return undefined;
+	const { comments, reviews, headRefOid: commit, baseRefName: base, mergeable } = pull;
 	const all = [
-		...[...comments.nodes, ...reviews.nodes].map((one) => ({ ...one, isResolved: false, where: "" })),
-		...inThreads,
+		...[...comments.nodes, ...reviews.nodes].map((one) => ({ ...one, where: "" })),
+		...onLines.map(({ path, line, ...one }) => ({ ...one, where: line ? `${path}:${line}` : path })),
 	];
 	// Said of reviews alone, it holds for what else they wrote.
 	const pushers = new Map<string, boolean>();
@@ -226,8 +265,9 @@ export function detailsIn(out: string): Details | undefined {
 		const pushes = authorCanPushToRepository ?? pullRequestReview?.authorCanPushToRepository;
 		if (author && typeof pushes === "boolean") pushers.set(author.login, pushes);
 	}
-	const isOpen = ({ body, isMinimized, isResolved, viewerDidAuthor }: (typeof all)[number]) =>
-		body.trim() !== "" && isMinimized !== true && !isResolved && !(viewerDidAuthor && body.includes(OWN_MARK));
+	// Without a time it is no more than begun: its author alone sees it, and may change it still.
+	const isOpen = ({ body, isMinimized, publishedAt, viewerDidAuthor, isOwn }: Words) =>
+		body.trim() !== "" && isMinimized !== true && !!publishedAt && !(viewerDidAuthor && isOwn);
 	const remarks = all
 		.filter(isOpen)
 		.map((one) => ({
@@ -256,22 +296,32 @@ function mayPush(one: Words, pushers: ReadonlyMap<string, boolean>): boolean | n
 	return pushers.get(author.login) ?? (["MEMBER", "COLLABORATOR", "CONTRIBUTOR"].includes(is) ? null : false);
 }
 
+/** What came of `asksChecks` of `commit`, at `now`: nothing is known of what one may not read. */
+export function checksSaid({ code, out, err }: Ran, commit: string, now: number): Checks | undefined {
+	if (code === 0) return checksIn(out, commit, now);
+	return /not accessible/i.test(err) ? UNKNOWN : undefined;
+}
+
 /** What GitHub answered `asksChecks` of `commit`, at `now`; nothing where that can't be read. */
 export function checksIn(out: string, commit: string, now: number): Checks | undefined {
-	const all: Context[] = [];
-	for (const line of out.split("\n").filter((one) => one.trim() !== "")) {
-		const one = readAs(Context, line);
-		if (one === undefined) return undefined;
-		all.push(one);
-	}
+	const all = linesAs(Context, out);
+	if (all === undefined) return undefined;
 	const any = all.length > 0;
 	// Pushed to since it was asked about: that is asked again.
-	if (all.some((one) => one.commit !== commit)) return { failed: [], isHeldBack: true, passes: false, any };
+	if (all.some((one) => one.commit !== commit)) return { ...UNKNOWN, isHeldBack: true };
 	const newest = newestOf(all);
 	const failed = newest.filter(hasFailed);
+	const fine = newest.filter(isFine).map(keyOf);
 	const first = Math.min(...failed.map((one) => Date.parse(one.completedAt ?? one.createdAt ?? "") || now));
 	const isHeldBack = failed.length > 0 && newest.some(isUnderWay) && now - first < WAITS_MS;
-	return { failed: isHeldBack ? [] : failed.map(checkOf), isHeldBack, passes: any && newest.every(isFine), any };
+	const passes = any && fine.length === newest.length;
+	return { failed: isHeldBack ? [] : failed.map(checkOf), isHeldBack, passes, any, fine };
+}
+
+/** What tells a check from others of its name: who ran it, in which workflow, and what had it run. */
+function keyOf({ __typename: kind, name, context, checkSuite }: Context): string {
+	const { app, workflowRun: run } = checkSuite ?? {};
+	return JSON.stringify([kind, name ?? context, app?.slug, run?.workflow?.name, run?.event]);
 }
 
 /** The newest of each check: GitHub lists older runs on a commit, too. */
@@ -280,8 +330,7 @@ function newestOf(all: readonly Context[]): readonly Context[] {
 	// One that didn't begin yet is the newest.
 	const at = ({ startedAt, createdAt }: Context) => startedAt ?? createdAt ?? "9";
 	for (const one of all) {
-		const { app, workflowRun: run } = one.checkSuite ?? {};
-		const key = JSON.stringify([one.__typename, one.name ?? one.context, app?.slug, run?.workflow?.name, run?.event]);
+		const key = keyOf(one);
 		const other = newest.get(key);
 		if (other === undefined || at(one) >= at(other)) newest.set(key, one);
 	}
@@ -301,8 +350,10 @@ const isUnderWay = (one: Context) =>
 
 const isFine = (one: Context) => ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(wordOf(one));
 
-function checkOf({ name, context, detailsUrl, targetUrl, databaseId, checkSuite, description }: Context): Check {
+function checkOf(one: Context): Check {
+	const { name, context, detailsUrl, targetUrl, databaseId, checkSuite, description } = one;
 	return {
+		key: keyOf(one),
 		name: name ?? context ?? "a check",
 		url: detailsUrl ?? targetUrl ?? "",
 		id: databaseId ? `${databaseId}` : "",

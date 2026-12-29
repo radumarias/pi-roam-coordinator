@@ -6,8 +6,9 @@ import { describe, it } from "node:test";
 import { FIRST, type Found, followText, logEnd, newsIn, type Passed, TRIES } from "../follow.ts";
 
 const URL = "https://github.com/ann/tea/pull/12";
-const BUILD = { name: "build", url: "", id: "7", isJob: true, about: "" };
-const LINT = { ...BUILD, name: "lint", id: "8" };
+const BUILD = { key: "build", name: "build", url: "", id: "7", isJob: true, about: "" };
+const LINT = { ...BUILD, key: "lint", name: "lint", id: "8" };
+const OTHER = { ...BUILD, key: "build of another workflow", id: "9" };
 
 /** A pull request with checks that ended, at `commit`; nothing is wrong with it but what `over` says. */
 const found = (commit: string, over: Partial<Found> = {}): Found => ({
@@ -20,6 +21,7 @@ const found = (commit: string, over: Partial<Found> = {}): Found => ({
 	isHeldBack: false,
 	any: true,
 	passes: (over.failed ?? []).length === 0,
+	fine: (over.failed ?? []).length === 0 ? ["build"] : [],
 	...over,
 });
 const remark = (id: string, text = `Word ${id}`, at = "2026-12-02T10:00:00Z"): Passed => ({
@@ -61,11 +63,17 @@ describe("what is news", () => {
 		const unknown = [
 			// Checks go on, none began yet, some were called off; and whether it merges isn't known.
 			{ passes: false },
-			{ passes: false, any: false },
+			{ passes: false, any: false, fine: [] },
+			// The one that failed is still to begin.
+			{ fine: ["quick"] },
 			{ merges: false },
 		];
 		for (const over of unknown)
 			assert.equal(newsIn(newsIn(kept, found("c9", over)).after, failing("c9")).isStuck, true, JSON.stringify(over));
+		// Nor by a conflict in between.
+		const conflict = newsIn(newsIn(FIRST, failing("c1")).after, found("c2", { isConflict: true, fine: [] })).after;
+		assert.equal(newsIn(conflict, found("c3", { fine: ["quick"] })).after.tries, 2);
+		assert.equal(newsIn(conflict, found("c3")).after.tries, 0);
 		// Without checks nothing more than that comes of a conflict that is gone.
 		let clashes = FIRST;
 		for (let at = 1; at <= TRIES; at++) clashes = newsIn(clashes, found(`c${at}`, { isConflict: true })).after;
@@ -83,6 +91,8 @@ describe("what is news", () => {
 		assert.equal(after.tries, 1);
 		assert.equal(newsIn(after, failing("c1", { failed: [BUILD, LINT] })).news, undefined);
 		assert.equal(newsIn(after, failing("c2")).news?.failed.length, 1);
+		// Also of the same name.
+		assert.equal(newsIn(first, failing("c1", { failed: [BUILD, OTHER] })).news?.failed.length, 1);
 	});
 
 	it("is a conflict once per commit, counted as a try", () => {

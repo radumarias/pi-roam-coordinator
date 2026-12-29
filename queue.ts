@@ -19,7 +19,7 @@ import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environmen
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { Bell } from "./bell.ts";
 import type { CoordinatorId } from "./contract.ts";
-import { FollowStore } from "./follow-store.ts";
+import { heard } from "./follow-store.ts";
 import { isNewsStill } from "./following.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { isNews, QueueStore, type StoredQueued } from "./queue-store.ts";
@@ -122,8 +122,7 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 		tried.add(item.id);
 		try {
 			if (plans && trouble?.error !== undefined) throw trouble.error;
-			// Sent before a stop, it is told again by its name.
-			if (!isNews(item.id) || item.sent || (await isNewsStill(known.coordinator, item, found, root))) {
+			if (!isNews(item.id) || (await isNewsStill(known.coordinator, item, found, root))) {
 				await giveOne(acting, own, item, root);
 				await heard(item, root);
 			}
@@ -151,11 +150,6 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 		if (next === "ask") trouble = await troubleWith(known, root);
 	}
 	if (untold.length > 0) await tellHeld(known, untold, root);
-}
-
-/** Notes that a thread heard, or isn't to hear, what waited for it: only news of its pull request is kept in mind. */
-async function heard({ id, thread }: Pick<StoredQueued, "id" | "thread">, root: Root): Promise<void> {
-	if (isNews(id)) await (await root.get(FollowStore, {})).given({ session: thread, id }, root);
 }
 
 /** What keeps threads that change code from starting in a Coordinator's workspace now. */

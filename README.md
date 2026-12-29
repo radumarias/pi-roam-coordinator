@@ -119,7 +119,8 @@ otherwise. The coordinator reads GitHub's side of it through `gh`, GitHub's comm
 - The pull request is the one of the thread's own branch, or of one it went on to, never someone else's that it only
   looks at, nor one opened before the thread began.
 - Only pull requests from the repository a branch was pushed to count, not one from a stranger's copy. A server of your
-  own counts as GitHub when its name begins with `github.` or ends in `.ghe.com`.
+  own counts as GitHub when its name begins with `github.` or ends in `.ghe.com`, and is asked only where `gh` is
+  signed in to it: with the token in `GH_ENTERPRISE_TOKEN` alone, name the server in `GH_HOST`, too.
 - An Editor can have them opened as drafts, in the settings.
 
 ## Who sees and does what

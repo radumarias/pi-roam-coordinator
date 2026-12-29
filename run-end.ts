@@ -43,17 +43,49 @@ export async function runEnded(
 	const { text, ...read } = await readRun(entries, { back, whole: (call) => asked.get(call)?.args });
 	const asks = [...read.asks, ...unrecorded(entries, read.asks, asked)];
 	const before = await lastSaidBefore(first, back);
-	const quiet = quietCall !== undefined && isLastCall(entries, quietCall);
+	const quiet = text !== "" && quietCall !== undefined && isLastCall(entries, quietCall);
 	return { ...read, asks, ...outcomeOf(end, text), run: last, endedAt, before, quiet };
 }
 
-/** Whether the run of `entries` called nothing after or beside `call`, and was told nothing more since. */
+/**
+ * Whether the run of `entries` called nothing after or beside `call`, which went well, was told nothing more since, and
+ * said all it had to say.
+ */
 function isLastCall(entries: readonly EntryRecord[], call: string): boolean {
 	const at = entries.findLastIndex((entry) => callsIn(entry).length > 0);
 	if (at < 0) return false;
-	// A script's calls are named after its own.
 	const calls = callsIn(entries[at]!);
-	return calls.length === 1 && calls[0] === call.split("/")[0] && !entries.slice(at).some(isInput);
+	if (calls.length !== 1 || calls[0] !== scriptOf(call)) return false;
+	return !entries.slice(at).some((entry) => {
+		const message = entry.model?.[0];
+		if (message?.role === "toolResult") return message.isError;
+		return isInput(entry) || (message?.role === "assistant" && message.stopReason === "length");
+	});
+}
+
+/** A script's calls are named after its own: the script's id, or that of a call by itself. */
+const scriptOf = (call: string) => call.split("/")[0]!;
+
+/** The latest call of the tool `name` that was by itself: beside others its thread didn't know yet what comes of those. */
+export class QuietCall {
+	latest: string | undefined;
+	readonly #name: string;
+	/** The latest script that called something else. */
+	#mixed = "";
+
+	constructor(name: string) {
+		this.#name = name;
+	}
+
+	/** Takes note of `call` as it begins. */
+	sees({ id, name }: { readonly id: string; readonly name: string }): void {
+		const script = scriptOf(id);
+		if (name === this.#name) this.latest = this.#mixed === script ? undefined : id;
+		else if (id !== script) {
+			this.#mixed = script;
+			if (this.latest !== undefined && scriptOf(this.latest) === script) this.latest = undefined;
+		}
+	}
 }
 
 /** How it ended, with its answer or what failed. */
@@ -71,8 +103,7 @@ function unrecorded(
 ): Question[] {
 	const calls = new Set(entries.flatMap(callsIn));
 	return [...asked].flatMap(([call, { args, request }]): Question[] => {
-		// A script's calls are named after its own.
-		if (request === undefined || !calls.has(call.split("/")[0]!)) return [];
+		if (request === undefined || !calls.has(scriptOf(call))) return [];
 		return recorded.some((one) => one.request === request) ? [] : [{ request, ...questionOf(args) }];
 	});
 }

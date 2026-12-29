@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { runEnded } from "../run-end.ts";
+import { QuietCall, runEnded } from "../run-end.ts";
 
 type End = Parameters<typeof runEnded>[0];
 type Api = Parameters<typeof runEnded>[1];
@@ -78,6 +78,13 @@ describe("a run's end", () => {
 		assert.equal(await quiet([input, calling, result, answer]), true);
 		assert.equal(await quiet([input, calling, result, answer], ""), false);
 		assert.equal(await quiet([input, calling, result, input, answer]), false);
+		// Something went wrong, or it isn't all there.
+		const failed = { ...result, model: [{ ...result.model[0], isError: true }] };
+		assert.equal(await quiet([input, calling, failed, answer]), false);
+		const cut = { ...answer, model: [{ ...answer.model[0], stopReason: "length" }] };
+		assert.equal(await quiet([input, calling, result, cut]), false);
+		const empty = { ...answer, model: [{ ...answer.model[0], content: [] }] };
+		assert.equal(await quiet([input, calling, result, empty]), false);
 		// Said in another run, before another call, or beside one whose end it didn't know.
 		assert.equal(await quiet([input, answer]), false);
 		const other = (...ids: readonly string[]) => {
@@ -96,4 +103,17 @@ describe("a run's end", () => {
 		]);
 		assert.deepEqual((await runEnded(end, conversation(run), others, undefined, context))?.asks, []);
 	});
+});
+
+it("takes only a call that is alone in its script for one that nothing is needed", () => {
+	const quiet = new QuietCall("quiet");
+	const calls = (...all: readonly (readonly [string, string])[]) => {
+		for (const [id, name] of all) quiet.sees({ id, name });
+		return quiet.latest;
+	};
+	assert.equal(calls(["a", "codemode"], ["a/c1", "quiet"]), "a/c1");
+	assert.equal(calls(["b", "codemode"], ["b/c1", "bash"], ["b/c2", "quiet"]), undefined);
+	assert.equal(calls(["c", "codemode"], ["c/c1", "quiet"], ["c/c2", "bash"]), undefined);
+	assert.equal(calls(["d", "quiet"]), "d");
+	assert.equal(calls(["e", "codemode"], ["e/c1", "quiet"]), "e/c1");
 });

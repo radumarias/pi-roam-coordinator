@@ -40,7 +40,7 @@ import { makeTool } from "./make-tool.ts";
 import { serveOwnChat } from "./own-chat.ts";
 import { heldBack } from "./own-work.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
-import { type AskCall, runEnded } from "./run-end.ts";
+import { type AskCall, QuietCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { toolName } from "./tool-names.ts";
 import { coordinatorTools, noteTool, quietTool } from "./tools.ts";
@@ -85,7 +85,8 @@ export default defineFacet((host, self) => {
 	});
 	/** The conversations that have the folder in the run under way: asked once each, before the first tool. */
 	const folder: Ready = new Map();
-	const quiet: Quiet = {};
+	/** The latest call that said that its run's report needs nothing: after a restart, the coordinator is woken. */
+	const quiet = new QuietCall(toolName("quiet"));
 	let here: SessionObjects["here"] | undefined;
 	switchedTools(self, CoordinatorToolsKind, [makeTool(() => here)], COORDINATORS);
 	switchesTools(self, CoordinatorToolsKind, {
@@ -106,7 +107,7 @@ export default defineFacet((host, self) => {
 			: partOf(
 					held,
 					objects,
-					[asked, readying(held, objects, folder), sayingNothing(objects, quiet)],
+					[asked, readying(held, objects, folder), watching(objects, quiet)],
 					ending(held, objects, questions, turns, folder, quiet),
 				);
 	});
@@ -118,9 +119,6 @@ async function workedIn(conversation: ConversationKey, { agent }: SessionObjects
 	const own = (key: ConversationKey | null) => rows.find((row) => row.conversation === key)?.location;
 	return own(conversation) ?? own(agent.main.value) ?? agent.location.value;
 }
-
-/** The latest call that said that its run's report needs nothing of the coordinator: after a restart, that is woken. */
-type Quiet = { call?: string | undefined };
 
 type Hook = NonNullable<HarnessPart["hooks"]>[number];
 
@@ -235,17 +233,11 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 	});
 }
 
-/** Remembers what a thread said of its report, until something else it called ended: that may have found something. */
-function sayingNothing(objects: SessionObjects, quiet: Quiet): Hook {
+/** Has `quiet` see what the main conversation calls. */
+function watching(objects: SessionObjects, quiet: QuietCall): Hook {
 	return hook(ToolTask, {
-		beforeTool: ({ name, id }, api) => {
-			if (name === toolName("quiet") && isMain(api.conversationId, objects)) quiet.call = id;
-			return undefined;
-		},
-		afterTool: ({ id }, _result, api) => {
-			// The script that called it ends after it.
-			const isIts = quiet.call === id || quiet.call?.startsWith(`${id}/`);
-			if (!isIts && isMain(api.conversationId, objects)) quiet.call = undefined;
+		beforeTool: (call, api) => {
+			if (isMain(api.conversationId, objects)) quiet.sees(call);
 			return undefined;
 		},
 	});
@@ -270,13 +262,13 @@ function ending(
 	questions: ReadonlyMap<string, AskCall>,
 	turns: Turns,
 	folder: Ready,
-	quiet: Quiet,
+	quiet: QuietCall,
 ): Hook {
 	return hook(GenerationTask, {
 		onRunEnd: async (end, api, context) => {
 			if (!isMain(api.conversationId, objects)) return;
 			folder.clear();
-			const reading = runEnded(end, api, questions, quiet.call, context);
+			const reading = runEnded(end, api, questions, quiet.latest, context);
 			await turns.in("ended", async () => {
 				const run = await reading;
 				if (run === undefined) return;

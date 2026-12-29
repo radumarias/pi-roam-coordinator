@@ -192,7 +192,7 @@ export function quietTool(): HarnessTool {
 		name: toolName("quiet"),
 		description:
 			"Says that this run's report needs nothing of the coordinator, right before your final answer: the work is done as " +
-			"asked, and nothing is to decide, missing or uncertain. Call nothing after it. People see the report at once; the coordinator reads it " +
+			"asked, and nothing is to decide, missing or uncertain. Call it by itself, and nothing after it. People see the report at once; the coordinator reads it " +
 			"when it is next at work. Never when your task says that it goes on with your result. Answers `{}`.",
 		parameters: obj({}),
 		structuredOutputSchema: obj({}),

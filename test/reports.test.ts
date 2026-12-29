@@ -447,6 +447,32 @@ describe("a report that needs nothing", () => {
 		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the next report");
 	});
 
+	it("goes with the thread's next report that needs something, which waits for nothing", async () => {
+		const threads = await modelAnswering(world, [
+			script(`return await ${TOOLS}quiet({});`),
+			"The note is written.",
+			"One more line.",
+		]);
+		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
+		const waits = `return await tools.pi__subagents__tools__spawn({ name: 'helper', task: 'Help', model: ${JSON.stringify(slow)}, wait: true });`;
+		const tea = await coordinatorAnswering(world, [script(waits), "Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
+		await say(world, tea.session, "Work a while");
+		await saidIn(world, tea.session, (text) => text.includes("spawn"), "the coordinator at work");
+		await tellAs(tea, thread, "Write the note");
+		await answeredBy(thread);
+		await eventually(async () => (await pending(tea)) === 1, "the report, that waits");
+		await sweeping();
+		assert.equal(await pending(tea), 1);
+		await tellAs(tea, thread, "Add a line");
+		await eventually(async () => (await pending(tea)) === 0, "both handed over");
+		await steering(world, world.owner, tea.session, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
+		await say(world, tea.session, "Go on");
+		const heard = await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "both read");
+		const [first, second] = ["The note is written.", "One more line."].map((text) => heard.indexOf(text));
+		assert.ok(first! > 0 && first! < second!);
+	});
+
 	it("doesn't undo a Stop of the coordinator, whatever waits for that", async () => {
 		const loud = await modelAnswering(world, ["The price list is done."]);
 		const threads = await quietly("The note is written.");

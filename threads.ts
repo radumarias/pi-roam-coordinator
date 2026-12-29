@@ -25,7 +25,7 @@ import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roa
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { giveModel, modelFor } from "./beginning.ts";
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
-import { heard, type StoredFollow, standsAt } from "./follow-store.ts";
+import { left, type StoredFollow, standsAt } from "./follow-store.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredPull } from "./pull-store.ts";
@@ -297,7 +297,7 @@ async function isFollowed(known: Known, thread: SessionId, root: Ctx<PiRoamPrinc
 
 /**
  * Takes out of the queue what waits for a thread, but not while it is being given; `false` for nothing. `forGood`: news of
- * its pull request doesn't come back either.
+ * its pull request doesn't come back by itself either.
  */
 async function unqueue(
 	acting: Acting,
@@ -311,7 +311,7 @@ async function unqueue(
 	if (theirs.length === 0) return false;
 	return giving(acting, async () => {
 		const isOut = await queue.forget({ thread, coordinator }, root);
-		if (forGood) for (const item of theirs) await heard(item, root);
+		if (forGood) for (const item of theirs) await left(item, root);
 		return isOut;
 	});
 }

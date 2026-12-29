@@ -4,7 +4,17 @@
 // Anyone may comment on a public repository, and a thread does as it is told: of each comment it is said whether its
 // author may push there, as far as the answer tells; for the others there is a question of its own (`asksMay`).
 
-import { bool, checkValue, int, oneOf, openObject, type Schema, type Static, str } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	bool,
+	checkValue,
+	int,
+	oneOf,
+	openObject,
+	type Schema,
+	type Static,
+	str,
+} from "@earendil-works/pi-roam/v1";
 import type { Ran } from "./git.ts";
 import { graphql, maybe, OWN_MARK, type Repository, repositoryAt } from "./github.ts";
 
@@ -42,6 +52,8 @@ export type Remark = {
 /** A pull request; that it `merges` without a conflict, or not, GitHub finds out only a while after a push. */
 export type Details = {
 	readonly commit: string;
+	/** When that was made. */
+	readonly at: string;
 	readonly base: string;
 	readonly isConflict: boolean;
 	readonly merges: boolean;
@@ -51,7 +63,7 @@ export type Details = {
 /**
  * A commit's checks, `any` where it has some: those that `failed`, none while others go on (`isHeldBack`) unless that
  * takes long; `passes`: all ended well, or wait for a person; `fine`: the keys of those that did;
- * `isLong`: the last ended a while ago, so no more are to be expected.
+ * `isLong`: the last ended, or the commit without any was made, a while ago, so no more are to be expected.
  */
 export type Checks = {
 	readonly failed: readonly Check[];
@@ -86,7 +98,10 @@ const pullRequest = (given: string, asked: string) => `query($owner: String!, $n
     ${asked}
   } }
 }`;
-const DETAILS = pullRequest("", "baseRefName headRefOid mergeable");
+const DETAILS = pullRequest(
+	"",
+	"baseRefName headRefOid mergeable commits(last: 1) { nodes { commit { committedDate } } }",
+);
 /** What `of` a pull request, a page of `nodes` at a time. */
 const paged = (of: string, nodes: string) =>
 	pullRequest(
@@ -209,6 +224,7 @@ const Answer = openObject({
 	baseRefName: str(),
 	headRefOid: str(),
 	mergeable: str(),
+	commits: openObject({ nodes: arr(openObject({ commit: openObject({ committedDate: str() }) })) }),
 });
 const Workflow = openObject({ event: maybe(str()), workflow: maybe(openObject({ name: str() })) });
 const Context = openObject({
@@ -255,7 +271,8 @@ export function detailsIn(out: string, words: string): Details | undefined {
 	const pull = readAs(Answer, out);
 	const all = linesAs(Words, words);
 	if (pull === undefined || all === undefined) return undefined;
-	const { headRefOid: commit, baseRefName: base, mergeable } = pull;
+	const { headRefOid: commit, baseRefName: base, mergeable, commits } = pull;
+	const at = commits.nodes[0]?.commit.committedDate ?? "";
 	// Said of reviews alone, it holds for what else they wrote.
 	const pushers = new Map<string, boolean>();
 	for (const { author, authorCanPushToRepository, pullRequestReview } of all) {
@@ -278,7 +295,7 @@ export function detailsIn(out: string, words: string): Details | undefined {
 			isMine: one.viewerDidAuthor === true,
 		}))
 		.toSorted((a, b) => a.at.localeCompare(b.at));
-	return { commit, base, isConflict: mergeable === "CONFLICTING", merges: mergeable === "MERGEABLE", remarks };
+	return { commit, at, base, isConflict: mergeable === "CONFLICTING", merges: mergeable === "MERGEABLE", remarks };
 }
 
 /**
@@ -294,14 +311,16 @@ function mayPush(one: Words, pushers: ReadonlyMap<string, boolean>): boolean | n
 	return pushers.get(author.login) ?? (["MEMBER", "COLLABORATOR", "CONTRIBUTOR"].includes(is) ? null : false);
 }
 
-/** What came of `asksChecks` of `commit`, at `now`: for who may not read them there are none. */
-export function checksSaid({ code, out, err }: Ran, commit: string, now: number): Checks | undefined {
-	if (code === 0) return checksIn(out, commit, now);
-	return /not accessible/i.test(err) ? { ...UNKNOWN, any: false } : undefined;
+type Pushed = Pick<Details, "commit" | "at">;
+
+/** What came of `asksChecks` of what was `pushed`, at `now`: for who may not read them there are none. */
+export function checksSaid({ code, out, err }: Ran, pushed: Pushed, now: number): Checks | undefined {
+	if (code === 0) return checksIn(out, pushed, now);
+	return /not accessible/i.test(err) ? checksIn("", pushed, now) : undefined;
 }
 
-/** What GitHub answered `asksChecks` of `commit`, at `now`; nothing where that can't be read. */
-export function checksIn(out: string, commit: string, now: number): Checks | undefined {
+/** What GitHub answered `asksChecks` of what was pushed, at `now`; nothing where that can't be read. */
+export function checksIn(out: string, { commit, at }: Pushed, now: number): Checks | undefined {
 	const all = linesAs(Context, out);
 	if (all === undefined) return undefined;
 	const any = all.length > 0;
@@ -312,7 +331,9 @@ export function checksIn(out: string, commit: string, now: number): Checks | und
 	const fine = newest.filter(isFine).map(keyOf);
 	const endOf = (one: Context) => Date.parse(one.completedAt ?? one.createdAt ?? "") || now;
 	const first = Math.min(...failed.map(endOf));
-	const isLong = any && !newest.some(isUnderWay) && now - Math.max(...newest.map(endOf)) >= WAITS_MS;
+	const ended = newest.filter((one) => !waitsForPerson(one)).map(endOf);
+	const last = any ? Math.max(...ended) : Date.parse(at) || now;
+	const isLong = !newest.some(isUnderWay) && now - last >= WAITS_MS;
 	const isHeldBack = failed.length > 0 && newest.some(isUnderWay) && now - first < WAITS_MS;
 	const passes = fine.length > 0 && newest.every((one) => isFine(one) || waitsForPerson(one));
 	return { failed: isHeldBack ? [] : failed.map(checkOf), isHeldBack, passes, any, fine, isLong };
@@ -331,7 +352,14 @@ function newestOf(all: readonly Context[]): readonly Context[] {
 	return [...Map.groupBy(all, keyOf).values()].flatMap((some) => {
 		const newest = some.reduce((one, other) => (at(other) >= at(one) ? other : one));
 		const run = newest.checkSuite?.id;
-		return run ? some.filter(({ checkSuite }) => checkSuite?.id === run) : [newest];
+		if (!run) return [newest];
+		const its = some.filter(({ checkSuite }) => checkSuite?.id === run);
+		// Run again, which it is only once it ended, the one before counts no more.
+		const isAgain = (one: Context) =>
+			its.some(
+				(other) => wordOf(other) !== "SKIPPED" && at(other) > at(one) && at(other) >= (one.completedAt ?? "z"),
+			);
+		return its.filter((one) => !isAgain(one));
 	});
 }
 

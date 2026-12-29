@@ -47,7 +47,8 @@ const status = (over: object = {}) => ({
 	commit: COMMIT,
 	...over,
 });
-const checks = (...all: readonly object[]) => checksIn(lines(all), COMMIT, NOW)!;
+const PUSHED = { commit: COMMIT, at: "2026-12-02T11:59:00Z" };
+const checks = (...all: readonly object[]) => checksIn(lines(all), PUSHED, NOW)!;
 let count = 0;
 const comment = (body: string, over: object = {}) => ({
 	id: `C${count++}`,
@@ -69,8 +70,9 @@ const onLine = (path: string, line: number | null, body: string, over: object = 
 });
 const lines = (all: readonly object[]) => all.map((one) => `${JSON.stringify(one)}\n`).join("");
 type Nodes = { readonly nodes: readonly object[] };
+const LAST = { nodes: [{ commit: { committedDate: "2026-12-02T11:59:00Z" } }] };
 const answer = (over: object = {}) =>
-	JSON.stringify({ baseRefName: "main", headRefOid: COMMIT, mergeable: "MERGEABLE", ...over });
+	JSON.stringify({ baseRefName: "main", headRefOid: COMMIT, mergeable: "MERGEABLE", commits: LAST, ...over });
 const read = (
 	{ comments, reviews, ...over }: { readonly comments?: Nodes; readonly reviews?: Nodes; readonly mergeable?: string },
 	threads: readonly object[] = [],
@@ -146,6 +148,9 @@ describe("the checks", () => {
 		const asks = run({ name: "asks", status: "WAITING", conclusion: null });
 		assert.equal(checks(fine, asks, run({ name: "asks 2", conclusion: "ACTION_REQUIRED" })).passes, true);
 		assert.equal(checks(asks).passes, false);
+		// Nor does it keep the others from having ended.
+		const long = "2026-12-02T10:00:00Z";
+		assert.equal(checks(run({ conclusion: "SUCCESS", startedAt: long, completedAt: long }), asks).isLong, true);
 		assert.equal(checks(fine).isLong, false);
 		assert.equal(checks(run({ conclusion: "SUCCESS", completedAt: "2026-12-02T11:30:00Z" })).isLong, true);
 		assert.equal(checks(fine, run({ name: "slow", status: "QUEUED", conclusion: null })).passes, false);
@@ -168,6 +173,10 @@ describe("the checks", () => {
 		const suite = { id: "s1", app: { slug: "github-actions" } };
 		const [linux, windows] = [run({ checkSuite: suite }), { ...again, checkSuite: suite }];
 		assert.deepEqual([checks(linux, windows).failed.length, checks(linux, windows).passes], [1, false]);
+		// But not one that was run again in it, as GitHub does the failed ones of a run.
+		const later = { ...linux, databaseId: 10, conclusion: "SUCCESS", startedAt: "2026-12-02T11:59:00Z" };
+		assert.equal(checks(linux, { ...later, completedAt: "2026-12-02T11:59:30Z" }).passes, true);
+		assert.equal(checks(linux, { ...later, conclusion: "SKIPPED" }).failed.length, 1);
 		// Of the same name in another workflow it is another one.
 		const other = run({
 			checkSuite: { app: { slug: "github-actions" }, workflowRun: { event: "push", workflow: { name: "X" } } },
@@ -183,11 +192,14 @@ describe("the checks", () => {
 	it("are unknown where who asks may not read them, and nothing where an answer can't be read", () => {
 		const ran = (code: number, err: string) => ({ code, out: "", err });
 		const refused = "gh: Resource not accessible by personal access token";
-		assert.deepEqual(checksSaid(ran(1, refused), COMMIT, NOW), { ...UNKNOWN, any: false });
-		assert.equal(checksSaid(ran(1, "gh: HTTP 502"), COMMIT, NOW), undefined);
-		assert.equal(checksSaid(ran(0, ""), COMMIT, NOW)?.any, false);
-		assert.equal(checksIn("{", COMMIT, NOW), undefined);
-		assert.equal(checksIn(`{"__typename":"CheckRun","name":3}\n`, COMMIT, NOW), undefined);
+		assert.deepEqual(checksSaid(ran(1, refused), PUSHED, NOW), { ...UNKNOWN, any: false });
+		assert.equal(checksSaid(ran(1, "gh: HTTP 502"), PUSHED, NOW), undefined);
+		assert.equal(checksSaid(ran(0, ""), PUSHED, NOW)?.any, false);
+		// None began: after a while none will.
+		assert.equal(checksSaid(ran(0, ""), PUSHED, NOW)?.isLong, false);
+		assert.equal(checksSaid(ran(0, ""), { ...PUSHED, at: "2026-12-02T11:00:00Z" }, NOW)?.isLong, true);
+		assert.equal(checksIn("{", PUSHED, NOW), undefined);
+		assert.equal(checksIn(`{"__typename":"CheckRun","name":3}\n`, PUSHED, NOW), undefined);
 	});
 });
 

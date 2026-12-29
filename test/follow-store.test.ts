@@ -37,7 +37,15 @@ afterEach(async () => {
 	await rm(folder, { recursive: true, force: true });
 });
 
-const TOLD = { commit: "c1", failed: ["build"], conflict: false, broken: ["build"], tries: 2, heard: ["C1"] };
+const TOLD = {
+	commit: "c1",
+	failed: ["build"],
+	conflict: false,
+	broken: ["build"],
+	tries: 2,
+	heard: ["C1"],
+	aside: [],
+};
 const row = (id: string, coordinator: typeof COORDINATOR, session: typeof T1): StoredFollow => ({
 	coordinator,
 	session,
@@ -89,6 +97,18 @@ it("counts as told what waited for a thread only once that heard it", async () =
 	assert.deepEqual([told, waits, givenAt], [after, null, 5]);
 	await store.given({ session: T2, id: "w1", at: epochOf(5) }, context);
 	assert.equal(await store.one({ session: T2 }, context), null);
+});
+
+it("has a thread hear later what people wrote, when what waited for it was called off", async () => {
+	const after = { ...TOLD, commit: "c2", tries: 3, heard: ["C1", "C2"] };
+	const waits = { id: "w1", told: after, words: "", at: epochOf(1) };
+	await store.keep({ ...row("1", COORDINATOR, T1), waits }, context);
+	await store.left({ session: T1, id: "w0" }, context);
+	assert.deepEqual((await store.one({ session: T1 }, context))?.waits, waits);
+	await store.left({ session: T1, id: "w1" }, context);
+	const kept = (await store.one({ session: T1 }, context))!;
+	assert.deepEqual([kept.told, kept.waits, kept.looked], [{ ...after, heard: ["C1"] }, null, ""]);
+	assert.equal(kept.givenAt, NO_TIME);
 });
 
 it("keeps whether threads see to their pull requests, which they do where nothing is set, and since when", async () => {

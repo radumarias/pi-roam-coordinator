@@ -36,7 +36,7 @@ if (given("number") !== undefined) {
 	const { checks = [], threads = [], comments = none, reviews = none, ...found } = details[given("number")] ?? {};
 	const asked = { reviewThreads: threads, comments: comments.nodes, reviews: reviews.nodes, commits: checks };
 	const each = /\\{\\s*(reviewThreads|comments|reviews|commits)\\(/.exec(given("query").split("pullRequest(")[1]);
-	if (each === null) console.log(JSON.stringify({ baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", ...found }));
+	if (each === null) console.log(JSON.stringify({ baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", commits: { nodes: [{ commit: { committedDate: new Date().toISOString() } }] }, ...found }));
 	else for (const one of asked[each[1]]) console.log(JSON.stringify({ ...one, commit: found.headRefOid ?? "c1" }));
 	process.exit(0);
 }

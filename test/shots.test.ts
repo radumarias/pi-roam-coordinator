@@ -338,6 +338,7 @@ describe("the app", () => {
 						broken: ["build"],
 						tries: 3,
 						heard: [],
+						aside: [],
 					};
 					const stuck = {
 						told,

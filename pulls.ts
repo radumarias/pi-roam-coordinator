@@ -93,10 +93,13 @@ export function servePulls(host: FacetHost<PiRoamPrincipal>, given: Given): void
 				});
 			};
 			let rung = false;
+			let isBegun = false;
 			try {
 				for (;;) {
 					const { host } = runtime.value;
 					try {
+						if (!isBegun) await host.root(followsAll, ctx);
+						isBegun = true;
 						const due = await host.root(dueNow, ctx);
 						for (const [coordinator, rows] of Map.groupBy(due, (row) => row.coordinator))
 							beside.start(coordinator, rung, () =>
@@ -121,6 +124,13 @@ export function servePulls(host: FacetHost<PiRoamPrincipal>, given: Given): void
 		});
 		return {};
 	});
+}
+
+/** Has it known since when threads see to their pull requests, also of Coordinators made before they did. */
+async function followsAll(root: Root): Promise<void> {
+	const { coordinators } = await root.get(CoordinatorStore, {});
+	const { items } = await coordinators.all.page({}, 1_000, root);
+	for (const { coordinator } of items) await followsSet(coordinator, root);
 }
 
 /** The pull requests to ask about now. */

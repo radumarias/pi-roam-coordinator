@@ -88,6 +88,8 @@ export const FollowStore = coordinatorPlugin.local("follows", {
 		forget: method(obj({ session: str() }), nul()),
 		/** Thread `session` heard what waited for it under `id`, or isn't to, at `at`. */
 		given: method(obj({ session: str(), id: str(), at: EpochMs }), nul()),
+		/** Thread `session` isn't woken by what waited for it under `id`; what was written it hears another time. */
+		left: method(obj({ session: str(), id: str() }), nul()),
 		/** How it is set, `at` being since when where nothing was: what is there already people saw to. */
 		begin: method(obj({ coordinator: CoordinatorId, at: EpochMs }), StoredFollowSettings),
 		/** Set at `at`. */
@@ -110,11 +112,15 @@ const Settings = coordinatorPlugin.table("follow-settings", {
 	indexes: {},
 });
 
+type Item = { readonly id: string; readonly thread: string };
+
+/** Notes that a thread isn't woken by what waited for it: what people wrote it hears once it is used again. */
+export async function left({ id, thread }: Item, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+	if (isNews(id)) await (await ctx.get(FollowStore, {})).left({ session: thread, id }, ctx);
+}
+
 /** Notes that a thread heard, or isn't to hear, what waited for it: only news of its pull request is kept in mind. */
-export async function heard(
-	{ id, thread }: { readonly id: string; readonly thread: string },
-	ctx: Ctx<PiRoamPrincipal>,
-): Promise<void> {
+export async function heard({ id, thread }: Item, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
 	if (isNews(id)) await (await ctx.get(FollowStore, {})).given({ session: thread, id, at: epochNow() }, ctx);
 }
 
@@ -167,6 +173,15 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 					const waits = (await tx.get(follows, key))?.waits;
 					if (waits?.id === id)
 						tx.update(follows, key, { told: waits.told, waits: null, givenAt: at, doneAt: NO_TIME });
+					return null;
+				}, ctx),
+			left: ({ session, id }, ctx) =>
+				self.tx(async (tx) => {
+					const key = { session: session as SessionId };
+					const { waits, told } = (await tx.get(follows, key)) ?? {};
+					if (waits?.id !== id) return null;
+					const { heard, aside } = told!;
+					tx.update(follows, key, { told: { ...waits.told, heard, aside }, waits: null, looked: "" });
 					return null;
 				}, ctx),
 			begin: ({ coordinator, at }, ctx) =>

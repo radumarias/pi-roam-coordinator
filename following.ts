@@ -34,7 +34,7 @@ import { CoordinatorStore } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { cut } from "./words.ts";
 import type { StoredFolder } from "./work-store.ts";
-import { ghOn, reached } from "./worktrees.ts";
+import { askSoon, ghOn, reached } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
@@ -105,10 +105,16 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 		const now = await standing(known, await ownOf(known, root), root);
 		// It may have heard what waited meanwhile, and people may have switched this off.
 		const isAsBefore = (await follows.one({ session }, root))?.waits?.id === waits?.id;
+		const isGone = isThere && (await queue.text({ id: waits.id }, root)) === "";
 		if (now.working.has(session) || !isAsBefore || !(await followsSet(coordinator, root)).follows) return;
-		const row = { coordinator, session, url, isStuck, others, givenAt, doneAt };
+		const row = { coordinator, session, url, isStuck, others: others + after.aside.length, givenAt, doneAt };
 		// What it can't hear now, what waits, and what isn't all known yet is looked at again however it stands then.
 		const again = { ...row, looked: "" };
+		// Taken out as what was old by then.
+		if (isGone) {
+			await askSoon(session, root);
+			return follows.keep({ ...again, told, waits: null }, root);
+		}
 		const isIts = isThere && kept?.coordinator === coordinator;
 		if (isThere && !isIts) await queue.remove({ id: waits.id, coordinator: kept!.coordinator }, root);
 		if (news === undefined) {
@@ -154,7 +160,7 @@ async function lookedAt(ask: Asks, pull: Place, heard: readonly string[]) {
 	const [said, ...words] = await Promise.all([asksDetails(pull), ...asksWords(pull)].map(ask));
 	const isAll = [said!, ...words].every(({ code }) => code === 0);
 	const details = isAll ? detailsIn(said!.out, words.map(({ out }) => out).join("\n")) : undefined;
-	const checks = details && checksSaid(await ask(asksChecks(pull)), details.commit, Date.now());
+	const checks = details && checksSaid(await ask(asksChecks(pull)), details, Date.now());
 	const isPassed = details && (await passing(ask, pull, details.remarks, new Set(heard)));
 	// Nothing is lost: it is asked again.
 	if (details === undefined || checks === undefined || isPassed === undefined)

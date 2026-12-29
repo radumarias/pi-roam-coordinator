@@ -13,6 +13,7 @@ const OTHER = { ...BUILD, key: "build of another workflow", id: "9" };
 /** A pull request with checks that ended, at `commit`; nothing is wrong with it but what `over` says. */
 const found = (commit: string, over: Partial<Found> = {}): Found => ({
 	commit,
+	at: "2026-12-02T10:00:00Z",
 	base: "main",
 	isConflict: false,
 	merges: over.isConflict !== true,
@@ -51,6 +52,10 @@ describe("what is news", () => {
 	};
 
 	it("are failed checks once per commit, up to three tries in a row, until they pass or someone writes", () => {
+		// Also where it left the last one as it is.
+		const left = newsIn(tired(), failing(`c${TRIES}`));
+		assert.deepEqual([left.news, left.isStuck], [undefined, true]);
+		assert.equal(newsIn(newsIn(FIRST, failing("c1")).after, failing("c1")).isStuck, false);
 		const over = newsIn(tired(), failing("c9"));
 		assert.deepEqual([over.news, over.isStuck], [undefined, true]);
 		assert.equal(newsIn(over.after, failing("c9")).isStuck, true);
@@ -89,7 +94,13 @@ describe("what is news", () => {
 		let clashes = FIRST;
 		for (let at = 1; at <= TRIES; at++) clashes = newsIn(clashes, found(`c${at}`, { isConflict: true })).after;
 		assert.equal(clashes.tries, TRIES);
-		assert.equal(newsIn(clashes, found("c9", { any: false, passes: false })).after.tries, 0);
+		const none = { any: false, passes: false, fine: [] };
+		assert.equal(newsIn(clashes, found("c9", none)).after.tries, 0);
+		// Where a check failed before, they may still begin for a while.
+		const early = newsIn(both, found("c2", none));
+		assert.deepEqual([early.after.tries, early.isOpen], [1, true]);
+		const gone = newsIn(both, found("c2", { ...none, isLong: true }));
+		assert.deepEqual([gone.after.tries, gone.isOpen], [0, false]);
 	});
 
 	it("are checks that failed later on the same commit, too, which is no other try", () => {
@@ -104,6 +115,13 @@ describe("what is news", () => {
 		assert.equal(newsIn(after, failing("c2")).news?.failed.length, 1);
 		// Also of the same name.
 		assert.equal(newsIn(first, failing("c1", { failed: [BUILD, OTHER] })).news?.failed.length, 1);
+	});
+
+	it("are the same ones on the same commit, too, where all was well in between", () => {
+		const both = failing("c1", { isConflict: true });
+		const well = newsIn(newsIn(FIRST, both).after, found("c1")).after;
+		const { news, after } = newsIn(well, both);
+		assert.deepEqual([news?.failed.length, news?.isConflict, after.tries], [1, true, 1]);
 	});
 
 	it("is a conflict once per commit, counted as a try", () => {
@@ -144,13 +162,15 @@ describe("what is news", () => {
 		}
 		remarks.push(own("more"));
 		const over = newsIn(kept, found("c1", { remarks }), { during });
-		assert.deepEqual([over.news, over.after.tries], [undefined, TRIES]);
+		assert.deepEqual([over.news, over.after.tries, over.after.aside], [undefined, TRIES, ["more"]]);
 		// A person writes with the same sign-in, at another time.
 		const person = { ...remark("person", "No, two", "2026-12-02T11:00:00Z"), isMine: true };
 		const { news, after } = newsIn(over.after, found("c1", { remarks: [...remarks, person] }), { during });
-		assert.deepEqual([news?.remarks.length, after.tries], [1, 0]);
-		// Nor do they keep it from beginning anew once all is well.
-		assert.equal(newsIn(over.after, found("c2", { remarks }), { during }).after.tries, 0);
+		// What was left out may have been a person's, too.
+		assert.deepEqual([news?.remarks.map(({ id }) => id), after.tries, after.aside], [["more", "person"], 0, []]);
+		// Nor does it keep it from beginning anew once all is well.
+		const well = newsIn(over.after, found("c2", { remarks }), { during });
+		assert.deepEqual([well.news, well.after.tries, well.after.aside], [undefined, 0, ["more"]]);
 	});
 
 	it("keep no more in mind than is there", () => {

@@ -141,7 +141,9 @@ const there = (path: string) =>
 
 describe("a thread's pull request", () => {
 	it("shows once the thread's run ended; merged, the thread is resolved and its folder goes", async () => {
-		const one = await oneThread([WRITE], ["Opened.", "More."]);
+		const [on, go] = [join(world.t.home, "on"), join(world.t.home, "go")];
+		const waits = bash(`touch "${on}"; while [ ! -e "${go}" ]; do sleep 0.1; done`);
+		const one = await oneThread([WRITE], ["Opened.", waits, "More."]);
 		const { tea, thread, folder } = one;
 		const failed = {
 			statusCheckRollup: { state: "FAILURE", contexts: { checkRunCountsByState: [{ state: "FAILURE", count: 2 }] } },
@@ -166,8 +168,11 @@ describe("a thread's pull request", () => {
 		assert.deepEqual(threads[0]!.pull, { number: 12, url: "https://github.com/ann/tea/pull/12", state: "failed" });
 		assert.equal(await there(folder.folder), true);
 
-		ghAnswers({ [folder.branch]: [pullNode("merged")] });
+		// Merged before that, it would stay open for what its person asks then.
 		await say(world, thread, "Is it in?");
+		await eventually(() => there(on), "it at work");
+		ghAnswers({ [folder.branch]: [pullNode("merged")] });
+		await writeFile(go, "");
 		await stateOf(tea, "merged");
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
 		await eventually(async () => !(await there(folder.folder)), "the folder gone");
@@ -647,11 +652,12 @@ describe("a thread sees to its own pull request", () => {
 			await dueNow(folder.branch);
 			await told(thread, `Mended ${at}.`);
 		}
-		// Nothing new to say of the same one.
+		// It left the last one as it is: nothing new to say of that.
 		await dueNow(folder.branch);
+		await pullsOf(tea, ([pull]) => pull?.stuck === true, "it given up");
 		assert.deepEqual(
 			(await stateOf(tea, "failed")).map(({ stuck }) => stuck),
-			[false],
+			[true],
 		);
 		failsAt("c4");
 		await dueNow(folder.branch);

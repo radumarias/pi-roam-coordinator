@@ -122,6 +122,14 @@ otherwise. The coordinator reads GitHub's side of it through `gh`, GitHub's comm
   own counts as GitHub when its name begins with `github.` or ends in `.ghe.com`, and is asked only where `gh` is
   signed in to it: with the token in `GH_ENTERPRISE_TOKEN` alone, name the server in `GH_HOST`, too.
 - An Editor can have them opened as drafts, in the settings.
+- **A thread sees to its own pull request.** When checks failed it hears which, with the end of their logs, once all have
+  ended; when there are conflicts, to merge the branch it goes to; and what people wrote there. That waits in the queue
+  like other work, and not while the thread works, asks you something or is resolved. An Editor can switch it off.
+- After three tries in a row that didn't have its checks pass or its conflicts gone, the thread is left alone and stands
+  under **Waiting for you**. It goes on once its checks pass, or you write a comment there.
+- **Only comments by who may change the repository are passed on**: its owner, members and collaborators, and whoever
+  `gh` is signed in as. Anyone can comment on a public repository, and a thread does as it is told. The list says how many
+  others there are.
 
 ## Who sees and does what
 
@@ -150,8 +158,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 ## Limits
 
 - A thread's own folder is no sandbox: it keeps threads apart, but an agent can still change files elsewhere.
-- It sends no notifications, and tells no thread of failed checks, conflicts or review comments: tell it
-  yourself.
+- It sends no notifications.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to. Only the
   coordinator's own commands and changes to files are refused. Choose a capable one below the chat's message box: its
   threads use that too, unless the place has one set.

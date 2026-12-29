@@ -30,10 +30,13 @@ export type Repository = {
 };
 
 /** A branch's pull request, `state` the one thing about it that matters most (see `PullState`). */
-export type Pull = Omit<ThreadPull, "session">;
+export type Pull = Omit<ThreadPull, "session" | "stuck" | "others">;
 
-/** One as GitHub answers it, with when it was opened and its last commit (`""`: not told). */
-export type Found = Pull & { readonly createdAt: string; readonly commit: string };
+/**
+ * One as GitHub answers it, with when it was opened and its last commit (`""`: not told). `stands`: all that changes when
+ * something happens there, as one text.
+ */
+export type Found = Pull & { readonly createdAt: string; readonly commit: string; readonly stands: string };
 
 /** The repository that a remote's `url` names; `undefined` for a folder, or anything GitHub doesn't write. */
 export function repositoryAt(url: string): Repository | undefined {
@@ -89,9 +92,11 @@ fragment Pulls on Repository {
   ${all.map((one) => `${one}: pullRequests(headRefName: $${one}, first: ${PULLS_MAX}, ${orderBy}) { nodes { ...Pull } }`).join("\n  ")}
 }
 fragment Pull on PullRequest {
-  number url title createdAt headRefOid state isDraft mergeable reviewDecision isInMergeQueue
+  number url title createdAt updatedAt headRefOid state isDraft mergeable reviewDecision isInMergeQueue
   autoMergeRequest { enabledAt }
   headRepository { nameWithOwner }
+  comments { totalCount }
+  reviews { totalCount }
   statusCheckRollup {
     state
     contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } }
@@ -121,6 +126,7 @@ const Node = openObject({
 	url: str({ pattern: "^https://" }),
 	title: str(),
 	createdAt: str(),
+	updatedAt: maybe(str()),
 	headRefOid: maybe(str()),
 	state: oneOf("OPEN", "MERGED", "CLOSED"),
 	isDraft: maybe(bool()),
@@ -129,6 +135,8 @@ const Node = openObject({
 	isInMergeQueue: maybe(bool()),
 	autoMergeRequest: maybe(openObject({})),
 	headRepository: maybe(openObject({ nameWithOwner: str() })),
+	comments: maybe(openObject({ totalCount: int() })),
+	reviews: maybe(openObject({ totalCount: int() })),
 	statusCheckRollup: maybe(
 		openObject({
 			state: maybe(str()),
@@ -204,7 +212,16 @@ function pullOf(nodes: readonly Node[]): Found | null {
 	const { number, url, title, createdAt, headRefOid } = node;
 	const state = stateOf(node);
 	const failed = state === "failed" ? failedIn(node) : 0;
-	return { number, url, title, state, failed, createdAt, commit: headRefOid ?? "" };
+	const { updatedAt, comments, reviews, mergeable, statusCheckRollup } = node;
+	const stands = JSON.stringify([
+		headRefOid,
+		updatedAt,
+		comments?.totalCount,
+		reviews?.totalCount,
+		mergeable,
+		statusCheckRollup,
+	]);
+	return { number, url, title, state, failed, createdAt, commit: headRefOid ?? "", stands };
 }
 
 /** Whether two names of repositories are the same: GitHub doesn't tell large letters from small. */

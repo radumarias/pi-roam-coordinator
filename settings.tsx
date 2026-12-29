@@ -1,5 +1,5 @@
 // The Coordinator's Settings part: its goal and how threads work on code, each saved with its Save, how many threads may
-// work at once and whether they open pull requests as drafts, saved at the pick; read only for a reader who doesn't configure it.
+// work at once and what they do about pull requests, saved at the pick; read only for a reader who doesn't configure it.
 
 import { Button, Field, Input, Stack, TextArea } from "@earendil-works/elanor-react";
 import {
@@ -48,6 +48,7 @@ export function CoordinatorSettings({
 				<ValueRow label={t("workPrefix")} value={work.prefix} />
 				<TextRow empty={t("workSetupNone")} text={work.setup} whole />
 				<SwitchRow checked={work.drafts} label={t("workDrafts")} />
+				<SwitchRow checked={work.follows} label={t("workFollows")} />
 				<GhNote gh={gh} />
 			</RowList>
 		);
@@ -56,7 +57,7 @@ export function CoordinatorSettings({
 			<GoalField configure={configure} goal={goal} />
 			<LimitPick configure={configure} limit={limit} />
 			<WorkFields configure={configure} work={work} />
-			<PullFields configure={configure} drafts={work.drafts} gh={gh} />
+			<PullFields configure={configure} gh={gh} work={work} />
 		</Stack>
 	);
 }
@@ -140,21 +141,29 @@ function WorkFields({ work, configure }: { readonly work: WorkShown; readonly co
 }
 
 /** What `PullFields` takes. */
-type PullFieldsProps = { readonly drafts: boolean; readonly gh: string; readonly configure: Configure };
+type PullFieldsProps = { readonly work: WorkShown; readonly gh: string; readonly configure: Configure };
 
-/** How threads open pull requests, saved at the switch, and what keeps them from showing. */
-function PullFields({ drafts, gh, configure }: PullFieldsProps) {
+/** How threads open pull requests and see to them, saved at the switch, and what keeps them from showing. */
+function PullFields({ work, gh, configure }: PullFieldsProps) {
 	const { t } = useMessages(messages);
 	const action = useAction(configure);
 	return (
 		<div>
 			<RowList>
 				<SwitchRow
-					checked={drafts}
+					checked={work.drafts}
 					data={{ "data-coordinator-drafts": "" }}
 					description={t("workDraftsUse")}
 					label={t("workDrafts")}
 					onChange={(on) => void action.run((ctx) => configure.setWork({ drafts: on }, ctx))}
+					disabled={action.pending}
+				/>
+				<SwitchRow
+					checked={work.follows}
+					data={{ "data-coordinator-follows": "" }}
+					description={t("workFollowsUse")}
+					label={t("workFollows")}
+					onChange={(on) => void action.run((ctx) => configure.setWork({ follows: on }, ctx))}
 					disabled={action.pending}
 				/>
 				<GhNote gh={gh} />

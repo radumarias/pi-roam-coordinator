@@ -12,6 +12,8 @@
 - Threads open pull requests for their work, and the list shows how each stands: its checks, its review, whether it
   merges by itself. New groups **Ready for review** and **Landing**. A merged pull request resolves its thread and
   removes its folder. It needs GitHub's command `gh`, signed in on the computer threads work on.
+- A thread sees to its own pull request: it hears of failed checks with their logs, of conflicts, and of comments by
+  people who may change the repository. After three tries in a row it waits for you.
 
 ### Fixed
 

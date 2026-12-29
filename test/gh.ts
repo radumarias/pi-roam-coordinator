@@ -15,9 +15,10 @@ writeFileSync(
 	`#!${process.execPath}
 const { appendFileSync, existsSync, readFileSync } = require("node:fs");
 const given = (key) => process.argv.find((one) => one.startsWith(key + "="))?.slice(key.length + 1);
+const after = (option) => process.argv[process.argv.indexOf(option) + 1];
 const branches = process.argv.flatMap((one) => /^b\\d+=(.*)$/.exec(one)?.slice(1) ?? []);
 appendFileSync(${JSON.stringify(ASKED)}, JSON.stringify(process.argv.slice(2).filter((one) => !one.startsWith("query="))) + "\\n");
-const { signedOut, signedInAt, unreadable, renamed, fails, waitsFor, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
+const { signedOut, signedInAt, unreadable, renamed, fails, waitsFor, details, logs, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
 if (signedOut) { console.error("To get started with GitHub CLI, please run:  gh auth login"); process.exit(4); }
 if (process.argv[2] === "auth") {
 	const host = process.argv.at(-1);
@@ -25,6 +26,17 @@ if (process.argv[2] === "auth") {
 	const known = host + "\\n  X Failed to log in to " + host + " account ann";
 	console.error(signedInAt.includes(host) ? known : "You are not logged into any accounts on " + host);
 	process.exit(1);
+}
+if (process.argv[2] === "run") {
+	process.stdout.write(logs[after("--job")] ?? "");
+	process.exit(0);
+}
+if (given("number") !== undefined) {
+	const none = { nodes: [] };
+	const blank = { baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", commits: none, comments: none, reviews: none, reviewThreads: none };
+	const found = details[given("number")];
+	console.log(JSON.stringify({ data: { repository: { pullRequest: found === undefined ? null : { ...blank, ...found } } } }));
+	process.exit(0);
 }
 const nowNamed = (name) => renamed[name] ?? name;
 const of = process.argv.find((one) => one.startsWith("repos/"));
@@ -69,6 +81,8 @@ export function ghAnswers(
 		renamed = {},
 		fails = "",
 		waitsFor = "",
+		details = {},
+		logs = {},
 	}: {
 		readonly signedOut?: boolean;
 		/** The servers of GitHub's kind someone signed in to, besides its own; `gh` finds fault with one account there. */
@@ -80,9 +94,16 @@ export function ghAnswers(
 		readonly fails?: string;
 		/** A file there has to be before it clones anything. */
 		readonly waitsFor?: string;
+		/** What it says of a pull request in detail, by its number, over one all is well with. */
+		readonly details?: Readonly<Record<number, object>>;
+		/** What the failed steps of a job said, by its number. */
+		readonly logs?: Readonly<Record<string, string>>;
 	} = {},
 ): void {
-	writeFileSync(ANSWERS, JSON.stringify({ signedOut, signedInAt, unreadable, renamed, fails, waitsFor, pulls }));
+	writeFileSync(
+		ANSWERS,
+		JSON.stringify({ signedOut, signedInAt, unreadable, renamed, fails, waitsFor, details, logs, pulls }),
+	);
 }
 
 /** What `gh` was asked so far, its question's text left out. */

@@ -33,7 +33,8 @@ When people write:
   looks something up. It opens a pull request for its work where the repository is at GitHub. What it commits is on its
   branch alone until someone merges that: never call it done in the people's own folder before, and never have a thread
   merge unless a person asks for it. ${toolName("look")} says how each pull request stands; a thread whose own is merged
-  is resolved by itself.
+  is resolved by itself. The app has each thread see to failed checks, conflicts and comments there: pass none of that
+  on yourself. \`stuck: true\` says that a thread tried several times and a person must look at it.
 - Threads without a branch may share one folder: ${toolName("start")} answers \`shared: true\` then. So have each that
   makes files put them in a subfolder its brief names, such as \`landing-page/\`. With no folder chosen for this
   workspace that is your own folder: say so, not that a file is in the thread's. Where they don't share one, only the

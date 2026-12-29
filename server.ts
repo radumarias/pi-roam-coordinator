@@ -52,6 +52,7 @@ import {
 	type ThreadNote,
 	type ThreadPull,
 } from "./contract.ts";
+import { FollowStore, serveFollowStore, standsAt } from "./follow-store.ts";
 import { messages } from "./messages.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -93,6 +94,7 @@ export default defineFacet((host, self) => {
 	serveQueueStore(host);
 	serveWorkStore(host);
 	servePullStore(host);
+	serveFollowStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -100,6 +102,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(WorkStore, {})).forget({ session }, ctx);
 		await (await ctx.get(QueueStore, {})).forget({ thread: session }, ctx);
 		await (await ctx.get(PullStore, {})).forget({ session }, ctx);
+		await (await ctx.get(FollowStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -160,6 +163,7 @@ export default defineFacet((host, self) => {
 			const host = () => runtime.value.host;
 			const queue = self.get(QueueStore, {});
 			const pullStore = self.get(PullStore, {});
+			const followStore = self.get(FollowStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -207,8 +211,11 @@ export default defineFacet((host, self) => {
 				work: () => {
 					const kept = self.liveQuery(work.settings.one, { coordinator }, { first: 1 });
 					const pulls = self.liveQuery(pullStore.settings.one, { coordinator }, { first: 1 });
-					return self.derive([theRow(), kept, pulls], ([own, { rows }, { rows: set }]) =>
-						own === null ? null : shownWork(rows[0], set[0]),
+					const follows = self.liveQuery(followStore.settings.one, { coordinator }, { first: 1 });
+					return self.derive(
+						[theRow(), kept, pulls, follows],
+						([own, { rows }, { rows: set }, { rows: followed }]) =>
+							own === null ? null : shownWork(rows[0], set[0], followed[0]),
 					);
 				},
 				gh: () =>
@@ -252,18 +259,29 @@ export default defineFacet((host, self) => {
 				},
 				pulls: () => {
 					const kept = self.list("pulls", [[pullStore.pulls.of, { coordinator }]], { first: FOLDERS_MAX });
-					return self.derive([theRow(), kept.value, seenSessions()], ([own, { rows, moreAfter }, sessions]) => {
-						const visible = new Set(sessions.split(" "));
-						return {
-							rows:
-								own === null
-									? []
-									: rows.flatMap(({ session, number, url, title, state, failed }): ThreadPull[] =>
-											visible.has(session) ? [{ session, number, url, title, state, failed }] : [],
-										),
-							moreAfter,
-						};
-					});
+					const follows = self.liveQuery(followStore.follows.of, { coordinator }, { first: FOLDERS_MAX });
+					return self.derive(
+						[theRow(), kept.value, follows, seenSessions()],
+						([own, { rows, moreAfter }, { rows: followed }, sessions]) => {
+							const visible = new Set(sessions.split(" "));
+							const told = new Map(followed.map((row) => [row.id, row]));
+							const shown = own === null ? [] : rows.filter(({ session }) => visible.has(session));
+							return {
+								rows: shown.map(({ id, session, number, url, title, state, failed }): ThreadPull => {
+									return {
+										session,
+										number,
+										url,
+										title,
+										state,
+										failed,
+										...standsAt({ url, state }, told.get(id)),
+									};
+								}),
+								moreAfter,
+							};
+						},
+					);
 				},
 				queue: () => {
 					const kept = self.list("queue", [[queue.items.of, { coordinator }]], { first: QUEUE_MAX });
@@ -340,6 +358,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(WorkStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(QueueStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(PullStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(FollowStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

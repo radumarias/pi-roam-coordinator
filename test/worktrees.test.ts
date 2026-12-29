@@ -674,7 +674,14 @@ describe("how threads work on code", () => {
 		const tea = await coordinatorAnswering(world, ["Hi."], { folder: repo.root });
 		await setWork(tea, { base: "main", prefix: "tea/", setup: "npm ci" });
 		const work = await coordinating(world, world.owner, tea, async (ref) => withTicks(ref, "read")!.work.value);
-		assert.deepEqual(work, { base: "main", prefix: "tea/", setup: "npm ci", setupOff: false, drafts: false });
+		assert.deepEqual(work, {
+			base: "main",
+			prefix: "tea/",
+			setup: "npm ci",
+			setupOff: false,
+			drafts: false,
+			follows: true,
+		});
 		await setWork(tea, { setup: "" });
 		await assert.rejects(setWork(tea, { base: "--upload-pack=x" }), /no name for a branch/);
 		await assert.rejects(setWork(tea, { prefix: "a b/" }), /no beginning of a branch's name/);

@@ -31,6 +31,7 @@ function grouped(
 		asking = [] as string[],
 		folders = {} as Record<string, FolderState>,
 		pulls = {} as Record<string, PullState>,
+		stuck = [] as string[],
 	} = {},
 ) {
 	const of = (names: readonly string[]) =>
@@ -50,7 +51,16 @@ function grouped(
 					: [
 							[
 								session,
-								{ session, number: 1, url: "https://github.com/ann/tea/pull/1", title: "", state, failed: 0 },
+								{
+									session,
+									number: 1,
+									url: "https://github.com/ann/tea/pull/1",
+									title: "",
+									state,
+									failed: 0,
+									stuck: stuck.includes(name),
+									others: 0,
+								},
 							],
 						];
 			}),
@@ -199,6 +209,18 @@ describe("the overview's groups", () => {
 	it("shows the last active first", () => {
 		assert.deepEqual(grouped([row("first", { age: 30 }), row("last", { age: 10 }), row("middle", { age: 20 })]), {
 			idle: ["last", "middle", "first"],
+		});
+	});
+
+	it("has one wait for a person whose checks fail however often it tried, unless it works or is done with", () => {
+		const names = ["tries", "gave up", "at it", "done"];
+		const pulls = Object.fromEntries(names.map((name) => [name, "failed" as const]));
+		const rows = names.map((name) => (name === "at it" ? row(name, { attention: "working" }) : row(name)));
+		assert.deepEqual(grouped(rows, { pulls, stuck: names.slice(1), resolved: ["done"] }), {
+			ready: ["tries"],
+			waiting: ["gave up"],
+			working: ["at it"],
+			resolved: ["done"],
 		});
 	});
 });

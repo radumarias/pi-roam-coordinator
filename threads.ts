@@ -25,11 +25,14 @@ import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roa
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { giveModel, modelFor } from "./beginning.ts";
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
+import { type StoredFollow, standsAt } from "./follow-store.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
+import type { StoredPull } from "./pull-store.ts";
 import type { StoredQueued, Task } from "./queue-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, wait, waiting } from "./room.ts";
 import {
+	followsOf,
 	isHome,
 	type Known,
 	type Own,
@@ -373,10 +376,8 @@ export function look(
 		async (own, root) => {
 			const found = await standing(acting, own, root);
 			const { threads, rows, folders, working } = found;
-			const pulls = await pullsOf(
-				threads.map(({ session }) => session),
-				root,
-			);
+			const sessions = threads.map(({ session }) => session);
+			const [pulls, follows] = await Promise.all([pullsOf(sessions, root), followsOf(sessions, root)]);
 			const looks = threads
 				.map(({ session, name, summary, touchedAt }): ThreadLook => {
 					const row = rows.get(session);
@@ -391,7 +392,7 @@ export function look(
 						state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
 						line: row?.line ?? "",
 						...(folder === undefined ? {} : { branch: folder.on }),
-						...(pull === undefined ? {} : { pull: { number: pull.number, url: pull.url, state: pull.state } }),
+						...(pull === undefined ? {} : { pull: lookOf(pull, follows.get(session)) }),
 						resolved: row?.resolved ?? false,
 						startedBy: row?.started === true ? "coordinator" : "person",
 						lastActivityAt: touchedAt,
@@ -404,6 +405,11 @@ export function look(
 		},
 		ctx,
 	);
+}
+
+/** A thread's pull request as the agents read it, `followed` what the thread was told of it. */
+function lookOf({ number, url, state }: StoredPull, followed: StoredFollow | undefined): ThreadLook["pull"] {
+	return { number, url, state, ...(standsAt({ url, state }, followed).stuck ? { stuck: true } : {}) };
 }
 
 /** A session's run as the agents read it. */

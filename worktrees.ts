@@ -41,6 +41,7 @@ import { type LocationChoiceInput, SessionControl } from "@earendil-works/pi-roa
 import { workPlace } from "./beginning.ts";
 import type { Bell } from "./bell.ts";
 import type { CoordinatorId, ThreadFolder, WorkSettings, WorkShown } from "./contract.ts";
+import { FollowStore, NO_FOLLOWS_SET } from "./follow-store.ts";
 import {
 	addFolder,
 	addressesOf,
@@ -196,11 +197,12 @@ async function folderRow(store: Store, id: string, ctx: Root): Promise<StoredFol
 export async function setWork(
 	{ coordinator, work, caller }: Pick<Known, "coordinator"> & Pick<Working, "work"> & { readonly caller: Caller },
 	own: Own,
-	{ drafts, ...changes }: Partial<WorkSettings> & { readonly drafts?: boolean },
+	{ drafts, follows, ...changes }: Partial<WorkSettings> & { readonly drafts?: boolean; readonly follows?: boolean },
 	ctx: Root,
 ): Promise<null> {
 	if (caller.kind !== "person") throw forbidden("coordinator: a person sets how threads work on code");
 	if (drafts !== undefined) await (await ctx.get(PullStore, {})).set({ coordinator, drafts }, ctx);
+	if (follows !== undefined) await (await ctx.get(FollowStore, {})).set({ coordinator, follows }, ctx);
 	const { base, prefix, setup } = changes;
 	if (base !== undefined && base !== "" && !isRefText(base))
 		throw invalid("args", `coordinator: "${base}" is no name for a branch`);
@@ -346,9 +348,10 @@ export function shownFolders(
 export function shownWork(
 	row: typeof UNSET = UNSET,
 	{ drafts }: { readonly drafts: boolean } = NO_PULLS_SET,
+	{ follows }: { readonly follows: boolean } = NO_FOLLOWS_SET,
 ): WorkShown {
 	const { base, prefix, setup, setupMachine } = row;
-	return { base, prefix, setup, setupOff: setup !== "" && setupMachine === "", drafts };
+	return { base, prefix, setup, setupOff: setup !== "" && setupMachine === "", drafts, follows };
 }
 
 /** How often a thread waiting for its folder looks. */

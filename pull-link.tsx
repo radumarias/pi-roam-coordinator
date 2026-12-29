@@ -8,7 +8,7 @@ import { messages } from "./messages.ts";
 /** The pull request `pull` (see the file's head). */
 export function PullLink({ pull }: { readonly pull: ThreadPull }) {
 	const { t } = useMessages(messages);
-	const { number, url, title, state, failed } = pull;
+	const { number, url, title, state, failed, stuck, others } = pull;
 	return (
 		<span className={styles.pull} data-coordinator-pull={state}>
 			<a
@@ -21,6 +21,8 @@ export function PullLink({ pull }: { readonly pull: ThreadPull }) {
 				{t("pull", number)}
 			</a>
 			<span>{state === "failed" ? t("pullFailed", failed) : t(PULL_WORDS[state])}</span>
+			{stuck ? <span data-coordinator-stuck="">{t("pullStuck")}</span> : null}
+			{others === 0 ? null : <span title={t("pullOthersWhy")}>{t("pullOthers", others)}</span>}
 		</span>
 	);
 }

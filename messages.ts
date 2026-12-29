@@ -132,6 +132,12 @@ export const messages = coordinatorPlugin.messages({
 		pullClosed: "Closed",
 		workDrafts: "Open pull requests as drafts",
 		workDraftsUse: "A draft stays out of Ready for review until someone marks it ready.",
+		workFollows: "Threads see to their pull requests",
+		workFollowsUse:
+			"A thread hears of failed checks, conflicts and comments by people who may change the repository, and goes on by itself.",
+		pullStuck: "Needs you: tried several times",
+		pullOthers: (count: number) => (count === 1 ? "1 comment not passed on" : `${count} comments not passed on`),
+		pullOthersWhy: "The thread isn't told what people write who may not change the repository.",
 		ghMissing:
 			"Pull requests don't show: GitHub's command gh isn't installed on the computer threads work on. Get it at cli.github.com, then run gh auth login there.",
 		ghSignedOut:
@@ -268,6 +274,13 @@ export const messages = coordinatorPlugin.messages({
 		pullClosed: "Geschlossen",
 		workDrafts: "Pull Requests als Entwurf öffnen",
 		workDraftsUse: "Ein Entwurf steht erst unter „Bereit zum Review“, wenn ihn jemand freigibt.",
+		workFollows: "Threads kümmern sich um ihre Pull Requests",
+		workFollowsUse:
+			"Ein Thread erfährt von fehlgeschlagenen Checks, Konflikten und Kommentaren von Leuten, die das Repository ändern dürfen, und macht von selbst weiter.",
+		pullStuck: "Braucht dich: mehrmals versucht",
+		pullOthers: (count: number) =>
+			count === 1 ? "1 Kommentar nicht weitergegeben" : `${count} Kommentare nicht weitergegeben`,
+		pullOthersWhy: "Der Thread erfährt nicht, was Leute schreiben, die das Repository nicht ändern dürfen.",
 		ghMissing:
 			"Pull Requests erscheinen nicht: Auf dem Rechner, auf dem Threads arbeiten, fehlt GitHubs Befehl gh. Du bekommst ihn auf cli.github.com; danach dort gh auth login ausführen.",
 		ghSignedOut:

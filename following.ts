@@ -161,8 +161,9 @@ async function whysOf(ask: Asks, pull: Place, { failed }: News): Promise<Readonl
 	// One after the other: `gh` gets the logs of a whole run at once, and keeps them.
 	for (const { id, isJob } of failed.slice(0, CHECKS_MAX)) {
 		if (id === "") continue;
-		const { out } = await ask(isJob ? asksLog(pull, id) : asksAbout(pull, id));
-		whys.set(id, isJob ? logEnd(out) : cut(out.trim(), ABOUT_MAX));
+		const { code, out } = await ask(isJob ? asksLog(pull, id) : asksAbout(pull, id));
+		// What `gh` says then is about the question.
+		if (code === 0) whys.set(id, isJob ? logEnd(out) : cut(out.trim(), ABOUT_MAX));
 	}
 	return whys;
 }

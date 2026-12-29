@@ -21,14 +21,14 @@ const PAGE = 100;
 export type AskCall = { readonly args: string; readonly request?: string };
 
 /**
- * The run that ended with `end`; `asked` the latest calls that asked something, `isQuiet`: it said that nothing is needed
- * of the coordinator, by its last call. `undefined` for one that placed nothing.
+ * The run that ended with `end`; `asked` the latest calls that asked something, `quietCall` the latest that said that
+ * nothing is needed of the coordinator. `undefined` for one that placed nothing.
  */
 export async function runEnded(
 	end: End,
 	api: Api,
 	asked: ReadonlyMap<string, AskCall>,
-	isQuiet: boolean,
+	quietCall: string | undefined,
 	context: Context,
 ): Promise<Run | undefined> {
 	const endedAt = epochNow();
@@ -43,14 +43,17 @@ export async function runEnded(
 	const { text, ...read } = await readRun(entries, { back, whole: (call) => asked.get(call)?.args });
 	const asks = [...read.asks, ...unrecorded(entries, read.asks, asked)];
 	const before = await lastSaidBefore(first, back);
-	const quiet = isQuiet && !toldLast(entries);
+	const quiet = quietCall !== undefined && isLastCall(entries, quietCall);
 	return { ...read, asks, ...outcomeOf(end, text), run: last, endedAt, before, quiet };
 }
 
-/** Whether someone told the run of `entries` more after its last call: what it said before doesn't count that in. */
-function toldLast(entries: readonly EntryRecord[]): boolean {
-	const called = entries.findLastIndex(({ model }) => model?.[0]?.role === "toolResult");
-	return called >= 0 && entries.slice(called + 1).some(isInput);
+/** Whether the run of `entries` called nothing after or beside `call`, and was told nothing more since. */
+function isLastCall(entries: readonly EntryRecord[], call: string): boolean {
+	const at = entries.findLastIndex((entry) => callsIn(entry).length > 0);
+	if (at < 0) return false;
+	// A script's calls are named after its own.
+	const calls = callsIn(entries[at]!);
+	return calls.length === 1 && calls[0] === call.split("/")[0] && !entries.slice(at).some(isInput);
 }
 
 /** How it ended, with its answer or what failed. */

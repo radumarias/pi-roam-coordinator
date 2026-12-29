@@ -45,7 +45,7 @@ const run = [input, calling, answer];
 
 describe("a run's end", () => {
 	it("knows the question it asked, not recorded yet", async () => {
-		const ended = await runEnded(end, conversation(run), QUESTIONS, false, context);
+		const ended = await runEnded(end, conversation(run), QUESTIONS, undefined, context);
 		assert.deepEqual(ended?.asks, [{ request: "r1", text: "Keep it? [Yes / No]", cut: false }]);
 		assert.equal(ended?.text, "Asked.");
 	});
@@ -56,7 +56,7 @@ describe("a run's end", () => {
 			{ ...end, last: 4 } as unknown as End,
 			conversation(recorded),
 			QUESTIONS,
-			false,
+			undefined,
 			context,
 		);
 		assert.deepEqual(
@@ -70,14 +70,22 @@ describe("a run's end", () => {
 			kind: "pi.tool_result",
 			model: [{ role: "toolResult", toolCallId: CALL, toolName: "code", content: [], isError: false, timestamp: 3 }],
 		};
-		const quiet = async (entries: readonly Omit<Entry, "id">[], isQuiet = true) => {
+		const quiet = async (entries: readonly Omit<Entry, "id">[], call = ASKED) => {
 			const all = entries.map((entry, at) => ({ ...entry, id: at + 1 }));
 			const whole = { kind: "answered", first: 1, last: all.length } as unknown as End;
-			return (await runEnded(whole, conversation(all), QUESTIONS, isQuiet, context))?.quiet;
+			return (await runEnded(whole, conversation(all), QUESTIONS, call, context))?.quiet;
 		};
 		assert.equal(await quiet([input, calling, result, answer]), true);
-		assert.equal(await quiet([input, calling, result, answer], false), false);
+		assert.equal(await quiet([input, calling, result, answer], ""), false);
 		assert.equal(await quiet([input, calling, result, input, answer]), false);
+		// Said in another run, before another call, or beside one whose end it didn't know.
+		assert.equal(await quiet([input, answer]), false);
+		const other = (...ids: readonly string[]) => {
+			const content = ids.map((id) => ({ type: "toolCall", id, name: "code", arguments: {} }));
+			return { ...calling, model: [{ role: "assistant", content, timestamp: 2 }] };
+		};
+		assert.equal(await quiet([input, calling, result, other("call-2"), result, answer]), false);
+		assert.equal(await quiet([input, other(CALL, "call-2"), result, result, answer]), false);
 	});
 
 	it("takes none of another run's or a subagent's, and none that Roam refused", async () => {
@@ -86,6 +94,6 @@ describe("a run's end", () => {
 			["call-3", { args: ARGS, request: "r3" }],
 			[`${CALL}/c2`, { args: ARGS }],
 		]);
-		assert.deepEqual((await runEnded(end, conversation(run), others, false, context))?.asks, []);
+		assert.deepEqual((await runEnded(end, conversation(run), others, undefined, context))?.asks, []);
 	});
 });

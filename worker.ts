@@ -85,8 +85,7 @@ export default defineFacet((host, self) => {
 	});
 	/** The conversations that have the folder in the run under way: asked once each, before the first tool. */
 	const folder: Ready = new Map();
-	/** Whether the run under way said that its report needs nothing: after a restart it is told like any other. */
-	const quiet: Quiet = { is: false };
+	const quiet: Quiet = {};
 	let here: SessionObjects["here"] | undefined;
 	switchedTools(self, CoordinatorToolsKind, [makeTool(() => here)], COORDINATORS);
 	switchesTools(self, CoordinatorToolsKind, {
@@ -107,9 +106,8 @@ export default defineFacet((host, self) => {
 			: partOf(
 					held,
 					objects,
-					[asked, readying(held, objects, folder), goingOn(objects, quiet)],
+					[asked, readying(held, objects, folder), sayingNothing(objects, quiet)],
 					ending(held, objects, questions, turns, folder, quiet),
-					quiet,
 				);
 	});
 });
@@ -121,22 +119,16 @@ async function workedIn(conversation: ConversationKey, { agent }: SessionObjects
 	return own(conversation) ?? own(agent.main.value) ?? agent.location.value;
 }
 
-/** Whether the run under way said that its report needs nothing of the coordinator. */
-type Quiet = { is: boolean };
+/** The latest call that said that its run's report needs nothing of the coordinator: after a restart, that is woken. */
+type Quiet = { call?: string | undefined };
 
 type Hook = NonNullable<HarnessPart["hooks"]>[number];
 
 /**
  * What a session right below the Coordinator `held` gets, by its role there; `before` are a thread's hooks on its tools
- * (its questions remembered, its folder seen to), `ending` tells of its runs, and whether they were `quiet`.
+ * (its questions remembered, its folder seen to), `ending` tells of its runs.
  */
-function partOf(
-	held: HeldCoordinator,
-	objects: SessionObjects,
-	before: Hook[],
-	ending: Hook,
-	quiet: Quiet,
-): HarnessPart {
+function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], ending: Hook): HarnessPart {
 	const session = withTicks(held.ref, "read")?.session;
 	// Not read yet, or taken away: nothing until the grant gives it.
 	if (session === undefined) return {};
@@ -166,12 +158,7 @@ function partOf(
 				again,
 				description:
 					"The workspace's coordinator: note in one line where your work stands, or say that a report needs nothing of it.",
-				tools: [
-					noteTool(held.thing),
-					quietTool(() => {
-						quiet.is = true;
-					}),
-				],
+				tools: [noteTool(held.thing), quietTool()],
 				prompt: [sectionOf(held, objects)],
 				hooks: [...before, ending],
 			};
@@ -248,11 +235,17 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 	});
 }
 
-/** Has what a thread said of its report hold only while it calls nothing more: that may find something. */
-function goingOn(objects: SessionObjects, quiet: Quiet): Hook {
+/** Remembers what a thread said of its report, until something else it called ended: that may have found something. */
+function sayingNothing(objects: SessionObjects, quiet: Quiet): Hook {
 	return hook(ToolTask, {
-		beforeTool: ({ name }, api) => {
-			if (name !== toolName("quiet") && isMain(api.conversationId, objects)) quiet.is = false;
+		beforeTool: ({ name, id }, api) => {
+			if (name === toolName("quiet") && isMain(api.conversationId, objects)) quiet.call = id;
+			return undefined;
+		},
+		afterTool: ({ id }, _result, api) => {
+			// The script that called it ends after it.
+			const isIts = quiet.call === id || quiet.call?.startsWith(`${id}/`);
+			if (!isIts && isMain(api.conversationId, objects)) quiet.call = undefined;
 			return undefined;
 		},
 	});
@@ -283,9 +276,7 @@ function ending(
 		onRunEnd: async (end, api, context) => {
 			if (!isMain(api.conversationId, objects)) return;
 			folder.clear();
-			const isQuiet = quiet.is;
-			quiet.is = false;
-			const reading = runEnded(end, api, questions, isQuiet, context);
+			const reading = runEnded(end, api, questions, quiet.call, context);
 			await turns.in("ended", async () => {
 				const run = await reading;
 				if (run === undefined) return;

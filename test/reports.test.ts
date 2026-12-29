@@ -422,6 +422,8 @@ describe("a report that needs nothing", () => {
 		const threads = await modelAnswering(world, [
 			script(`return await ${TOOLS}quiet({});`),
 			"The note is written.",
+			script(`return await ${TOOLS}quiet({});`),
+			"A title, too.",
 			"One more line.",
 		]);
 		const wait = callAnswer("bash", { command: "sleep 8" });
@@ -433,11 +435,41 @@ describe("a report that needs nothing", () => {
 		await saidIn(world, tea.session, (text) => text.includes("spawn"), "the coordinator at work");
 		await tellAs(tea, thread, "Write the note");
 		await answeredBy(thread);
-		const chat = await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the report");
-		assert.ok(chat.indexOf("assistant: Worked.") < chat.indexOf("The note is written."));
+		await tellAs(tea, thread, "Give it a title");
+		const chat = await saidIn(world, tea.session, (text) => text.includes("A title, too."), "both reports");
+		const at = ["assistant: Worked.", "The note is written.", "A title, too."].map((text) => chat.indexOf(text));
+		assert.deepEqual(
+			at,
+			at.toSorted((a, b) => a - b),
+		);
 		assert.doesNotMatch(chat, /assistant: Heard\./);
 		await tellAs(tea, thread, "Add a line");
 		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the next report");
+	});
+
+	it("doesn't undo a Stop of the coordinator, whatever waits for that", async () => {
+		const loud = await modelAnswering(world, ["The price list is done."]);
+		const threads = await quietly("The note is written.");
+		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
+		const waits = `return await tools.pi__subagents__tools__spawn({ name: 'helper', task: 'Help', model: ${JSON.stringify(slow)}, wait: true });`;
+		const tea = await coordinatorAnswering(world, [script(waits), "Heard."]);
+		const [first, second] = [
+			await newSession(world, tea.place, "Prices", { model: loud }),
+			await newSession(world, tea.place, "Green tea", { model: threads }),
+		];
+		await say(world, tea.session, "Work a while");
+		await saidIn(world, tea.session, (text) => text.includes("spawn"), "the coordinator at work");
+		await tellAs(tea, first, "Compare the prices");
+		await saidIn(world, first, (text) => text.includes("assistant: The price list is done."), "its answer");
+		await eventually(async () => (await pending(tea)) === 0, "the report handed over");
+		await tellAs(tea, second, "Write the note");
+		await answeredBy(second);
+		await steering(world, world.owner, tea.session, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
+		await sweeping();
+		await sleep(2_000, context);
+		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "the chat"), /assistant: Heard\./);
+		await say(world, tea.session, "Go on");
+		await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the report after that");
 	});
 
 	it("wakes the coordinator with what a person said there", async () => {

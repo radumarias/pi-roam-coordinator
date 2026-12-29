@@ -29,7 +29,7 @@ export const OwnChat = coordinatorPlugin.remote("own-chat", {
 	methods: {
 		/**
 		 * Places an input there like `SessionControl.send`, but starts no run: the agent reads it with its next one.
-		 * `false`, and nothing placed, while one is under way.
+		 * `false`, and nothing placed, while one is under way or something waits to start one.
 		 */
 		place: method(
 			obj({

@@ -339,20 +339,21 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise
 	const { store, coordinator, turns } = known;
 	await turns.in(`deliver:${coordinator}`, async () => {
 		const quiet = await root.get(QuietStore, {});
+		const held = new Set<SessionId>();
 		let after: string | undefined;
 		do {
 			const from = after === undefined ? {} : { after };
 			const page = await store.reports.ofCoordinator.page({ coordinator }, 20, root, from);
-			for (const [at, report] of page.items.entries()) {
+			for (const report of page.items) {
 				if (!(await isHome(await ownOf(known, root), root))) return;
 				const { session, run, outcome } = report;
-				// Before another of its thread's it goes like that one: in order, and read with it.
-				const isLast = !page.items.slice(at + 1).some((one) => one.session === session);
-				const isMarked = outcome === "answered" && (await quiet.is({ coordinator, session, run }, root));
-				const isQuiet = isMarked && isLast;
-				if (!(await send(known, report, isQuiet, root))) continue;
-				await store.delivered({ coordinator, session, run }, root);
-				if (isMarked) await quiet.drop({ coordinator, session, run }, root);
+				// In order: what a thread reported after one that waits, waits with it.
+				if (held.has(session)) continue;
+				const isQuiet = outcome === "answered" && (await quiet.is({ coordinator, session, run }, root));
+				if (await send(known, report, isQuiet, root)) {
+					await store.delivered({ coordinator, session, run }, root);
+					if (isQuiet) await quiet.drop({ coordinator, session, run }, root);
+				} else held.add(session);
 			}
 			after = page.next;
 		} while (after !== undefined);

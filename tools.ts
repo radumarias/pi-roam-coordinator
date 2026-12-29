@@ -186,8 +186,8 @@ function queue(coordinator: CoordinatorId) {
 	});
 }
 
-/** Has a thread say that its report needs nothing of the coordinator: `onQuiet` notes it for the run under way. */
-export function quietTool(onQuiet: () => void): HarnessTool {
+/** Has a thread say that its report needs nothing of the coordinator: that it was called is all of it (`run-end.ts`). */
+export function quietTool(): HarnessTool {
 	return defineTool({
 		name: toolName("quiet"),
 		description:
@@ -197,10 +197,7 @@ export function quietTool(onQuiet: () => void): HarnessTool {
 		parameters: obj({}),
 		structuredOutputSchema: obj({}),
 		scope: "main",
-		execute: async () => {
-			onQuiet();
-			return answered({});
-		},
+		execute: async () => answered({}),
 	});
 }
 

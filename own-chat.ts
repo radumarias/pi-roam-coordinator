@@ -3,9 +3,7 @@
 
 import { epochNow, type FacetHost, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { type DrawnEntry, inputDraft } from "@earendil-works/pi-roam/v1/harness";
-import { ReportEntry } from "./contract.ts";
 import { OwnChat } from "./own.ts";
-import { authorNamed } from "./plugin.ts";
 import { mainIn, serverOnly } from "./thread-messages.ts";
 
 /** Serves `OwnChat` on a session's worker `host`. */
@@ -15,13 +13,12 @@ export function serveOwnChat(host: FacetHost<PiRoamPrincipal>): void {
 		(_params, _principal, _admitted, self) => {
 			const find = mainIn(self);
 			return {
-				place: async ({ name, text, data, requestId }, ctx) => {
+				place: async ({ text, author, entry: drawn, requestId }, ctx) => {
 					const { open, main } = await find(ctx);
 					await open.ready(ctx);
 					if (open.closing) throw invalid("args", "coordinator: this session's work ended");
-					// Cast: a `ReportData`, which came as JSON.
-					const drawn = { kind: ReportEntry.kind, data: data as DrawnEntry["data"] };
-					const { content, entry } = inputDraft(authorNamed(name), text, [], drawn);
+					// Cast: its data came as JSON.
+					const { content, entry } = inputDraft(author, text, [], drawn as DrawnEntry);
 					const message = { role: "user", content, timestamp: epochNow() } as const;
 					await main.submit({ type: "write", requestId, entry: { ...entry, model: [message] } }, ctx);
 					return null;

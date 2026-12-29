@@ -9,8 +9,7 @@ import {
 	type FacetHost,
 	invalid,
 	type PiRoamPrincipal,
-	type Registry,
-	type RegistryValue,
+	type Self,
 	until,
 } from "@earendil-works/pi-roam/v1";
 import { conversationId } from "@earendil-works/pi-roam/v1/harness";
@@ -60,11 +59,8 @@ const NOT_SERVER: Admission<never> = deny("coordinator: a session's conversation
 export const serverOnly = (_params: unknown, principal: PiRoamPrincipal) =>
 	constant(principal.kind === "server" ? SERVER : NOT_SERVER);
 
-/** What reads registries: a service while it is served. */
-type Registries = { registry<C, V>(registry: Registry<C, V>): RegistryValue<V> };
-
 /** Finds the session's main conversation and the harness it is in, once a worker that just started has them. */
-export function mainIn(self: Registries) {
+export function mainIn(self: Pick<Self<PiRoamPrincipal>, "registry">) {
 	const harness = self.registry(SessionHarness);
 	const settings = self.registry(SessionSettings);
 	return async (ctx: Context) => {

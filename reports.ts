@@ -30,7 +30,7 @@ import { ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
-import { authorNamed, coordinatorPlugin } from "./plugin.ts";
+import { coordinatorPlugin } from "./plugin.ts";
 import { QuietStore } from "./quiet-store.ts";
 import type { Question, Run, Said } from "./run.ts";
 import { scoped } from "./scope.ts";
@@ -232,7 +232,7 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 			const row = await wholeOf(store, { coordinator, session }, root);
 			const news = await told(run, row, root);
 			// First: it would be told loudly otherwise if this stopped in between.
-			if (isQuiet(run) && news.reports.some((one) => one.run === run.run))
+			if (needsNothing(run) && news.reports.some((one) => one.run === run.run))
 				await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
 			await store.record({ coordinator, session, ...news }, root);
 		});
@@ -245,7 +245,7 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 }
 
 /** Whether nothing is needed of the coordinator: a failure is for it, whatever the thread said before. */
-const isQuiet = ({ quiet, outcome }: Run) => quiet === true && outcome === "answered";
+const needsNothing = ({ quiet, outcome }: Run) => quiet === true && outcome === "answered";
 
 /** The most questions kept of a thread until their end is seen. */
 const QUESTIONS_KEPT = 20;
@@ -340,14 +340,23 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise
 			const page = await store.reports.ofCoordinator.page({ coordinator }, 20, root, from);
 			for (const report of page.items) {
 				if (!(await isHome(await ownOf(known, root), root))) return;
-				if (!(await send(known, report, root))) continue;
-				const { session, run } = report;
+				const { session, run, outcome } = report;
+				const isQuiet = outcome === "answered" && (await quiet.is({ coordinator, session, run }, root));
+				if (!(await send(known, report, isQuiet, root))) continue;
 				await store.delivered({ coordinator, session, run }, root);
-				await quiet.drop({ coordinator, session, run }, root);
+				if (isQuiet) await quiet.drop({ coordinator, session, run }, root);
 			}
 			after = page.next;
 		} while (after !== undefined);
 	});
+}
+
+/**
+ * The plugin as who speaks, under the name its card shows: a report's thread, else the coordinator. Roam keeps a
+ * plugin's messages through a Stop, unlike another session's, which it drops on the way.
+ */
+export function authorNamed(name: string) {
+	return { kind: "plugin", plugin: coordinatorPlugin.name, name } as const;
 }
 
 /**
@@ -361,8 +370,11 @@ async function deliverable(known: Known, session: SessionId, root: Ctx<PiRoamPri
 	return { chat: own.session, name: at.name };
 }
 
-/** Puts a thread's report before the coordinator, once per run; `false` while it can't go (see `deliverable`). */
-async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+/**
+ * Puts a thread's report before the coordinator, once per run, a `quiet` one without waking it; `false` while it can't
+ * go (see `deliverable`).
+ */
+async function send(known: Known, report: StoredReport, quiet: boolean, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
 	const { session, run, outcome, text, said } = report;
 	// Before anything is started for it.
 	const before = await deliverable(known, session, root);
@@ -373,24 +385,13 @@ async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipa
 	await control.answer({}, root);
 	const now = await deliverable(known, session, root);
 	if (now?.chat !== before.chat) return false;
-	const { coordinator } = known;
-	const quiet = await (await root.get(QuietStore, {})).is({ coordinator, session, run }, root);
-	const data = { thread: session, outcome, text, made, ...(quiet ? { quiet } : {}) };
-	const words = reportText({ thread: session, name: now.name, outcome, text, said, made, quiet });
-	const requestId = `coordinator:report:${session}:${run}`;
-	if (quiet) {
-		const chat = await root.get(OwnChat, { session: now.chat });
-		await chat.place({ name: now.name, text: words, data, requestId }, root);
-	} else
-		await control.send(
-			{
-				text: words,
-				entry: { kind: ReportEntry.kind, data },
-				author: authorNamed(now.name),
-				requestId,
-				whenBusy: "followUp",
-			},
-			root,
-		);
+	const input = {
+		text: reportText({ thread: session, name: now.name, outcome, text, said, made, quiet }),
+		entry: { kind: ReportEntry.kind, data: { thread: session, outcome, text, made, quiet } },
+		author: authorNamed(now.name),
+		requestId: `coordinator:report:${session}:${run}`,
+	};
+	if (quiet) await (await root.get(OwnChat, { session: now.chat })).place(input, root);
+	else await control.send({ ...input, whenBusy: "followUp" }, root);
 	return true;
 }

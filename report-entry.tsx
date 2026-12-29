@@ -34,7 +34,7 @@ export function ReportBody({ entry }: EntryRendererProps<ReportData>) {
 				<a className={open ? undefined : styles.clamped} href={href}>
 					{open ? t("openThread") : line === "" ? t("reportEmpty") : line}
 				</a>
-				{quiet === true ? <span className={styles.quiet}>{t("reportQuiet")}</span> : null}
+				{quiet === true ? <span className={styles.needsNothing}>{t("reportQuiet")}</span> : null}
 				{more ? (
 					<Collapsible.Trigger aria-label={t(open ? "reportLess" : "reportMore")} className={styles.fold}>
 						{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}

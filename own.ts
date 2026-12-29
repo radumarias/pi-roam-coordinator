@@ -2,6 +2,7 @@
 // history when the coordinator asks to read it. And what the coordinator's own worker takes from the server (`OwnChat`).
 
 import { method, nul, obj, Session, SessionId, str, unknown } from "@earendil-works/pi-roam/v1";
+import { InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { EntryText, MessagesFrom, TextFrom, ThreadWords } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 
@@ -26,10 +27,15 @@ export const OwnChat = coordinatorPlugin.remote("own-chat", {
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
 	methods: {
-		/**
-		 * Puts a report (`data`: a `ReportData`) of the thread `name` there without starting a run, once per `requestId`:
-		 * the agent reads `text` with the next one.
-		 */
-		place: method(obj({ name: str(), text: str(), data: unknown(), requestId: str() }), nul()),
+		/** Places an input there like `SessionControl.send`, but starts no run: the agent reads it with its next one. */
+		place: method(
+			obj({
+				text: str(),
+				author: InputAuthor,
+				entry: obj({ kind: str(), data: unknown() }),
+				requestId: str(),
+			}),
+			nul(),
+		),
 	},
 });

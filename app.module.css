@@ -389,7 +389,7 @@ a.goal:hover {
 }
 
 /* Why the coordinator says nothing to it. */
-.quiet {
+.needsNothing {
 	flex: none;
 	color: var(--semantic-color-text-secondary);
 }

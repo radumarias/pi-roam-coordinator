@@ -30,6 +30,9 @@ it("keeps which reports need nothing until they are delivered or their Coordinat
 		assert.equal(await store.is({ ...one, session: ids.session("t2") }, context), false);
 		await store.drop(one, context);
 		assert.deepEqual(await are(), [false, true, true]);
+		await store.forget({ session: one.session }, context);
+		assert.deepEqual(await are(), [false, false, false]);
+		for (const each of others) await store.mark(each, context);
 		await store.clear({ coordinator: one.coordinator }, context);
 		assert.deepEqual(await are(), [false, false, true]);
 		await close();

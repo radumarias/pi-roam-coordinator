@@ -106,6 +106,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(QueueStore, {})).forget({ thread: session }, ctx);
 		await (await ctx.get(PullStore, {})).forget({ session }, ctx);
 		await (await ctx.get(FollowStore, {})).forget({ session }, ctx);
+		await (await ctx.get(QuietStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });

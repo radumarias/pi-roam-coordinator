@@ -146,7 +146,8 @@ export function ghOn(
 	if (isGitHubs(host)) return run;
 	return async (argv, cwd) => {
 		const known = await run(["gh", "auth", "status", "--hostname", host], cwd);
-		if (known.code === 0) return run(argv, cwd);
+		// It names the server before what it finds of each account there; one that is of no use fails that, too.
+		if (`${known.err}\n${known.out}`.split("\n").some((line) => line.trim() === host)) return run(argv, cwd);
 		return known.code === -1 || known.code === 127 ? known : { ...known, code: SIGNED_OUT };
 	};
 }

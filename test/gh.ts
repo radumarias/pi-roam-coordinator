@@ -20,8 +20,10 @@ appendFileSync(${JSON.stringify(ASKED)}, JSON.stringify(process.argv.slice(2).fi
 const { signedOut, signedInAt, unreadable, renamed, fails, waitsFor, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
 if (signedOut) { console.error("To get started with GitHub CLI, please run:  gh auth login"); process.exit(4); }
 if (process.argv[2] === "auth") {
-	if (signedInAt.includes(process.argv.at(-1))) process.exit(0);
-	console.error("You are not logged into any accounts on " + process.argv.at(-1));
+	const host = process.argv.at(-1);
+	// As where a second account's sign-in there ran out, or the server doesn't answer now.
+	const known = host + "\\n  X Failed to log in to " + host + " account ann";
+	console.error(signedInAt.includes(host) ? known : "You are not logged into any accounts on " + host);
 	process.exit(1);
 }
 const nowNamed = (name) => renamed[name] ?? name;
@@ -69,7 +71,7 @@ export function ghAnswers(
 		waitsFor = "",
 	}: {
 		readonly signedOut?: boolean;
-		/** The servers of GitHub's kind someone signed in to, besides its own. */
+		/** The servers of GitHub's kind someone signed in to, besides its own; `gh` finds fault with one account there. */
 		readonly signedInAt?: readonly string[];
 		readonly unreadable?: readonly string[];
 		/** What GitHub calls a project by now, by a name it had. */

@@ -10,7 +10,7 @@ import {
 	asksJobLog,
 	asksLog,
 	asksMay,
-	asksThreads,
+	asksWords,
 	checksIn,
 	checksSaid,
 	detailsIn,
@@ -33,7 +33,7 @@ const run = (over: object = {}) => ({
 	startedAt: "2026-12-02T11:50:00Z",
 	completedAt: "2026-12-02T11:59:00Z",
 	detailsUrl: "https://github.com/ann/tea/actions/runs/1/job/7",
-	checkSuite: { app: { slug: "github-actions" }, workflowRun: { event: "push", workflow: { name: "CI" } } },
+	checkSuite: { id: "s0", app: { slug: "github-actions" }, workflowRun: { event: "push", workflow: { name: "CI" } } },
 	commit: COMMIT,
 	...over,
 });
@@ -68,26 +68,23 @@ const onLine = (path: string, line: number | null, body: string, over: object = 
 	line,
 });
 const lines = (all: readonly object[]) => all.map((one) => `${JSON.stringify(one)}\n`).join("");
+type Nodes = { readonly nodes: readonly object[] };
 const answer = (over: object = {}) =>
-	JSON.stringify({
-		baseRefName: "main",
-		headRefOid: COMMIT,
-		mergeable: "MERGEABLE",
-		comments: { nodes: [] },
-		reviews: { nodes: [] },
-		...over,
-	});
-const read = (over: object = {}, threads: readonly object[] = []) => detailsIn(answer(over), lines(threads))!;
+	JSON.stringify({ baseRefName: "main", headRefOid: COMMIT, mergeable: "MERGEABLE", ...over });
+const read = (
+	{ comments, reviews, ...over }: { readonly comments?: Nodes; readonly reviews?: Nodes; readonly mergeable?: string },
+	threads: readonly object[] = [],
+) => detailsIn(answer(over), lines([...(comments?.nodes ?? []), ...(reviews?.nodes ?? []), ...threads]))!;
 const whose = (remarks: readonly Remark[]) => Object.fromEntries(remarks.map(({ text, may }) => [text, may]));
 
 it("asks about one pull request, where it is, and for what one of its checks says", () => {
 	const at = placeOf("github.com", URL)!;
-	for (const argv of [asksDetails(at), asksThreads(at), asksChecks(at)]) {
+	for (const argv of [asksDetails(at), ...asksWords(at), asksChecks(at)]) {
 		assert.deepEqual(argv.slice(0, 5), ["gh", "api", "graphql", "--hostname", "github.com"]);
 		for (const part of ["owner=ann", "name=tea", "number=12"]) assert.ok(argv.includes(part), part);
 	}
 	// All pages of them: a large project has hundreds.
-	for (const argv of [asksThreads(at), asksChecks(at)]) assert.ok(argv.includes("--paginate"));
+	for (const argv of [...asksWords(at), asksChecks(at)]) assert.ok(argv.includes("--paginate"));
 	assert.equal(placeOf("github.com", "https://github.com/ann/tea"), undefined);
 	assert.equal(placeOf("github.com", "https://github.com/--x/tea/pull/1"), undefined);
 	const log = ["gh", "run", "view", "--job", "7", "--repo", "github.com/ann/tea", "--log-failed"];
@@ -145,6 +142,10 @@ describe("the checks", () => {
 		const skipped = run({ name: "skipped", conclusion: "SKIPPED" });
 		assert.equal(checks(fine, skipped, status({ state: "SUCCESS" })).passes, true);
 		assert.equal(checks(fine, run({ name: "old", conclusion: "CANCELLED" })).passes, false);
+		// One that waits for a person says nothing of the code.
+		const asks = run({ name: "asks", status: "WAITING", conclusion: null });
+		assert.equal(checks(fine, asks, run({ name: "asks 2", conclusion: "ACTION_REQUIRED" })).passes, true);
+		assert.equal(checks(asks).passes, false);
 		assert.equal(checks(fine).isLong, false);
 		assert.equal(checks(run({ conclusion: "SUCCESS", completedAt: "2026-12-02T11:30:00Z" })).isLong, true);
 		assert.equal(checks(fine, run({ name: "slow", status: "QUEUED", conclusion: null })).passes, false);
@@ -152,12 +153,21 @@ describe("the checks", () => {
 	});
 
 	it("count by their newest run on the commit alone", () => {
-		const again = run({ databaseId: 9, conclusion: "SUCCESS", startedAt: "2026-12-02T11:55:00Z" });
+		const again = run({
+			databaseId: 9,
+			conclusion: "SUCCESS",
+			startedAt: "2026-12-02T11:55:00Z",
+			checkSuite: { ...run().checkSuite, id: "s9" },
+		});
 		for (const both of [
 			[run(), again],
 			[again, run()],
 		])
 			assert.deepEqual([checks(...both).failed, checks(...both).passes], [[], true]);
+		// As are two of one run that have the same name.
+		const suite = { id: "s1", app: { slug: "github-actions" } };
+		const [linux, windows] = [run({ checkSuite: suite }), { ...again, checkSuite: suite }];
+		assert.deepEqual([checks(linux, windows).failed.length, checks(linux, windows).passes], [1, false]);
 		// Of the same name in another workflow it is another one.
 		const other = run({
 			checkSuite: { app: { slug: "github-actions" }, workflowRun: { event: "push", workflow: { name: "X" } } },
@@ -275,7 +285,7 @@ describe("the words", () => {
 		assert.equal(detailsIn("", ""), undefined);
 		assert.equal(detailsIn("{", ""), undefined);
 		assert.equal(detailsIn("null", ""), undefined);
-		assert.equal(detailsIn(answer({ comments: { nodes: [{ body: 3 }] } }), ""), undefined);
+		assert.equal(detailsIn(answer(), lines([comment("Fine"), { body: 3 }])), undefined);
 		assert.equal(detailsIn(answer(), "{}\n"), undefined);
 	});
 });

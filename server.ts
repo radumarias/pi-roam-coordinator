@@ -53,6 +53,7 @@ import {
 	type ThreadPull,
 } from "./contract.ts";
 import { FollowStore, serveFollowStore, standsAt } from "./follow-store.ts";
+import { followsSet } from "./following.ts";
 import { messages } from "./messages.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -348,6 +349,7 @@ export default defineFacet((host, self) => {
 				{ coordinator, place: workspace, goal: input.goal ?? "", limit: FIRST_LIMIT },
 				ctx,
 			);
+			await followsSet(coordinator, ctx);
 		},
 		/** Its session, made once: safe to repeat after a stop between the make and its record. */
 		made: async ({ thing: coordinator }, ctx) =>

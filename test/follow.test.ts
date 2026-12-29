@@ -144,11 +144,18 @@ describe("what is news", () => {
 		}
 		remarks.push(own("more"));
 		const over = newsIn(kept, found("c1", { remarks }), { during });
-		assert.deepEqual([over.news, over.isStuck], [undefined, true]);
+		assert.deepEqual([over.news, over.after.tries], [undefined, TRIES]);
 		// A person writes with the same sign-in, at another time.
 		const person = { ...remark("person", "No, two", "2026-12-02T11:00:00Z"), isMine: true };
 		const { news, after } = newsIn(over.after, found("c1", { remarks: [...remarks, person] }), { during });
-		assert.deepEqual([news?.remarks.length, after.tries], [2, 0]);
+		assert.deepEqual([news?.remarks.length, after.tries], [1, 0]);
+		// Nor do they keep it from beginning anew once all is well.
+		assert.equal(newsIn(over.after, found("c2", { remarks }), { during }).after.tries, 0);
+	});
+
+	it("keep no more in mind than is there", () => {
+		const { after } = newsIn(FIRST, found("c1", { remarks: [remark("1"), remark("2")] }));
+		assert.deepEqual(newsIn(after, found("c1", { remarks: [remark("2"), remark("3")] })).after.heard, ["2", "3"]);
 	});
 
 	it("are no words from before people switched it on", () => {

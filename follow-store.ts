@@ -35,7 +35,8 @@ const Waits = union([obj({ id: str(), told: Followed, words: str(), at: EpochMs 
 /**
  * What a thread was `told` of the pull request at `url`, and what `waits` for it. `looked`: how GitHub said it stood
  * when all of it was seen to, so the same is looked at once; `isStuck`: a person has to see to it; `others`: how many
- * comments there weren't passed on; `givenAt`: when it heard the last news.
+ * comments there weren't passed on; `givenAt`: when it heard the last news, `doneAt`: when it was
+ * done with that.
  */
 const Follow = {
 	session: SessionId,
@@ -47,6 +48,7 @@ const Follow = {
 	isStuck: bool(),
 	others: int(),
 	givenAt: EpochMs,
+	doneAt: EpochMs,
 };
 const StoredFollow = obj(Follow);
 
@@ -62,7 +64,7 @@ export function standsAt(
 	return { stuck: told.isStuck && !isOver(state), others: told.others };
 }
 
-/** Whether threads see to their pull requests by themselves, and since when, where it was off before. */
+/** Whether threads see to their pull requests by themselves, and since when. */
 const StoredFollowSettings = obj({ coordinator: CoordinatorId, follows: bool(), since: EpochMs });
 
 /** What is set where nothing is. */
@@ -86,6 +88,8 @@ export const FollowStore = coordinatorPlugin.local("follows", {
 		forget: method(obj({ session: str() }), nul()),
 		/** Thread `session` heard what waited for it under `id`, or isn't to, at `at`. */
 		given: method(obj({ session: str(), id: str(), at: EpochMs }), nul()),
+		/** How it is set, `at` being since when where nothing was: what is there already people saw to. */
+		begin: method(obj({ coordinator: CoordinatorId, at: EpochMs }), StoredFollowSettings),
 		/** Set at `at`. */
 		set: method(obj({ coordinator: CoordinatorId, follows: bool(), at: EpochMs }), nul()),
 		clear: method(Of, nul()),
@@ -161,18 +165,31 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const key = { session: session as SessionId };
 					const waits = (await tx.get(follows, key))?.waits;
-					if (waits?.id === id) tx.update(follows, key, { told: waits.told, waits: null, givenAt: at });
+					if (waits?.id === id)
+						tx.update(follows, key, { told: waits.told, waits: null, givenAt: at, doneAt: NO_TIME });
 					return null;
+				}, ctx),
+			begin: ({ coordinator, at }, ctx) =>
+				self.tx(async (tx) => {
+					const kept = await tx.get(settings, { coordinator });
+					if (kept !== undefined) return kept;
+					const fresh = { coordinator, follows: true, since: at };
+					tx.put(settings, fresh);
+					return fresh;
 				}, ctx),
 			set: ({ coordinator, follows: on, at }, ctx) =>
 				self.tx(async (tx) => {
-					const before = (await tx.get(settings, { coordinator })) ?? NO_FOLLOWS_SET;
-					const since = on && !before.follows ? at : before.since;
+					const before = await tx.get(settings, { coordinator });
+					const since = on && before?.follows !== true ? at : (before?.since ?? at);
 					tx.put(settings, { coordinator, follows: on, since });
 					// Whoever switches it off sees to it, and on again it starts anew.
 					if (!on)
 						for await (const { session, told } of tx.rows(follows, ofCoordinator({ coordinator })))
-							tx.update(follows, { session }, { isStuck: false, looked: "", told: { ...told, tries: 0 } });
+							tx.update(
+								follows,
+								{ session },
+								{ isStuck: false, looked: "", waits: null, told: { ...told, tries: 0 } },
+							);
 					return null;
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>

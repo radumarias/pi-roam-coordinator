@@ -4,17 +4,7 @@
 // Anyone may comment on a public repository, and a thread does as it is told: of each comment it is said whether its
 // author may push there, as far as the answer tells; for the others there is a question of its own (`asksMay`).
 
-import {
-	arr,
-	bool,
-	checkValue,
-	int,
-	oneOf,
-	openObject,
-	type Schema,
-	type Static,
-	str,
-} from "@earendil-works/pi-roam/v1";
+import { bool, checkValue, int, oneOf, openObject, type Schema, type Static, str } from "@earendil-works/pi-roam/v1";
 import type { Ran } from "./git.ts";
 import { graphql, maybe, OWN_MARK, type Repository, repositoryAt } from "./github.ts";
 
@@ -60,7 +50,7 @@ export type Details = {
 
 /**
  * A commit's checks, `any` where it has some: those that `failed`, none while others go on (`isHeldBack`) unless that
- * takes long; `passes`: all ended, and well; `fine`: the keys of those that did;
+ * takes long; `passes`: all ended well, or wait for a person; `fine`: the keys of those that did;
  * `isLong`: the last ended a while ago, so no more are to be expected.
  */
 export type Checks = {
@@ -75,9 +65,8 @@ export type Checks = {
 /** The checks of a commit nothing is known of. */
 export const UNKNOWN: Checks = { failed: [], isHeldBack: false, passes: false, any: true, fine: [], isLong: false };
 
-/** How much of a comment is read, which is more than is passed on, and how many of the newest that are about no line. */
+/** How much of a comment is read, which is more than is passed on. */
 const BODY_MAX = 4_100;
-const WORDS_MAX = 60;
 
 const PAGE = /^(https:\/\/[^/]+\/[^/]+\/[^/]+)\/pull\/(\d+)$/;
 
@@ -97,20 +86,19 @@ const pullRequest = (given: string, asked: string) => `query($owner: String!, $n
     ${asked}
   } }
 }`;
-const DETAILS = pullRequest(
-	"",
-	`baseRefName headRefOid mergeable
-    comments(last: ${WORDS_MAX}) { nodes { ${WORDS} } }
-    reviews(last: ${WORDS_MAX}) { nodes { authorCanPushToRepository ${WORDS} } }`,
-);
-const THREADS = pullRequest(
-	", $endCursor: String",
-	`reviewThreads(first: 100, after: $endCursor) {
-      pageInfo { hasNextPage endCursor }
-      nodes { isResolved path line comments(last: 20) { nodes {
-        pullRequestReview { authorCanPushToRepository } ${WORDS}
-      } } }
-    }`,
+const DETAILS = pullRequest("", "baseRefName headRefOid mergeable");
+/** What `of` a pull request, a page of `nodes` at a time. */
+const paged = (of: string, nodes: string) =>
+	pullRequest(
+		", $endCursor: String",
+		`${of}(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { ${nodes} } }`,
+	);
+const COMMENTS = paged("comments", WORDS);
+const REVIEWS = paged("reviews", `authorCanPushToRepository ${WORDS}`);
+const THREADS = paged(
+	"reviewThreads",
+	`isResolved path line
+      comments(last: 20) { nodes { pullRequestReview { authorCanPushToRepository } ${WORDS} } }`,
 );
 const CHECKS = pullRequest(
 	", $endCursor: String",
@@ -120,7 +108,7 @@ const CHECKS = pullRequest(
         __typename
         ... on CheckRun {
           name databaseId status conclusion startedAt completedAt detailsUrl
-          checkSuite { app { slug } workflowRun { event workflow { name } } }
+          checkSuite { id app { slug } workflowRun { event workflow { name } } }
         }
         ... on StatusContext { context state description targetUrl createdAt }
       }
@@ -135,24 +123,29 @@ function asks(query: string, { host, owner, name, number }: Place): readonly str
 
 const PULL = ".data.repository.pullRequest";
 
+/** The command that asks about a pull request, without its checks and what was written there. */
+export const asksDetails = (place: Place) => [...asks(DETAILS, place), "--jq", `${PULL} | tojson`];
+
 /** Cuts a comment, as tables of programs are long, and says first whether a thread wrote it. */
 const CUT = `(.isOwn = (.body | contains(${JSON.stringify(OWN_MARK)})) | .body |= .[0:${BODY_MAX}])`;
 
-/** The command that asks about a pull request, its checks and what was said of its lines left out. */
-export const asksDetails = (place: Place) => [
-	...asks(DETAILS, place),
-	"--jq",
-	`${PULL} | .comments.nodes[] |= ${CUT} | .reviews.nodes[] |= ${CUT} | tojson`,
-];
+/** Those of a pull request's lines that are open still, each with the line. */
+const OPEN = "reviewThreads.nodes[] | select(.isResolved | not) | { path, line } as $at | .comments.nodes[] | . + $at";
 
-/** The command that asks for what was said of a pull request's lines and is open still: a comment a line, all pages. */
-export const asksThreads = (place: Place) => [
-	...asks(THREADS, place),
-	"--paginate",
-	"--jq",
-	`${PULL}.reviewThreads.nodes[] | select(.isResolved | not) | { path, line } as $at | ` +
-		`.comments.nodes[] | ${CUT} + $at | tojson`,
-];
+/** The commands that ask for all that was written there, a comment a line: to it, in reviews and of its lines. */
+export function asksWords(place: Place): readonly (readonly string[])[] {
+	const all = [
+		[COMMENTS, "comments.nodes[]"],
+		[REVIEWS, "reviews.nodes[]"],
+		[THREADS, OPEN],
+	] as const;
+	return all.map(([query, each]) => [
+		...asks(query, place),
+		"--paginate",
+		"--jq",
+		`${PULL}.${each} | ${CUT} | tojson`,
+	]);
+}
 
 /** Each check as a line, with the commit it is of. */
 const EACH_CHECK =
@@ -207,17 +200,15 @@ const WORD = {
 	isOwn: bool(),
 	publishedAt: maybe(str()),
 	url: str(),
+	path: maybe(str()),
+	line: maybe(int()),
 };
 const Words = openObject(WORD);
-const OnLine = openObject({ ...WORD, path: str(), line: maybe(int()) });
 type Words = Static<typeof Words>;
-const AllWords = openObject({ nodes: arr(Words) });
 const Answer = openObject({
 	baseRefName: str(),
 	headRefOid: str(),
 	mergeable: str(),
-	comments: AllWords,
-	reviews: AllWords,
 });
 const Workflow = openObject({ event: maybe(str()), workflow: maybe(openObject({ name: str() })) });
 const Context = openObject({
@@ -230,7 +221,9 @@ const Context = openObject({
 	startedAt: maybe(str()),
 	completedAt: maybe(str()),
 	detailsUrl: maybe(str()),
-	checkSuite: maybe(openObject({ app: maybe(openObject({ slug: str() })), workflowRun: maybe(Workflow) })),
+	checkSuite: maybe(
+		openObject({ id: maybe(str()), app: maybe(openObject({ slug: str() })), workflowRun: maybe(Workflow) }),
+	),
 	context: maybe(str()),
 	state: maybe(str()),
 	description: maybe(str()),
@@ -257,16 +250,12 @@ function linesAs<S extends Schema>(schema: S, out: string): readonly Static<S>[]
 	return all.length === lines.length ? all : undefined;
 }
 
-/** What GitHub answered `asksDetails` and `asksThreads`; nothing where that isn't all there. */
-export function detailsIn(out: string, threads: string): Details | undefined {
+/** What GitHub answered `asksDetails`, and all that `asksWords` gave; nothing where that isn't all there. */
+export function detailsIn(out: string, words: string): Details | undefined {
 	const pull = readAs(Answer, out);
-	const onLines = linesAs(OnLine, threads);
-	if (pull === undefined || onLines === undefined) return undefined;
-	const { comments, reviews, headRefOid: commit, baseRefName: base, mergeable } = pull;
-	const all = [
-		...[...comments.nodes, ...reviews.nodes].map((one) => ({ ...one, where: "" })),
-		...onLines.map(({ path, line, ...one }) => ({ ...one, where: line ? `${path}:${line}` : path })),
-	];
+	const all = linesAs(Words, words);
+	if (pull === undefined || all === undefined) return undefined;
+	const { headRefOid: commit, baseRefName: base, mergeable } = pull;
 	// Said of reviews alone, it holds for what else they wrote.
 	const pushers = new Map<string, boolean>();
 	for (const { author, authorCanPushToRepository, pullRequestReview } of all) {
@@ -283,7 +272,7 @@ export function detailsIn(out: string, threads: string): Details | undefined {
 			by: one.author?.login ?? "someone",
 			at: one.publishedAt ?? "",
 			text: one.body.trim(),
-			where: one.where,
+			where: !one.path ? "" : one.line ? `${one.path}:${one.line}` : one.path,
 			url: one.url,
 			may: mayPush(one, pushers),
 			isMine: one.viewerDidAuthor === true,
@@ -325,7 +314,7 @@ export function checksIn(out: string, commit: string, now: number): Checks | und
 	const first = Math.min(...failed.map(endOf));
 	const isLong = any && !newest.some(isUnderWay) && now - Math.max(...newest.map(endOf)) >= WAITS_MS;
 	const isHeldBack = failed.length > 0 && newest.some(isUnderWay) && now - first < WAITS_MS;
-	const passes = any && fine.length === newest.length;
+	const passes = fine.length > 0 && newest.every((one) => isFine(one) || waitsForPerson(one));
 	return { failed: isHeldBack ? [] : failed.map(checkOf), isHeldBack, passes, any, fine, isLong };
 }
 
@@ -335,17 +324,15 @@ function keyOf({ __typename: kind, name, context, checkSuite }: Context): string
 	return JSON.stringify([kind, name ?? context, app?.slug, run?.workflow?.name, run?.event]);
 }
 
-/** The newest of each check: GitHub lists older runs on a commit, too. */
+/** The newest run of each check: GitHub lists older ones on a commit, too. One run may have several of one name. */
 function newestOf(all: readonly Context[]): readonly Context[] {
-	const newest = new Map<string, Context>();
 	// One that didn't begin yet is the newest.
 	const at = ({ startedAt, createdAt }: Context) => startedAt ?? createdAt ?? "9";
-	for (const one of all) {
-		const key = keyOf(one);
-		const other = newest.get(key);
-		if (other === undefined || at(one) >= at(other)) newest.set(key, one);
-	}
-	return [...newest.values()];
+	return [...Map.groupBy(all, keyOf).values()].flatMap((some) => {
+		const newest = some.reduce((one, other) => (at(other) >= at(one) ? other : one));
+		const run = newest.checkSuite?.id;
+		return run ? some.filter(({ checkSuite }) => checkSuite?.id === run) : [newest];
+	});
 }
 
 /** How a check stands: a status says so in one word, a run in one once it ended. */
@@ -358,6 +345,9 @@ const hasFailed = (one: Context) => ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", 
 /** Whether a check is still to end by itself. */
 const isUnderWay = (one: Context) =>
 	["QUEUED", "IN_PROGRESS", "PENDING", "REQUESTED", "EXPECTED"].includes(wordOf(one));
+
+/** Whether a check waits for a person to let it go on. */
+const waitsForPerson = (one: Context) => ["WAITING", "ACTION_REQUIRED"].includes(wordOf(one));
 
 const isFine = (one: Context) => ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(wordOf(one));
 

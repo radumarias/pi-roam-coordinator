@@ -9,7 +9,7 @@ import type { MachineKeep } from "@earendil-works/pi-roam/v1/server/environments
 import type { Bell } from "./bell.ts";
 import { type CoordinatorId, isOver } from "./contract.ts";
 import { CHECKS_MAX, FIRST, followText, logEnd, type News, newsIn, type Passed } from "./follow.ts";
-import { FollowStore, NO_FOLLOWS_SET } from "./follow-store.ts";
+import { FollowStore } from "./follow-store.ts";
 import type { Run } from "./git.ts";
 import type { Found } from "./github.ts";
 import {
@@ -19,7 +19,7 @@ import {
 	asksJobLog,
 	asksLog,
 	asksMay,
-	asksThreads,
+	asksWords,
 	checksSaid,
 	detailsIn,
 	mayIn,
@@ -41,6 +41,9 @@ type Root = Ctx<PiRoamPrincipal>;
 /** How long one question may take, in seconds: a job's log may be long. */
 const ASK_SECONDS = 120;
 
+/** How much of an answer is kept: all that was written at a large pull request. */
+const SAID_MAX = 20_000_000;
+
 /** Of how many people it is asked at once whether they may push. */
 const PEOPLE_AT_ONCE = 10;
 
@@ -60,8 +63,7 @@ export type Open = Pick<Found, "url" | "number" | "stands"> &
 
 /** Whether a Coordinator's threads see to their pull requests by themselves, and since when. */
 export async function followsSet(coordinator: CoordinatorId, root: Root) {
-	const { settings } = await root.get(FollowStore, {});
-	return (await settings.one.page({ coordinator }, 1, root)).items[0] ?? NO_FOLLOWS_SET;
+	return (await root.get(FollowStore, {})).begin({ coordinator, at: epochNow() }, root);
 }
 
 /** Has the thread of `open` hear what is news to it there, unless it can't now (see the file's head). */
@@ -76,19 +78,23 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 	if (!(await settles(rests, root))) return;
 	const at = await reached(keep(), open.place, open.machine, root);
 	if (at === undefined) return;
-	const gh = ghOn(at, open.host, root, ASK_SECONDS);
+	const gh = ghOn(at, open.host, root, ASK_SECONDS, {}, SAID_MAX);
 	const ask: Asks = async (argv) => gh(argv, at.home);
 	const follows = await root.get(FollowStore, {});
 	const kept = await follows.one({ session }, root);
 	// Its repository may be called something else now: the comments are the same.
 	const told = kept === null ? FIRST : kept.url === url ? kept.told : { ...FIRST, heard: kept.told.heard };
+	const asked = epochNow();
 	const { others, ...looked } = await lookedAt(ask, pull, told.heard);
 	const { since } = await followsSet(coordinator, root);
 	const ended = (await rowsOf(known, [session], root)).get(session)?.touchedAt ?? NO_TIME;
-	const during = kept === null ? undefined : { from: kept.givenAt, to: ended };
-	const { news, after, isStuck, isOpen } = newsIn(told, looked, during === undefined ? { since } : { since, during });
+	const { givenAt, doneAt: done } = kept ?? { givenAt: NO_TIME, doneAt: NO_TIME };
+	// The first run to end since it heard the last news.
+	const doneAt = done === NO_TIME && ended > givenAt && givenAt !== NO_TIME ? ended : done;
+	const during = doneAt === NO_TIME ? {} : { during: { from: givenAt, to: doneAt } };
+	const { news, after, isStuck, isOpen } = newsIn(told, looked, { since, ...during });
 	const waits = kept?.waits ?? null;
-	const words = news === undefined ? "" : wordsOf(news);
+	const words = news === undefined ? "" : wordsOf(url, news);
 	const isThere = waits !== null && (await queue.text({ id: waits.id }, root)) !== "";
 	const isSaid = isThere && waits.words === words && JSON.stringify(waits.told) === JSON.stringify(after);
 	// Moved to another coordinated workspace, what waits is in the old one's queue.
@@ -100,33 +106,28 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 		// It may have heard what waited meanwhile, and people may have switched this off.
 		const isAsBefore = (await follows.one({ session }, root))?.waits?.id === waits?.id;
 		if (now.working.has(session) || !isAsBefore || !(await followsSet(coordinator, root)).follows) return;
-		const row = { coordinator, session, url, isStuck, others, givenAt: kept?.givenAt ?? NO_TIME };
+		const row = { coordinator, session, url, isStuck, others, givenAt, doneAt };
 		// What it can't hear now, what waits, and what isn't all known yet is looked at again however it stands then.
 		const again = { ...row, looked: "" };
-		if (news !== undefined && !mayHear(now, session)) return follows.keep({ ...again, told, waits }, root);
-		// In place of what it said, unless that was sent already or is elsewhere.
-		const put = (id: string) => queue.put({ id, coordinator, thread: session, ...toHear(text) }, root);
 		const isIts = isThere && kept?.coordinator === coordinator;
-		let id = isIts ? waits.id : newsId();
 		if (isThere && !isIts) await queue.remove({ id: waits.id, coordinator: kept!.coordinator }, root);
 		if (news === undefined) {
-			if (isIts) await queue.remove({ id, coordinator }, root);
+			if (isIts) await queue.remove({ id: waits.id, coordinator }, root);
 			return follows.keep({ ...row, told: after, waits: null, looked: isOpen ? "" : stands }, root);
 		}
-		if (text !== "" && !(await put(id))) {
-			await queue.remove({ id, coordinator }, root);
-			id = newsId();
-			await put(id);
-		}
+		if (!mayHear(now, session)) return follows.keep({ ...again, told, waits: isIts ? waits : null }, root);
+		// In place of what it said. One that was sent is seen to by who sent it.
+		const id = isIts ? waits.id : newsId();
+		if (text !== "" && !(await queue.put({ id, coordinator, thread: session, ...toHear(text) }, root))) return;
 		next.ring();
-		return follows.keep({ ...again, told, waits: { id, told: after, words, at: epochNow() } }, root);
+		return follows.keep({ ...again, told, waits: { id, told: after, words, at: asked } }, root);
 	});
 }
 
-/** What tells news from other news about the same: what was written, which its author may change. */
-const wordsOf = ({ remarks }: News) =>
+/** What tells news from other news about the same: what was written, which its author may change, and where it goes. */
+const wordsOf = (url: string, { base, remarks }: News) =>
 	createHash("sha256")
-		.update(JSON.stringify(remarks.map(({ text }) => text)))
+		.update(JSON.stringify([url, base, remarks.map(({ text }) => text)]))
 		.digest("hex");
 
 /** Whether news that waited under `id` may still be told to `thread`: it, its pull request and the settings may have changed. */
@@ -150,8 +151,9 @@ type Asks = (argv: readonly string[]) => ReturnType<Run>;
 
 /** A pull request in detail, the comments by who may push alone and how many `others` there are; `heard`: known by id. */
 async function lookedAt(ask: Asks, pull: Place, heard: readonly string[]) {
-	const [said, threads] = await Promise.all([ask(asksDetails(pull)), ask(asksThreads(pull))]);
-	const details = said.code === 0 && threads.code === 0 ? detailsIn(said.out, threads.out) : undefined;
+	const [said, ...words] = await Promise.all([asksDetails(pull), ...asksWords(pull)].map(ask));
+	const isAll = [said!, ...words].every(({ code }) => code === 0);
+	const details = isAll ? detailsIn(said!.out, words.map(({ out }) => out).join("\n")) : undefined;
 	const checks = details && checksSaid(await ask(asksChecks(pull)), details.commit, Date.now());
 	const isPassed = details && (await passing(ask, pull, details.remarks, new Set(heard)));
 	// Nothing is lost: it is asked again.

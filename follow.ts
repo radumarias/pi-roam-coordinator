@@ -11,10 +11,9 @@ import { cut } from "./words.ts";
 /** How many times in a row a thread is told of checks that fail or conflicts, before a person has to see to it. */
 export const TRIES = 3;
 
-/** How many comments a thread is told at once, how much of each, and how many it is known to have heard. */
+/** How many comments a thread is told at once, and how much of each. */
 const REMARKS_MAX = 20;
 const REMARK_MAX = 4_000;
-const HEARD_MAX = 1_000;
 
 /** How many checks a thread is told of with why, and how much of that. */
 export const CHECKS_MAX = 5;
@@ -29,7 +28,7 @@ export type Found = Omit<Details, "remarks"> & Checks & { readonly remarks: read
 /**
  * What a thread was told of its pull request: on `commit` the last time, the keys of the checks that `failed` on it and
  * whether there was a `conflict`; `broken`: the keys of those told last on any, until they pass; `tries` on how many commits in a row, without all being well in between; `heard`: the
- * ids of the comments.
+ * ids of the comments that are there.
  */
 export const Followed = obj({
 	commit: str(),
@@ -76,15 +75,19 @@ export function newsIn(before: Followed, found: Found, { since = 0, during }: Gi
 	// Checks begin a while after a push, some later than others: those that failed last must have passed, or be gone.
 	const isMended = found.isLong || before.broken.every((key) => found.fine.includes(key));
 	const seemsWell = found.merges && (found.passes || (!found.any && before.broken.length === 0));
+	const isTired = before.tries >= TRIES;
+	// Its own words are news a few times more; then they count as heard.
+	const isMuted = isEcho && isTired;
 	const isWell = seemsWell && isMended && !isEcho;
 	const tried = isWell || (some.length > 0 && !isEcho) ? 0 : before.tries;
 	const isSame = before.commit === commit;
 	const told = isSame ? before : FIRST;
 	const fresh = found.failed.filter(({ key }) => !told.failed.includes(key));
 	const clashes = found.isConflict && !told.conflict;
-	const isTry = isEcho || ((fresh.length > 0 || clashes) && !isSame);
-	const isStuck = isTry && tried >= TRIES;
-	const [failed, isConflict, remarks] = isStuck ? [[], false, []] : [fresh, clashes, some];
+	const isBroken = (fresh.length > 0 || clashes) && !isSame;
+	const isStuck = isBroken && tried >= TRIES;
+	const [failed, isConflict] = isStuck ? [[], false] : [fresh, clashes];
+	const remarks = isMuted ? [] : some;
 	const isTold = failed.length > 0 || isConflict;
 	const keys = failed.map(({ key }) => key);
 	const broken = isWell ? [] : before.broken;
@@ -93,14 +96,13 @@ export function newsIn(before: Followed, found: Found, { since = 0, during }: Gi
 		failed: isTold ? [...told.failed, ...keys] : before.failed,
 		conflict: isTold ? told.conflict || isConflict : before.conflict,
 		broken: keys.length > 0 ? [...(isSame ? broken : []), ...keys] : broken,
-		tries: isTry && !isStuck ? tried + 1 : tried,
-		heard: [...before.heard, ...remarks.map(({ id }) => id)].slice(-HEARD_MAX),
+		tries: Math.min(TRIES, (isBroken && !isStuck) || isEcho ? tried + 1 : tried),
+		heard: found.remarks.filter((one) => heard.has(one.id) || some.includes(one)).map(({ id }) => id),
 	};
 	const news: News | undefined =
 		isTold || remarks.length > 0 ? { commit, base, failed, isConflict, remarks } : undefined;
 	const isKnown = found.merges || found.isConflict;
-	const isOpen =
-		!isKnown || found.isHeldBack || (seemsWell && !isMended) || (!isStuck && unheard.length > some.length);
+	const isOpen = !isKnown || found.isHeldBack || (seemsWell && !isMended) || unheard.length > some.length;
 	return { news, after, isStuck, isOpen };
 }
 

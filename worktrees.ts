@@ -124,9 +124,15 @@ export async function ranOn(
 }
 
 /** Git on machine `at`, `more` added to its environment: it never asks for a password, as nobody would see it. */
-export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS, more: Record<string, string> = {}): Run {
+export function gitOn(
+	at: MachineHost,
+	ctx: Root,
+	timeout = GIT_SECONDS,
+	more: Record<string, string> = {},
+	most = SAID_MAX,
+): Run {
 	const env = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", LC_ALL: "C", ...more };
-	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, SAID_MAX, ctx);
+	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, most, ctx);
 }
 
 /** What `gh` answers someone who isn't signed in. */
@@ -142,8 +148,9 @@ export function ghOn(
 	ctx: Root,
 	timeout: number,
 	more: Record<string, string> = {},
+	most = SAID_MAX,
 ): Run {
-	const run = gitOn(at, ctx, timeout, { GH_PROMPT_DISABLED: "1", NO_COLOR: "1", ...more });
+	const run = gitOn(at, ctx, timeout, { GH_PROMPT_DISABLED: "1", NO_COLOR: "1", ...more }, most);
 	if (isGitHubs(host)) return run;
 	return async (argv, cwd) => {
 		const known = await run(["gh", "auth", "status", "--hostname", host], cwd);

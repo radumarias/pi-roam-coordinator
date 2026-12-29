@@ -33,13 +33,11 @@ if (process.argv[2] === "run") {
 }
 if (given("number") !== undefined) {
 	const none = { nodes: [] };
-	const { checks = [], threads = [], ...found } = details[given("number")] ?? {};
-	const query = given("query");
-	const each = query.includes("reviewThreads") ? threads : query.includes("statusCheckRollup") ? checks : undefined;
-	if (each === undefined) {
-		const blank = { baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", comments: none, reviews: none };
-		console.log(JSON.stringify({ ...blank, ...found }));
-	} else for (const one of each) console.log(JSON.stringify({ ...one, commit: found.headRefOid ?? "c1" }));
+	const { checks = [], threads = [], comments = none, reviews = none, ...found } = details[given("number")] ?? {};
+	const asked = { reviewThreads: threads, comments: comments.nodes, reviews: reviews.nodes, commits: checks };
+	const each = /\\{\\s*(reviewThreads|comments|reviews|commits)\\(/.exec(given("query").split("pullRequest(")[1]);
+	if (each === null) console.log(JSON.stringify({ baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", ...found }));
+	else for (const one of asked[each[1]]) console.log(JSON.stringify({ ...one, commit: found.headRefOid ?? "c1" }));
 	process.exit(0);
 }
 const nowNamed = (name) => renamed[name] ?? name;

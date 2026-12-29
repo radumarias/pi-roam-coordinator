@@ -48,6 +48,7 @@ const row = (id: string, coordinator: typeof COORDINATOR, session: typeof T1): S
 	isStuck: true,
 	others: 3,
 	givenAt: NO_TIME,
+	doneAt: NO_TIME,
 });
 const all = async (coordinator = COORDINATOR) => (await store.follows.of.page({ coordinator }, 9, context)).items;
 
@@ -95,19 +96,27 @@ it("keeps whether threads see to their pull requests, which they do where nothin
 	const switched = (follows: boolean, at: number) =>
 		store.set({ coordinator: COORDINATOR, follows, at: epochOf(at) }, context);
 	assert.equal(await set(), undefined);
+	// Comments from before the first look are none of theirs.
+	assert.deepEqual(await store.begin({ coordinator: COORDINATOR, at: epochOf(3) }, context), {
+		coordinator: COORDINATOR,
+		follows: true,
+		since: 3,
+	});
+	assert.equal((await store.begin({ coordinator: COORDINATOR, at: epochOf(4) }, context)).since, 3);
 	await switched(true, 5);
-	assert.deepEqual([(await set())?.follows, (await set())?.since], [true, 0]);
+	assert.deepEqual([(await set())?.follows, (await set())?.since], [true, 3]);
 	// Whoever switches it off sees to it: nothing waits for them, and later it starts anew.
-	await store.keep(row("1", COORDINATOR, T1), context);
+	const waits = { id: "w1", told: TOLD, words: "", at: epochOf(1) };
+	await store.keep({ ...row("1", COORDINATOR, T1), waits }, context);
 	await store.keep(row("3", OTHER, T3), context);
 	await switched(false, 6);
 	assert.equal((await set())?.follows, false);
 	const rows = [...(await all()), ...(await all(OTHER))];
 	assert.deepEqual(
-		rows.map(({ isStuck, looked, told }) => [isStuck, looked, told.tries]),
+		rows.map(({ isStuck, looked, told, waits }) => [isStuck, looked, told.tries, waits]),
 		[
-			[false, "", 0],
-			[true, "k1", 2],
+			[false, "", 0, null],
+			[true, "k1", 2, null],
 		],
 	);
 	await switched(true, 7);

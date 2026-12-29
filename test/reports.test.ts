@@ -144,10 +144,15 @@ function giveTo(thread: SessionId): Promise<void> {
 }
 
 /** How many reports wait to be delivered. */
-function pending({ coordinator }: Tea): Promise<number> {
+async function pending(tea: Tea): Promise<number> {
+	return (await waiting(tea)).length;
+}
+
+/** The reports that wait for the coordinator's session. */
+function waiting({ coordinator }: Tea) {
 	return world.t.host.root(async (ctx) => {
 		const { reports } = await ctx.get(CoordinatorStore, {});
-		return (await reports.ofCoordinator.page({ coordinator }, 100, ctx)).items.length;
+		return (await reports.ofCoordinator.page({ coordinator }, 100, ctx)).items;
 	}, context);
 }
 
@@ -463,7 +468,8 @@ describe("a report that needs nothing", () => {
 		await answeredBy(thread);
 		await eventually(async () => (await pending(tea)) === 1, "the report, that waits");
 		await sweeping();
-		assert.equal(await pending(tea), 1);
+		const runs = await waiting(tea);
+		assert.equal(runs.length, 1);
 		await tellAs(tea, thread, "Add a line");
 		await eventually(async () => (await pending(tea)) === 0, "both handed over");
 		await steering(world, world.owner, tea.session, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
@@ -471,6 +477,17 @@ describe("a report that needs nothing", () => {
 		const heard = await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "both read");
 		const [first, second] = ["The note is written.", "One more line."].map((text) => heard.indexOf(text));
 		assert.ok(first! > 0 && first! < second!);
+		// The server may stop before it noted that the first went: tried again, it isn't there twice.
+		await world.t.host.root(async (ctx) => {
+			const { coordinator } = tea;
+			const [{ run, at, outcome, text, said }] = runs as [(typeof runs)[number]];
+			const store = await ctx.get(CoordinatorStore, {});
+			await store.record({ coordinator, session: thread, reports: [{ run, at, outcome, text, said }] }, ctx);
+		}, context);
+		await sweeping();
+		assert.equal(await pending(tea), 0);
+		const chat = await saidIn(world, tea.session, () => true, "the chat");
+		assert.equal(chat.split("The note is written.").length, 2);
 	});
 
 	it("doesn't undo a Stop of the coordinator, whatever waits for that", async () => {

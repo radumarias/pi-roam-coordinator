@@ -22,13 +22,13 @@ export function serveOwnChat(host: FacetHost<PiRoamPrincipal>): void {
 					const { content, entry } = inputDraft(author, text, [], drawn as DrawnEntry);
 					const message = { role: "user", content, timestamp: epochNow() } as const;
 					return main.commit(async (tx) => {
-						if ((await tx.submissionByRequest(main.id, requestId)) !== undefined) return true;
+						if ((await tx.submissionByRequest(main.id, requestId)) !== undefined) return "placed";
 						// While it works this would wait unseen, and be read before what waits for the run's end; what waits
 						// still after a Stop would start with it.
-						const isBusy = (await tx.doc(LiveDoc, main.id)).run !== undefined;
-						if (isBusy || (await tx.doc(InboxDoc, main.id)).items.length > 0) return false;
+						if ((await tx.doc(LiveDoc, main.id)).run !== undefined) return "busy";
+						if ((await tx.doc(InboxDoc, main.id)).items.length > 0) return "stopped";
 						await main.admit(tx, { type: "write", requestId, entry: { ...entry, model: [message] } });
-						return true;
+						return "placed";
 					}, ctx);
 				},
 			};

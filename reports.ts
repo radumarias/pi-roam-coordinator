@@ -240,7 +240,7 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 		}
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
 		const goes = async (own: Ctx<PiRoamPrincipal>) =>
-			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own);
+			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own, session);
 		void scoped(host, goes, "delivering reports", BACKGROUND_CONTEXT);
 		return null;
 	}, BACKGROUND_CONTEXT);
@@ -331,13 +331,20 @@ async function lineSaid(one: Said, questions: readonly Question[], ctx: Ctx<PiRo
 }
 
 /**
- * Delivers the reports kept, each thread's in order. Before each one it
+ * The chats that were stopped with something still waiting there: what needs nothing isn't tried again before their next
+ * run ended, as trying starts their workers.
+ */
+const stopped = new Set<SessionId>();
+
+/**
+ * Delivers the reports kept, after a run of session `ran` if one ended, each thread's in order. Before each one it
  * looks where both are now: the coordinator's session, which gets nothing outside its workspace, and the thread, of
  * which nothing is told while it is Private, archived or elsewhere. What can't go now stays for a later sweep.
  */
-export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void> {
+export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>, ran?: SessionId): Promise<void> {
 	const { store, coordinator, turns } = known;
 	await turns.in(`deliver:${coordinator}`, async () => {
+		if (ran !== undefined) stopped.delete(ran);
 		const quiet = await root.get(QuietStore, {});
 		const held = new Map<SessionId, readonly StoredReport[]>();
 		let after: string | undefined;
@@ -348,15 +355,22 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise
 				if (!(await isHome(await ownOf(known, root), root))) return;
 				const { session, run, outcome } = report;
 				const isQuiet = outcome === "answered" && (await quiet.is({ coordinator, session, run }, root));
+				const waiting = [...(held.get(session) ?? []), report];
 				// What needs nothing waits while the coordinator works, but not when something follows that does.
-				const before = isQuiet ? [] : (held.get(session) ?? []);
-				for (const one of [...before, report]) {
+				if (isQuiet && waiting.length > 1) {
+					held.set(session, waiting);
+					continue;
+				}
+				for (const one of waiting) {
+					const row = { coordinator, session, run: one.run };
+					// First: told this way, it is never tried the quiet way again, where it would be placed twice.
+					if (one !== report) await quiet.drop(row, root);
 					if (!(await send(known, one, isQuiet, root))) {
-						if (isQuiet) held.set(session, [...(held.get(session) ?? []), one]);
+						if (isQuiet) held.set(session, waiting);
 						break;
 					}
-					await store.delivered({ coordinator, session, run: one.run }, root);
-					if (isQuiet || one !== report) await quiet.drop({ coordinator, session, run: one.run }, root);
+					await store.delivered(row, root);
+					if (isQuiet) await quiet.drop(row, root);
 				}
 				if (!isQuiet) held.delete(session);
 			}
@@ -392,7 +406,7 @@ async function send(known: Known, report: StoredReport, quiet: boolean, root: Ct
 	const { session, run, outcome, text, said } = report;
 	// Before anything is started for it.
 	const before = await deliverable(known, session, root);
-	if (before === undefined) return false;
+	if (before === undefined || (quiet && stopped.has(before.chat))) return false;
 	const made = outcome === "missed" ? [] : await madeIn(session, root);
 	const control = await root.get(SessionControl, { session: before.chat });
 	// Its worker is up once it answered: from here to the send nothing waits, so both are looked at now.
@@ -405,7 +419,11 @@ async function send(known: Known, report: StoredReport, quiet: boolean, root: Ct
 		author: authorNamed(now.name),
 		requestId: `coordinator:report:${session}:${run}`,
 	};
-	if (quiet) return (await root.get(OwnChat, { session: now.chat })).place(input, root);
+	if (quiet) {
+		const how = await (await root.get(OwnChat, { session: now.chat })).place(input, root);
+		if (how === "stopped") stopped.add(now.chat);
+		return how === "placed";
+	}
 	await control.send({ ...input, whenBusy: "followUp" }, root);
 	return true;
 }

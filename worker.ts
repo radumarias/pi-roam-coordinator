@@ -107,7 +107,8 @@ export default defineFacet((host, self) => {
 			: partOf(
 					held,
 					objects,
-					[asked, readying(held, objects, folder), watching(objects, quiet)],
+					// `watching` first: it sees what the others refuse, too.
+					[watching(objects, quiet), asked, readying(held, objects, folder)],
 					ending(held, objects, questions, turns, folder, quiet),
 				);
 	});

@@ -339,7 +339,7 @@ describe("the app", () => {
 						tries: 3,
 						heard: [],
 					};
-					const stuck = { told, waits: null, looked: "", isStuck: true, others: 2 };
+					const stuck = { told, waits: null, looked: "", isStuck: true, others: 2, givenAt: NO_TIME };
 					await (await ctx.get(FollowStore, {})).keep({ ...stuck, coordinator, session, url: pull.url }, ctx);
 				}
 			}, context);

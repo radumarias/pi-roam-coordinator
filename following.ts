@@ -4,7 +4,7 @@
 // looked at again. As long as news waits it is kept up to date, and it counts as told once the thread hears it.
 
 import { createHash } from "node:crypto";
-import type { Ctx, PiRoamPrincipal, SessionId } from "@earendil-works/pi-roam/v1";
+import { type Ctx, epochNow, NO_TIME, type PiRoamPrincipal, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import type { Bell } from "./bell.ts";
 import { type CoordinatorId, isOver } from "./contract.ts";
@@ -16,6 +16,7 @@ import {
 	asksAbout,
 	asksChecks,
 	asksDetails,
+	asksJobLog,
 	asksLog,
 	asksMay,
 	asksThreads,
@@ -28,7 +29,7 @@ import {
 } from "./github-details.ts";
 import { newsId, QueueStore } from "./queue-store.ts";
 import { giving, type Queueing, toHear } from "./room.ts";
-import { type Known, ownOf, pullsOf, type Standing, settles, standing } from "./standing.ts";
+import { type Known, ownOf, pullsOf, rowsOf, type Standing, settles, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { cut } from "./words.ts";
@@ -83,7 +84,9 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 	const told = kept === null ? FIRST : kept.url === url ? kept.told : { ...FIRST, heard: kept.told.heard };
 	const { others, ...looked } = await lookedAt(ask, pull, told.heard);
 	const { since } = await followsSet(coordinator, root);
-	const { news, after, isStuck, more } = newsIn(told, looked, since);
+	const ended = (await rowsOf(known, [session], root)).get(session)?.touchedAt ?? NO_TIME;
+	const during = kept === null ? undefined : { from: kept.givenAt, to: ended };
+	const { news, after, isStuck, isOpen } = newsIn(told, looked, during === undefined ? { since } : { since, during });
 	const waits = kept?.waits ?? null;
 	const words = news === undefined ? "" : wordsOf(news);
 	const isThere = waits !== null && (await queue.text({ id: waits.id }, root)) !== "";
@@ -97,7 +100,7 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 		// It may have heard what waited meanwhile, and people may have switched this off.
 		const isAsBefore = (await follows.one({ session }, root))?.waits?.id === waits?.id;
 		if (now.working.has(session) || !isAsBefore || !(await followsSet(coordinator, root)).follows) return;
-		const row = { coordinator, session, url, isStuck, others };
+		const row = { coordinator, session, url, isStuck, others, givenAt: kept?.givenAt ?? NO_TIME };
 		// What it can't hear now, what waits, and what isn't all known yet is looked at again however it stands then.
 		const again = { ...row, looked: "" };
 		if (news !== undefined && !mayHear(now, session)) return follows.keep({ ...again, told, waits }, root);
@@ -108,8 +111,7 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 		if (isThere && !isIts) await queue.remove({ id: waits.id, coordinator: kept!.coordinator }, root);
 		if (news === undefined) {
 			if (isIts) await queue.remove({ id, coordinator }, root);
-			const isDone = !more && !looked.isHeldBack;
-			return follows.keep({ ...row, told: after, waits: null, looked: isDone ? stands : "" }, root);
+			return follows.keep({ ...row, told: after, waits: null, looked: isOpen ? "" : stands }, root);
 		}
 		if (text !== "" && !(await put(id))) {
 			await queue.remove({ id, coordinator }, root);
@@ -117,7 +119,7 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 			await put(id);
 		}
 		next.ring();
-		return follows.keep({ ...again, told, waits: { id, told: after, words } }, root);
+		return follows.keep({ ...again, told, waits: { id, told: after, words, at: epochNow() } }, root);
 	});
 }
 
@@ -138,7 +140,9 @@ export async function isNewsStill(
 	const session = thread as SessionId;
 	const { waits, url } = (await (await root.get(FollowStore, {})).one({ session }, root)) ?? { waits: null, url: "" };
 	const pull = (await pullsOf([session], root)).get(session);
-	const isIts = waits?.id === id && pull?.url === url && !isOver(pull.state);
+	// What it did meanwhile may have mended it: its run's end has that looked at.
+	const isSince = (found.rows.get(session)?.touchedAt ?? NO_TIME) > (waits?.at ?? NO_TIME);
+	const isIts = waits?.id === id && !isSince && pull?.url === url && !isOver(pull.state);
 	return isIts && mayHear(found, session) && (await followsSet(coordinator, root)).follows;
 }
 
@@ -184,7 +188,8 @@ async function whysOf(ask: Asks, pull: Place, { failed }: News): Promise<Readonl
 	// One after the other: `gh` gets the logs of a whole run at once, and keeps them.
 	for (const { id, isJob } of failed.slice(0, CHECKS_MAX)) {
 		if (id === "") continue;
-		const { code, out } = await ask(isJob ? asksLog(pull, id) : asksAbout(pull, id));
+		const steps = await ask(isJob ? asksLog(pull, id) : asksAbout(pull, id));
+		const { code, out } = isJob && steps.code !== 0 ? await ask(asksJobLog(pull, id)) : steps;
 		// What `gh` says then is about the question.
 		if (code === 0) whys.set(id, isJob ? logEnd(out) : cut(out.trim(), ABOUT_MAX));
 	}
@@ -192,7 +197,10 @@ async function whysOf(ask: Asks, pull: Place, { failed }: News): Promise<Readonl
 }
 
 /** Whether a thread that rests may hear something: not while it asks a person, was stopped by one or is done with. */
-function mayHear({ threads, rows }: Standing, session: SessionId): boolean {
+function mayHear({ threads, rows, folders }: Standing, session: SessionId): boolean {
+	const folder = folders.get(session);
+	// Stopped before it began: what it was to hear waits until it is told more.
+	if (folder !== undefined && folder.texts.length > 0 && !folder.due) return false;
 	const live = threads.find((one) => one.session === session);
 	const row = rows.get(session);
 	return live !== undefined && live.summary?.run !== "stopped" && row?.asking !== true && row?.resolved !== true;

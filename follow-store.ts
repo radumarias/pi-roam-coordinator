@@ -6,6 +6,7 @@ import {
 	bool,
 	type Ctx,
 	EpochMs,
+	epochNow,
 	eq,
 	type FacetHost,
 	inArray,
@@ -28,13 +29,13 @@ import { Followed } from "./follow.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { isNews } from "./queue-store.ts";
 
-/** What a thread will have been told once it heard what waits for it under `id` in the queue; `words`: what tells that text from others. */
-const Waits = union([obj({ id: str(), told: Followed, words: str() }), nul()]);
+/** What a thread will have been told once it heard what waits for it under `id` in the queue since `at`; `words`: what tells that text from others. */
+const Waits = union([obj({ id: str(), told: Followed, words: str(), at: EpochMs }), nul()]);
 
 /**
  * What a thread was `told` of the pull request at `url`, and what `waits` for it. `looked`: how GitHub said it stood
  * when all of it was seen to, so the same is looked at once; `isStuck`: a person has to see to it; `others`: how many
- * comments there weren't passed on.
+ * comments there weren't passed on; `givenAt`: when it heard the last news.
  */
 const Follow = {
 	session: SessionId,
@@ -45,6 +46,7 @@ const Follow = {
 	looked: str(),
 	isStuck: bool(),
 	others: int(),
+	givenAt: EpochMs,
 };
 const StoredFollow = obj(Follow);
 
@@ -82,8 +84,8 @@ export const FollowStore = coordinatorPlugin.local("follows", {
 		one: method(obj({ session: str() }), union([StoredFollow, nul()])),
 		keep: method(StoredFollow, nul()),
 		forget: method(obj({ session: str() }), nul()),
-		/** Thread `session` heard what waited for it under `id`, or isn't to. */
-		given: method(obj({ session: str(), id: str() }), nul()),
+		/** Thread `session` heard what waited for it under `id`, or isn't to, at `at`. */
+		given: method(obj({ session: str(), id: str(), at: EpochMs }), nul()),
 		/** Set at `at`. */
 		set: method(obj({ coordinator: CoordinatorId, follows: bool(), at: EpochMs }), nul()),
 		clear: method(Of, nul()),
@@ -109,7 +111,7 @@ export async function heard(
 	{ id, thread }: { readonly id: string; readonly thread: string },
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<void> {
-	if (isNews(id)) await (await ctx.get(FollowStore, {})).given({ session: thread, id }, ctx);
+	if (isNews(id)) await (await ctx.get(FollowStore, {})).given({ session: thread, id, at: epochNow() }, ctx);
 }
 
 /** Serves `FollowStore` on `host`. */
@@ -155,11 +157,11 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.delete(follows, { session: session as SessionId });
 					return null;
 				}, ctx),
-			given: ({ session, id }, ctx) =>
+			given: ({ session, id, at }, ctx) =>
 				self.tx(async (tx) => {
 					const key = { session: session as SessionId };
 					const waits = (await tx.get(follows, key))?.waits;
-					if (waits?.id === id) tx.update(follows, key, { told: waits.told, waits: null });
+					if (waits?.id === id) tx.update(follows, key, { told: waits.told, waits: null, givenAt: at });
 					return null;
 				}, ctx),
 			set: ({ coordinator, follows: on, at }, ctx) =>

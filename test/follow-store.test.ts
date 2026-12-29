@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, epochOf, type Reference } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, epochOf, NO_TIME, type Reference } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind } from "../contract.ts";
 import { FollowStore, type StoredFollow, serveFollowStore, standsAt } from "../follow-store.ts";
@@ -47,6 +47,7 @@ const row = (id: string, coordinator: typeof COORDINATOR, session: typeof T1): S
 	looked: "k1",
 	isStuck: true,
 	others: 3,
+	givenAt: NO_TIME,
 });
 const all = async (coordinator = COORDINATOR) => (await store.follows.of.page({ coordinator }, 9, context)).items;
 
@@ -76,13 +77,16 @@ it("has a thread stand for as long as the same pull request is open", () => {
 
 it("counts as told what waited for a thread only once that heard it", async () => {
 	const after = { ...TOLD, commit: "c2", tries: 3 };
-	await store.keep({ ...row("1", COORDINATOR, T1), waits: { id: "w1", told: after, words: "" } }, context);
-	await store.given({ session: T1, id: "w0" }, context);
+	await store.keep(
+		{ ...row("1", COORDINATOR, T1), waits: { id: "w1", told: after, words: "", at: epochOf(1) } },
+		context,
+	);
+	await store.given({ session: T1, id: "w0", at: epochOf(5) }, context);
 	assert.deepEqual((await store.one({ session: T1 }, context))?.told, TOLD);
-	await store.given({ session: T1, id: "w1" }, context);
-	const { told, waits } = (await store.one({ session: T1 }, context))!;
-	assert.deepEqual([told, waits], [after, null]);
-	await store.given({ session: T2, id: "w1" }, context);
+	await store.given({ session: T1, id: "w1", at: epochOf(5) }, context);
+	const { told, waits, givenAt } = (await store.one({ session: T1 }, context))!;
+	assert.deepEqual([told, waits, givenAt], [after, null, 5]);
+	await store.given({ session: T2, id: "w1", at: epochOf(5) }, context);
 	assert.equal(await store.one({ session: T2 }, context), null);
 });
 

@@ -36,7 +36,7 @@ export type Check = {
 
 /**
  * What someone wrote at a pull request; `where`: the line it is about (`""`: none); `may`: whether they may push there,
- * `null` where that is still to be asked.
+ * `null` where that is still to be asked; `isMine`: it was written with the sign-in `gh` has, as a thread's own words are.
  */
 export type Remark = {
 	readonly id: string;
@@ -46,6 +46,7 @@ export type Remark = {
 	readonly where: string;
 	readonly url: string;
 	readonly may: boolean | null;
+	readonly isMine: boolean;
 };
 
 /** A pull request; that it `merges` without a conflict, or not, GitHub finds out only a while after a push. */
@@ -59,7 +60,8 @@ export type Details = {
 
 /**
  * A commit's checks, `any` where it has some: those that `failed`, none while others go on (`isHeldBack`) unless that
- * takes long; `passes`: all ended, and well; `fine`: the keys of those that did.
+ * takes long; `passes`: all ended, and well; `fine`: the keys of those that did;
+ * `isLong`: the last ended a while ago, so no more are to be expected.
  */
 export type Checks = {
 	readonly failed: readonly Check[];
@@ -67,10 +69,11 @@ export type Checks = {
 	readonly passes: boolean;
 	readonly any: boolean;
 	readonly fine: readonly string[];
+	readonly isLong: boolean;
 };
 
 /** The checks of a commit nothing is known of. */
-export const UNKNOWN: Checks = { failed: [], isHeldBack: false, passes: false, any: true, fine: [] };
+export const UNKNOWN: Checks = { failed: [], isHeldBack: false, passes: false, any: true, fine: [], isLong: false };
 
 /** How much of a comment is read, which is more than is passed on, and how many of the newest that are about no line. */
 const BODY_MAX = 4_100;
@@ -162,6 +165,11 @@ export const asksChecks = (place: Place) => [...asks(CHECKS, place), "--paginate
 /** The command that asks for what the failed steps of `job` said, one of a pull request's checks. */
 export function asksLog({ host, owner, name }: Place, job: string): readonly string[] {
 	return ["gh", "run", "view", "--job", job, "--repo", `${host}/${owner}/${name}`, "--log-failed"];
+}
+
+/** The command that asks for all `job` said, while others of its run go on: only then does `gh run view` answer. */
+export function asksJobLog({ host, owner, name }: Place, job: string): readonly string[] {
+	return ["gh", "api", "--hostname", host, `repos/${owner}/${name}/actions/jobs/${job}/logs`];
 }
 
 /** The command that asks for what check `id` says of itself. */
@@ -278,6 +286,7 @@ export function detailsIn(out: string, threads: string): Details | undefined {
 			where: one.where,
 			url: one.url,
 			may: mayPush(one, pushers),
+			isMine: one.viewerDidAuthor === true,
 		}))
 		.toSorted((a, b) => a.at.localeCompare(b.at));
 	return { commit, base, isConflict: mergeable === "CONFLICTING", merges: mergeable === "MERGEABLE", remarks };
@@ -296,10 +305,10 @@ function mayPush(one: Words, pushers: ReadonlyMap<string, boolean>): boolean | n
 	return pushers.get(author.login) ?? (["MEMBER", "COLLABORATOR", "CONTRIBUTOR"].includes(is) ? null : false);
 }
 
-/** What came of `asksChecks` of `commit`, at `now`: nothing is known of what one may not read. */
+/** What came of `asksChecks` of `commit`, at `now`: for who may not read them there are none. */
 export function checksSaid({ code, out, err }: Ran, commit: string, now: number): Checks | undefined {
 	if (code === 0) return checksIn(out, commit, now);
-	return /not accessible/i.test(err) ? UNKNOWN : undefined;
+	return /not accessible/i.test(err) ? { ...UNKNOWN, any: false } : undefined;
 }
 
 /** What GitHub answered `asksChecks` of `commit`, at `now`; nothing where that can't be read. */
@@ -312,10 +321,12 @@ export function checksIn(out: string, commit: string, now: number): Checks | und
 	const newest = newestOf(all);
 	const failed = newest.filter(hasFailed);
 	const fine = newest.filter(isFine).map(keyOf);
-	const first = Math.min(...failed.map((one) => Date.parse(one.completedAt ?? one.createdAt ?? "") || now));
+	const endOf = (one: Context) => Date.parse(one.completedAt ?? one.createdAt ?? "") || now;
+	const first = Math.min(...failed.map(endOf));
+	const isLong = any && !newest.some(isUnderWay) && now - Math.max(...newest.map(endOf)) >= WAITS_MS;
 	const isHeldBack = failed.length > 0 && newest.some(isUnderWay) && now - first < WAITS_MS;
 	const passes = any && fine.length === newest.length;
-	return { failed: isHeldBack ? [] : failed.map(checkOf), isHeldBack, passes, any, fine };
+	return { failed: isHeldBack ? [] : failed.map(checkOf), isHeldBack, passes, any, fine, isLong };
 }
 
 /** What tells a check from others of its name: who ran it, in which workflow, and what had it run. */

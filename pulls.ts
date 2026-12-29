@@ -27,7 +27,7 @@ import { coordinatorPlugin } from "./plugin.ts";
 import { PullStore, type StoredPull } from "./pull-store.ts";
 import { isNews, QueueStore } from "./queue-store.ts";
 import { giving, QUEUE_MAX, type Queueing } from "./room.ts";
-import { Beside, scoped } from "./scope.ts";
+import { atMost, Beside, scoped } from "./scope.ts";
 import { foldersOf, followsOf, type Known, ownOf, placed, settles, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { marked } from "./threads.ts";
@@ -54,6 +54,9 @@ const DUE_MAX = 200;
 /** How many threads are asked about at once, and how many branches in one question. */
 const AT_ONCE = 10;
 
+/** How many pull requests are looked at in detail at once, each with several questions. */
+const FOLLOWED_AT_ONCE = 4;
+
 /** How long `gh` may take, in seconds. */
 const GH_SECONDS = 60;
 
@@ -74,6 +77,7 @@ export function servePulls(host: FacetHost<PiRoamPrincipal>, given: Given): void
 			// One that takes long to look at keeps nobody else's from being asked about.
 			const following = new Beside(given.pulls);
 			const opens = new Map<SessionId, Open>();
+			const limited = atMost(FOLLOWED_AT_ONCE);
 			/** Sees to `open` once what is under way for its thread is done: the newest alone. */
 			const follow = (open: Open) => {
 				const { session } = open;
@@ -83,7 +87,8 @@ export function servePulls(host: FacetHost<PiRoamPrincipal>, given: Given): void
 						const now = one;
 						opens.delete(session);
 						const { host } = runtime.value;
-						await scoped(host, (root) => followUp(seeing, now, root), "seeing to a pull request", ctx);
+						const act = (root: Root) => followUp(seeing, now, root);
+						await limited(() => scoped(host, act, "seeing to a pull request", ctx));
 					}
 				});
 			};
@@ -224,8 +229,9 @@ async function newsOf(
 	return open.flatMap(({ row: { id, session }, of: { pull, from } }) => {
 		const { url, number, stands } = pull;
 		const before = told.get(session);
-		if (before !== undefined && before.coordinator === coordinator && before.url === url && before.looked === stands)
-			return [];
+		// Which checks failed isn't told here: others may, as many as before.
+		const isSame = before?.looked === stands && before.told.broken.length === 0;
+		if (isSame && before.coordinator === coordinator && before.url === url) return [];
 		const { place, machine } = folders.get(id)!;
 		return [{ coordinator, session, place, machine, host: from.repository.host, url, number, stands }];
 	});

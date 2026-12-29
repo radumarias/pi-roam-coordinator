@@ -22,6 +22,7 @@ const found = (commit: string, over: Partial<Found> = {}): Found => ({
 	any: true,
 	passes: (over.failed ?? []).length === 0,
 	fine: (over.failed ?? []).length === 0 ? ["build"] : [],
+	isLong: false,
 	...over,
 });
 const remark = (id: string, text = `Word ${id}`, at = "2026-12-02T10:00:00Z"): Passed => ({
@@ -31,6 +32,7 @@ const remark = (id: string, text = `Word ${id}`, at = "2026-12-02T10:00:00Z"): P
 	text,
 	where: "",
 	url: `${URL}#c1`,
+	isMine: false,
 });
 
 describe("what is news", () => {
@@ -74,6 +76,15 @@ describe("what is news", () => {
 		const conflict = newsIn(newsIn(FIRST, failing("c1")).after, found("c2", { isConflict: true, fine: [] })).after;
 		assert.equal(newsIn(conflict, found("c3", { fine: ["quick"] })).after.tries, 2);
 		assert.equal(newsIn(conflict, found("c3")).after.tries, 0);
+		// Nor by the one of two that began first.
+		const both = newsIn(newsIn(FIRST, failing("c1")).after, failing("c1", { failed: [BUILD, LINT] })).after;
+		assert.equal(newsIn(both, found("c2", { fine: ["lint"] })).after.tries, 1);
+		assert.equal(newsIn(both, found("c2", { fine: ["lint", "build"] })).after.tries, 0);
+		// One that is called something else now is waited for a while, which is asked about again.
+		const renamed = newsIn(both, found("c2", { fine: ["lint", "build 2"] }));
+		assert.deepEqual([renamed.after.tries, renamed.isOpen], [1, true]);
+		const late = newsIn(both, found("c2", { fine: ["lint", "build 2"], isLong: true }));
+		assert.deepEqual([late.after.tries, late.isOpen], [0, false]);
 		// Without checks nothing more than that comes of a conflict that is gone.
 		let clashes = FIRST;
 		for (let at = 1; at <= TRIES; at++) clashes = newsIn(clashes, found(`c${at}`, { isConflict: true })).after;
@@ -108,10 +119,10 @@ describe("what is news", () => {
 		const remarks = Array.from({ length: 25 }, (_, at) => remark(`${at}`));
 		const first = newsIn(FIRST, found("c1", { remarks }));
 		assert.equal(first.news?.remarks.length, 20);
-		assert.equal(first.more, true);
+		assert.equal(first.isOpen, true);
 		const second = newsIn(first.after, found("c1", { remarks }));
 		assert.deepEqual(
-			[second.news?.remarks[0]?.text, second.news?.remarks.length, second.more],
+			[second.news?.remarks[0]?.text, second.news?.remarks.length, second.isOpen],
 			["Word 20", 5, false],
 		);
 		assert.equal(newsIn(second.after, found("c1", { remarks })).news, undefined);
@@ -120,10 +131,30 @@ describe("what is news", () => {
 		assert.equal(newsIn(second.after, found("c1", { remarks: [late, ...remarks] })).news?.remarks.length, 1);
 	});
 
+	it("are a thread's own words no more than a few times in a row, where it didn't mark them", () => {
+		const during = { from: Date.parse("2026-12-02T10:00:00Z"), to: Date.parse("2026-12-02T10:10:00Z") };
+		const own = (id: string) => ({ ...remark(id, "Done", "2026-12-02T10:05:00Z"), isMine: true });
+		let kept = FIRST;
+		const remarks: Passed[] = [];
+		for (let at = 1; at <= TRIES; at++) {
+			remarks.push(own(`${at}`));
+			const { news, after } = newsIn(kept, found("c1", { remarks }), { during });
+			assert.equal(news?.remarks.length, 1);
+			kept = after;
+		}
+		remarks.push(own("more"));
+		const over = newsIn(kept, found("c1", { remarks }), { during });
+		assert.deepEqual([over.news, over.isStuck], [undefined, true]);
+		// A person writes with the same sign-in, at another time.
+		const person = { ...remark("person", "No, two", "2026-12-02T11:00:00Z"), isMine: true };
+		const { news, after } = newsIn(over.after, found("c1", { remarks: [...remarks, person] }), { during });
+		assert.deepEqual([news?.remarks.length, after.tries], [2, 0]);
+	});
+
 	it("are no words from before people switched it on", () => {
 		const since = Date.parse("2026-12-02T10:30:00Z");
 		const remarks = [remark("1"), remark("2", "New", "2026-12-02T10:40:00Z")];
-		const { news } = newsIn(FIRST, found("c1", { remarks }), since);
+		const { news } = newsIn(FIRST, found("c1", { remarks }), { since });
 		assert.deepEqual(
 			news?.remarks.map(({ text }) => text),
 			["New"],
@@ -170,6 +201,22 @@ it("ends a log where it failed, before what is cleaned up after that", () => {
 	const clean = Array.from({ length: 90 }, (_, at) => `[command]git config ${at}`);
 	const log = ["\uFEFFfirst", ...failure, ...clean].map(line).join("\n");
 	assert.equal(logEnd(log), ["first", ...failure].join("\n"));
+});
+
+it("keeps all lines of the last error, and reads a log GitHub gives by itself, too", () => {
+	const time = "2026-12-02T11:58:00.1234567Z ";
+	const log = [
+		"##[error]Not this one",
+		"a\tb\tc",
+		"##[error]2 files are not formatted:",
+		"a.ts",
+		"b.ts",
+		"Post job cleanup.",
+		"more",
+	];
+	const kept = log.slice(0, 5).join("\n");
+	assert.equal(logEnd(log.map((line) => time + line).join("\n")), kept);
+	assert.equal(logEnd(log.map((line) => `build\tCheck\t${time}${line}`).join("\n")), kept);
 });
 
 it("keeps the end of a log, without what gh and terminals add to each line", () => {

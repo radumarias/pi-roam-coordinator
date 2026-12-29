@@ -7,6 +7,7 @@ import {
 	asksAbout,
 	asksChecks,
 	asksDetails,
+	asksJobLog,
 	asksLog,
 	asksMay,
 	asksThreads,
@@ -91,6 +92,7 @@ it("asks about one pull request, where it is, and for what one of its checks say
 	assert.equal(placeOf("github.com", "https://github.com/--x/tea/pull/1"), undefined);
 	const log = ["gh", "run", "view", "--job", "7", "--repo", "github.com/ann/tea", "--log-failed"];
 	assert.deepEqual(asksLog(at, "7"), log);
+	assert.ok(asksJobLog(at, "7").includes("repos/ann/tea/actions/jobs/7/logs"));
 	assert.ok(asksAbout(at, "7").includes("repos/ann/tea/check-runs/7"));
 	assert.ok(asksMay(at, "bea")!.includes("repos/ann/tea/collaborators/bea/permission"));
 	assert.equal(asksMay(at, "../bea"), undefined);
@@ -143,6 +145,8 @@ describe("the checks", () => {
 		const skipped = run({ name: "skipped", conclusion: "SKIPPED" });
 		assert.equal(checks(fine, skipped, status({ state: "SUCCESS" })).passes, true);
 		assert.equal(checks(fine, run({ name: "old", conclusion: "CANCELLED" })).passes, false);
+		assert.equal(checks(fine).isLong, false);
+		assert.equal(checks(run({ conclusion: "SUCCESS", completedAt: "2026-12-02T11:30:00Z" })).isLong, true);
 		assert.equal(checks(fine, run({ name: "slow", status: "QUEUED", conclusion: null })).passes, false);
 		assert.deepEqual(checks(), { ...UNKNOWN, any: false });
 	});
@@ -169,7 +173,7 @@ describe("the checks", () => {
 	it("are unknown where who asks may not read them, and nothing where an answer can't be read", () => {
 		const ran = (code: number, err: string) => ({ code, out: "", err });
 		const refused = "gh: Resource not accessible by personal access token";
-		assert.deepEqual(checksSaid(ran(1, refused), COMMIT, NOW), UNKNOWN);
+		assert.deepEqual(checksSaid(ran(1, refused), COMMIT, NOW), { ...UNKNOWN, any: false });
 		assert.equal(checksSaid(ran(1, "gh: HTTP 502"), COMMIT, NOW), undefined);
 		assert.equal(checksSaid(ran(0, ""), COMMIT, NOW)?.any, false);
 		assert.equal(checksIn("{", COMMIT, NOW), undefined);

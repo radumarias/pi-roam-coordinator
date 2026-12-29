@@ -1,7 +1,7 @@
 // What a thread's worker answers the server (`ThreadMessages`): what was said in the thread, read off the session's own
 // history when the coordinator asks to read it. And what the coordinator's own worker takes from the server (`OwnChat`).
 
-import { method, nul, obj, Session, SessionId, str, unknown } from "@earendil-works/pi-roam/v1";
+import { bool, method, obj, Session, SessionId, str, unknown } from "@earendil-works/pi-roam/v1";
 import { InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { EntryText, MessagesFrom, TextFrom, ThreadWords } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -27,7 +27,10 @@ export const OwnChat = coordinatorPlugin.remote("own-chat", {
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
 	methods: {
-		/** Places an input there like `SessionControl.send`, but starts no run: the agent reads it with its next one. */
+		/**
+		 * Places an input there like `SessionControl.send`, but starts no run: the agent reads it with its next one.
+		 * `false`, and nothing placed, while one is under way.
+		 */
 		place: method(
 			obj({
 				text: str(),
@@ -35,7 +38,7 @@ export const OwnChat = coordinatorPlugin.remote("own-chat", {
 				entry: obj({ kind: str(), data: unknown() }),
 				requestId: str(),
 			}),
-			nul(),
+			bool(),
 		),
 	},
 });

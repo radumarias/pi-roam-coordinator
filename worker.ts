@@ -42,6 +42,7 @@ import { heldBack } from "./own-work.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
+import { toolName } from "./tool-names.ts";
 import { coordinatorTools, noteTool, quietTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
 import { isMadeFor, needsFolder } from "./work.ts";
@@ -106,7 +107,7 @@ export default defineFacet((host, self) => {
 			: partOf(
 					held,
 					objects,
-					[asked, readying(held, objects, folder)],
+					[asked, readying(held, objects, folder), goingOn(objects, quiet)],
 					ending(held, objects, questions, turns, folder, quiet),
 					quiet,
 				);
@@ -247,6 +248,16 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 	});
 }
 
+/** Has what a thread said of its report hold only while it calls nothing more: that may find something. */
+function goingOn(objects: SessionObjects, quiet: Quiet): Hook {
+	return hook(ToolTask, {
+		beforeTool: ({ name }, api) => {
+			if (name !== toolName("quiet") && isMain(api.conversationId, objects)) quiet.is = false;
+			return undefined;
+		},
+	});
+}
+
 /** Has the coordinator hand work on instead of doing it (see `own-work.ts`). */
 function handingOn(objects: SessionObjects): Hook {
 	return hook(ToolTask, {
@@ -274,16 +285,12 @@ function ending(
 			folder.clear();
 			const isQuiet = quiet.is;
 			quiet.is = false;
-			const reading = runEnded(end, api, questions, context);
+			const reading = runEnded(end, api, questions, isQuiet, context);
 			await turns.in("ended", async () => {
 				const run = await reading;
 				if (run === undefined) return;
 				await chord(
-					async (ctx) =>
-						(await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ended(
-							{ ...run, quiet: isQuiet },
-							ctx,
-						),
+					async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ended(run, ctx),
 					context,
 				);
 			});

@@ -216,7 +216,7 @@ async function markAbsent(
 /**
  * Run `run` of session `session` ended: what is worth a report is kept, then what waits goes out, which nobody waits for:
  * the coordinator's worker may have to start first, and the thread's would stop before it told of its next run. Nothing
- * for a session elsewhere; one of the coordinator's own only says that something happened.
+ * for a session elsewhere; one of the coordinator's own only says that something happened, and that it does nothing now.
  *
  * It takes no context of its caller's: a worker with nothing left to do stops by itself, which may be while the
  * coordinator's is still starting, and must not take this with it.
@@ -226,16 +226,18 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 		const own = await ownOf(known, root);
 		if ((await placed(session, root))?.parent !== own.place) return null;
 		await touched(own.place, root);
-		if (session === own.session) return null;
-		const { store, coordinator, turns } = known;
-		await turns.in(`thread:${coordinator}:${session}`, async () => {
-			const row = await wholeOf(store, { coordinator, session }, root);
-			const news = await told(run, row, root);
-			// First: it would be told loudly otherwise if this stopped in between.
-			if (needsNothing(run) && news.reports.some((one) => one.run === run.run))
-				await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
-			await store.record({ coordinator, session, ...news }, root);
-		});
+		// Its own run's end has what waited for that go.
+		if (session !== own.session) {
+			const { store, coordinator, turns } = known;
+			await turns.in(`thread:${coordinator}:${session}`, async () => {
+				const row = await wholeOf(store, { coordinator, session }, root);
+				const news = await told(run, row, root);
+				// First: it would be told loudly otherwise if this stopped in between.
+				if (needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === ""))
+					await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
+				await store.record({ coordinator, session, ...news }, root);
+			});
+		}
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
 		const goes = async (own: Ctx<PiRoamPrincipal>) =>
 			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own);
@@ -244,7 +246,10 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 	}, BACKGROUND_CONTEXT);
 }
 
-/** Whether nothing is needed of the coordinator: a failure is for it, whatever the thread said before. */
+/**
+ * Whether nothing is needed of the coordinator: a failure is for it, whatever the thread said before (as is what people
+ * said there).
+ */
 const needsNothing = ({ quiet, outcome }: Run) => quiet === true && outcome === "answered";
 
 /** The most questions kept of a thread until their end is seen. */
@@ -338,13 +343,16 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise
 		do {
 			const from = after === undefined ? {} : { after };
 			const page = await store.reports.ofCoordinator.page({ coordinator }, 20, root, from);
-			for (const report of page.items) {
+			for (const [at, report] of page.items.entries()) {
 				if (!(await isHome(await ownOf(known, root), root))) return;
 				const { session, run, outcome } = report;
-				const isQuiet = outcome === "answered" && (await quiet.is({ coordinator, session, run }, root));
+				// Before another of its thread's it goes like that one: in order, and read with it.
+				const isLast = !page.items.slice(at + 1).some((one) => one.session === session);
+				const isMarked = outcome === "answered" && (await quiet.is({ coordinator, session, run }, root));
+				const isQuiet = isMarked && isLast;
 				if (!(await send(known, report, isQuiet, root))) continue;
 				await store.delivered({ coordinator, session, run }, root);
-				if (isQuiet) await quiet.drop({ coordinator, session, run }, root);
+				if (isMarked) await quiet.drop({ coordinator, session, run }, root);
 			}
 			after = page.next;
 		} while (after !== undefined);
@@ -371,8 +379,8 @@ async function deliverable(known: Known, session: SessionId, root: Ctx<PiRoamPri
 }
 
 /**
- * Puts a thread's report before the coordinator, once per run, a `quiet` one without waking it; `false` while it can't
- * go (see `deliverable`).
+ * Puts a thread's report before the coordinator, once per run, a `quiet` one without waking it, once it does nothing;
+ * `false` while it can't go (see `deliverable`).
  */
 async function send(known: Known, report: StoredReport, quiet: boolean, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
 	const { session, run, outcome, text, said } = report;
@@ -391,7 +399,7 @@ async function send(known: Known, report: StoredReport, quiet: boolean, root: Ct
 		author: authorNamed(now.name),
 		requestId: `coordinator:report:${session}:${run}`,
 	};
-	if (quiet) await (await root.get(OwnChat, { session: now.chat })).place(input, root);
-	else await control.send({ ...input, whenBusy: "followUp" }, root);
+	if (quiet) return (await root.get(OwnChat, { session: now.chat })).place(input, root);
+	await control.send({ ...input, whenBusy: "followUp" }, root);
 	return true;
 }

@@ -418,6 +418,43 @@ describe("a report that needs nothing", () => {
 		await saidIn(world, tea.session, (text) => text.includes("assistant: Both heard."), "an answer");
 	});
 
+	it("waits until the coordinator has done what it is at, and goes in order", async () => {
+		const threads = await modelAnswering(world, [
+			script(`return await ${TOOLS}quiet({});`),
+			"The note is written.",
+			"One more line.",
+		]);
+		const wait = callAnswer("bash", { command: "sleep 8" });
+		const slow = await modelAnswering(world, [wait, "Slept."]);
+		const waits = `return await tools.pi__subagents__tools__spawn({ name: 'helper', task: 'Help', model: ${JSON.stringify(slow)}, wait: true });`;
+		const tea = await coordinatorAnswering(world, [script(waits), "Worked.", "Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
+		await say(world, tea.session, "Work a while");
+		await saidIn(world, tea.session, (text) => text.includes("spawn"), "the coordinator at work");
+		await tellAs(tea, thread, "Write the note");
+		await answeredBy(thread);
+		const chat = await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the report");
+		assert.ok(chat.indexOf("assistant: Worked.") < chat.indexOf("The note is written."));
+		assert.doesNotMatch(chat, /assistant: Heard\./);
+		await tellAs(tea, thread, "Add a line");
+		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the next report");
+	});
+
+	it("wakes the coordinator with what a person said there", async () => {
+		const threads = await modelAnswering(world, [
+			"Metric it is.",
+			script(`return await ${TOOLS}quiet({});`),
+			"The note is written.",
+		]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
+		await say(world, thread, "Metric units in all the notes");
+		await saidIn(world, thread, (text) => text.includes("Metric it is."), "its answer");
+		await tellAs(tea, thread, "Write the note");
+		const heard = await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the report");
+		assert.match(heard, /Metric units in all the notes/);
+	});
+
 	it("waits for a coordinator's session that was archived, and still starts nothing", async () => {
 		const threads = await quietly("The note is written.");
 		const tea = await coordinatorAnswering(world, ["Heard."]);

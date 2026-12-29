@@ -51,7 +51,7 @@ function start(coordinator: CoordinatorId) {
 			"short name people recognize the work by; `brief` what to do, what it needs to know and what the result should " +
 			"be (it sees none of this conversation); `words` the person's own words, unchanged, only when all of what they wrote is this one thread's; leave it out when you split a message; `model` only " +
 			"when a person asked for one (ids from pi__providers__model_provider__models). Its report comes to you by " +
-			"itself when its run ends. While as many threads work as the workspace allows, it waits in the queue and starts by itself: then the answer is `{ queued: { id, before } }`, `before` how much goes first. Else `{ thread, branch, shared }`: `branch` its own where it gets one, `shared` where it works in one folder with others.",
+			"itself when its run ends, or, when it says that it needs nothing of you, with whatever wakes you next: so say in `brief` when you go on with its result. While as many threads work as the workspace allows, it waits in the queue and starts by itself: then the answer is `{ queued: { id, before } }`, `before` how much goes first. Else `{ thread, branch, shared }`: `branch` its own where it gets one, `shared` where it works in one folder with others.",
 		parameters: obj(Brief),
 		structuredOutputSchema: Started,
 		direct: true,
@@ -192,7 +192,7 @@ export function quietTool(onQuiet: () => void): HarnessTool {
 		name: toolName("quiet"),
 		description:
 			"Says that this run's report needs nothing of the coordinator, right before your final answer: the work is done as " +
-			"asked, and nothing is to decide, missing or uncertain. People see the report at once; the coordinator reads it " +
+			"asked, and nothing is to decide, missing or uncertain. Call nothing after it. People see the report at once; the coordinator reads it " +
 			"when it is next at work. Never when your task says that it goes on with your result. Answers `{}`.",
 		parameters: obj({}),
 		structuredOutputSchema: obj({}),

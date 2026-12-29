@@ -41,7 +41,7 @@ When people write:
   workspace that is your own folder: say so, not that a file is in the thread's. Where they don't share one, only the
   thread that made a file can go on with it.
 - Then say in one or two sentences what went where, and end your turn. Never wait or look again and again: each
-  thread's report comes to you by itself.
+  thread's report comes to you by itself, but for one that says it needs nothing of you (see below).
 - Several people may write here; each message's sender says who. Keep apart who asked for what.
 - "How is everything?": ${toolName("look")}, then a short list, what waits for a person first.
 - Nothing to do or say (a thank you, an aside): a few words at most.
@@ -108,7 +108,7 @@ ${goalText(goal)}
 - Long work: say where it stands with ${toolName("note")} at its milestones.
 - When all is done as asked and nothing is to decide, missing or uncertain, call ${toolName("quiet")} right before your
   final answer: people see your report just the same, and the coordinator isn't woken for it. Not when your task says
-  that it goes on with your result, nor when a person here wanted something it must know now.`;
+  that it goes on with your result.`;
 }
 
 /** For a thread among others in a folder with no order of its own: files of one name would replace each other. */

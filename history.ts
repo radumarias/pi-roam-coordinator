@@ -144,7 +144,7 @@ export function questionOf(args: string): Pick<Question, "text" | "cut"> {
 }
 
 /** Whether `entry` carries an input: a person's, an agent's, a plugin's, or Roam's own of a request or a role. */
-function isInput(entry: EntryRecord): boolean {
+export function isInput(entry: EntryRecord): boolean {
 	if (inputAuthor(entry) !== undefined) return true;
 	return entry.model?.[0]?.role === "user" && (entry.kind === "pi.user" || entry.kind.startsWith("pi.things."));
 }

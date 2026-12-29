@@ -45,18 +45,39 @@ const run = [input, calling, answer];
 
 describe("a run's end", () => {
 	it("knows the question it asked, not recorded yet", async () => {
-		const ended = await runEnded(end, conversation(run), QUESTIONS, context);
+		const ended = await runEnded(end, conversation(run), QUESTIONS, false, context);
 		assert.deepEqual(ended?.asks, [{ request: "r1", text: "Keep it? [Yes / No]", cut: false }]);
 		assert.equal(ended?.text, "Asked.");
 	});
 
 	it("names it once where it is recorded", async () => {
 		const recorded = [input, calling, { ...raised, id: 3 }, { ...answer, id: 4 }];
-		const ended = await runEnded({ ...end, last: 4 } as unknown as End, conversation(recorded), QUESTIONS, context);
+		const ended = await runEnded(
+			{ ...end, last: 4 } as unknown as End,
+			conversation(recorded),
+			QUESTIONS,
+			false,
+			context,
+		);
 		assert.deepEqual(
 			ended?.asks.map(({ request }) => request),
 			["r1"],
 		);
+	});
+
+	it("needs nothing where the thread said so, unless it was told more since", async () => {
+		const result = {
+			kind: "pi.tool_result",
+			model: [{ role: "toolResult", toolCallId: CALL, toolName: "code", content: [], isError: false, timestamp: 3 }],
+		};
+		const quiet = async (entries: readonly Omit<Entry, "id">[], isQuiet = true) => {
+			const all = entries.map((entry, at) => ({ ...entry, id: at + 1 }));
+			const whole = { kind: "answered", first: 1, last: all.length } as unknown as End;
+			return (await runEnded(whole, conversation(all), QUESTIONS, isQuiet, context))?.quiet;
+		};
+		assert.equal(await quiet([input, calling, result, answer]), true);
+		assert.equal(await quiet([input, calling, result, answer], false), false);
+		assert.equal(await quiet([input, calling, result, input, answer]), false);
 	});
 
 	it("takes none of another run's or a subagent's, and none that Roam refused", async () => {
@@ -65,6 +86,6 @@ describe("a run's end", () => {
 			["call-3", { args: ARGS, request: "r3" }],
 			[`${CALL}/c2`, { args: ARGS }],
 		]);
-		assert.deepEqual((await runEnded(end, conversation(run), others, context))?.asks, []);
+		assert.deepEqual((await runEnded(end, conversation(run), others, false, context))?.asks, []);
 	});
 });

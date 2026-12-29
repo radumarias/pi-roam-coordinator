@@ -4,7 +4,7 @@
 
 import { type Context, type EpochMs, epochNow, NO_TIME } from "@earendil-works/pi-roam/v1";
 import type { EntryId, EntryRecord, GenerationHooks } from "@earendil-works/pi-roam/v1/worker";
-import { questionOf, readRun, type Source, saidAt } from "./history.ts";
+import { isInput, questionOf, readRun, type Source, saidAt } from "./history.ts";
 import type { Question, Run } from "./run.ts";
 
 type OnRunEnd = GenerationHooks["onRunEnd"];
@@ -20,11 +20,15 @@ const PAGE = 100;
 /** A call that asked a person something: its whole arguments, and the request it raised once it did. */
 export type AskCall = { readonly args: string; readonly request?: string };
 
-/** The run that ended with `end`; `asked` the latest calls that asked something. `undefined` for one that placed nothing. */
+/**
+ * The run that ended with `end`; `asked` the latest calls that asked something, `isQuiet`: it said that nothing is needed
+ * of the coordinator, by its last call. `undefined` for one that placed nothing.
+ */
 export async function runEnded(
 	end: End,
 	api: Api,
 	asked: ReadonlyMap<string, AskCall>,
+	isQuiet: boolean,
 	context: Context,
 ): Promise<Run | undefined> {
 	const endedAt = epochNow();
@@ -39,7 +43,14 @@ export async function runEnded(
 	const { text, ...read } = await readRun(entries, { back, whole: (call) => asked.get(call)?.args });
 	const asks = [...read.asks, ...unrecorded(entries, read.asks, asked)];
 	const before = await lastSaidBefore(first, back);
-	return { ...read, asks, ...outcomeOf(end, text), run: last, endedAt, before };
+	const quiet = isQuiet && !toldLast(entries);
+	return { ...read, asks, ...outcomeOf(end, text), run: last, endedAt, before, quiet };
+}
+
+/** Whether someone told the run of `entries` more after its last call: what it said before doesn't count that in. */
+function toldLast(entries: readonly EntryRecord[]): boolean {
+	const called = entries.findLastIndex(({ model }) => model?.[0]?.role === "toolResult");
+	return called >= 0 && entries.slice(called + 1).some(isInput);
 }
 
 /** How it ended, with its answer or what failed. */

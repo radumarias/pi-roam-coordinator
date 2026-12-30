@@ -1,7 +1,7 @@
 // A stand-in for `gh` for the tests: a command on the PATH that notes what it is asked and answers what a test set for a
 // branch. It is first on the PATH from this file's import on, before a server reads that.
 
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PullState } from "../contract.ts";
@@ -112,8 +112,9 @@ export function ghAnswers(
 		readonly mayPush?: readonly string[];
 	} = {},
 ): void {
+	// Written whole beside it first: `gh` may be asked just now, and read half of it.
 	writeFileSync(
-		ANSWERS,
+		`${ANSWERS}.new`,
 		JSON.stringify({
 			signedOut,
 			signedInAt,
@@ -128,6 +129,7 @@ export function ghAnswers(
 			pulls,
 		}),
 	);
+	renameSync(`${ANSWERS}.new`, ANSWERS);
 }
 
 /** What `gh` was asked so far, its question's text left out. */

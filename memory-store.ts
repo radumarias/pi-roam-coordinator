@@ -7,7 +7,6 @@ import {
 	epochNow,
 	eq,
 	type FacetHost,
-	foldName,
 	method,
 	nul,
 	obj,
@@ -72,8 +71,8 @@ const Notes = coordinatorPlugin.table("memory", {
 	indexes: {},
 });
 
-/** What a name is found by: how it is spaced, or its capitals and accents, make no other note of it. */
-const keyOf = (name: string) => foldName(nameOf(name));
+/** What a name is found by: how it is spaced or which letters are capitals makes no other note of it. */
+const keyOf = (name: string) => nameOf(name).normalize("NFKC").toLowerCase();
 
 /** A name, or a summary, in one line. */
 export const nameOf = (name: string) => name.trim().replace(/\s+/g, " ");

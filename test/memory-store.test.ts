@@ -62,8 +62,13 @@ it("takes no note that says nothing, and keeps the name of one that is corrected
 		assert.equal(await store.keep({ ...NOTE, ...blank }, context), "blank");
 	await store.keep(NOTE, context);
 	const { version } = (await one("Leaves"))!;
-	assert.equal(await store.keep({ ...NOTE, name: "léaves", version }, context), "kept");
+	assert.equal(await store.keep({ ...NOTE, name: "LEAVES", version }, context), "kept");
 	assert.deepEqual(await names(), ["Leaves"]);
+	// Written with marks of their own, but the same; and where marks tell words apart, others.
+	assert.equal(await store.keep({ ...NOTE, name: "Caf\u00e9" }, context), "kept");
+	assert.equal(await store.keep({ ...NOTE, name: "Cafe\u0301" }, context), "there");
+	assert.equal(await store.keep({ ...NOTE, name: "किताब" }, context), "kept");
+	assert.equal(await store.keep({ ...NOTE, name: "कुतुब" }, context), "kept");
 	await close();
 });
 

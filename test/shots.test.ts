@@ -733,6 +733,11 @@ describe("the app", () => {
 			const threads = await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 4, "the threads");
 			const looks = threads.get(names[0]!)!;
 			await b.wait(shown(`[data-coordinator-thread-row="${looks}"] [data-coordinator-only-reads]`));
+			// Rows move as threads finish: a click in between would hit another, or none.
+			await b.wait(
+				`[...document.querySelectorAll("[data-coordinator-thread-row]")].filter((row) => row.textContent.includes("Looked.")).length === 3`,
+			);
+			await b.settled(`[data-coordinator-thread-row="${looks}"]`);
 			await shot(b, "67-only-reads");
 			await b.click(`[data-coordinator-thread-row="${looks}"] a`);
 			await b.wait(shown("[data-coordinator-may-write]"));

@@ -1,0 +1,85 @@
+// The store of what a workspace remembers (`memory-store.ts`), also after a restart.
+
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, it } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
+import { CoordinatorKind, MEMORY_MAX } from "../contract.ts";
+import { MemoryStore, serveMemoryStore } from "../memory-store.ts";
+import { storeHost } from "./store-host.ts";
+
+const coordinator = ids.thing("c1", CoordinatorKind);
+const NOTE = {
+	coordinator,
+	name: "Leaves",
+	summary: "Where they come from",
+	text: "From Assam.",
+	by: "thread",
+} as const;
+
+let folder: string;
+beforeEach(async () => {
+	folder = await mkdtemp(join(tmpdir(), "coordinator-memory-"));
+});
+afterEach(() => rm(folder, { recursive: true, force: true }));
+
+/** The store in `folder`, with what `coordinator` keeps by name. */
+async function opened() {
+	const { host, close } = await storeHost(folder, serveMemoryStore);
+	const store = await host.get(MemoryStore, {}, context);
+	const names = async (of = coordinator) =>
+		(await store.notes.of.page({ coordinator: of }, 100, context)).items.map(({ name }) => name);
+	const one = async (name: string) => (await store.notes.one.page({ coordinator, name }, 1, context)).items[0];
+	return { store, close, names, one };
+}
+
+it("keeps notes by name, however that is written, also after a restart", async () => {
+	const first = await opened();
+	assert.equal(await first.store.keep(NOTE, context), "kept");
+	assert.equal(await first.store.keep({ ...NOTE, name: "Cups" }, context), "kept");
+	await first.close();
+	const { store, close, names, one } = await opened();
+	assert.deepEqual(await names(), ["Cups", "Leaves"]);
+	assert.equal((await one("  leaves "))?.text, "From Assam.");
+	assert.equal(await one("Pots"), undefined);
+	assert.deepEqual(await names(ids.thing("c2", CoordinatorKind)), []);
+	assert.equal(await store.drop({ coordinator, name: "LEAVES" }, context), true);
+	assert.equal(await store.drop({ coordinator, name: "LEAVES" }, context), false);
+	assert.deepEqual(await names(), ["Cups"]);
+	await store.clear({ coordinator }, context);
+	assert.deepEqual(await names(), []);
+	await close();
+});
+
+it("replaces a note only for who knows it as it is now", async () => {
+	const { store, close, one } = await opened();
+	await store.keep(NOTE, context);
+	const { version } = (await one("Leaves"))!;
+	assert.equal(await store.keep({ ...NOTE, text: "Mine." }, context), "there");
+	assert.equal((await one("Leaves"))?.text, "From Assam.");
+	const corrected = { ...NOTE, text: "From Darjeeling.", over: version, by: "person" } as const;
+	assert.equal(await store.keep(corrected, context), "kept");
+	assert.equal(await store.keep({ ...corrected, text: "Late." }, context), "changed");
+	const now = (await one("Leaves"))!;
+	assert.deepEqual([now.text, now.by], ["From Darjeeling.", "person"]);
+	// One forgotten and noted again is another note.
+	await store.drop({ coordinator, name: "Leaves" }, context);
+	assert.equal(await store.keep({ ...corrected, over: now.version }, context), "changed");
+	await store.keep(NOTE, context);
+	assert.equal(await store.keep({ ...corrected, over: version }, context), "changed");
+	await close();
+});
+
+it("holds only so many, but still takes corrections", async () => {
+	const { store, close, one } = await opened();
+	for (let at = 0; at < MEMORY_MAX; at++)
+		assert.equal(await store.keep({ ...NOTE, name: `Note ${at}` }, context), "kept");
+	assert.equal(await store.keep(NOTE, context), "full");
+	assert.equal(await store.keep({ ...NOTE, coordinator: ids.thing("c2", CoordinatorKind) }, context), "kept");
+	const { version } = (await one("Note 3"))!;
+	assert.equal(await store.keep({ ...NOTE, name: "Note 3", over: version }, context), "kept");
+	await close();
+});

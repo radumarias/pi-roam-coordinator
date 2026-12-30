@@ -9,6 +9,7 @@ import {
 	forbidden,
 	invalid,
 	type SessionId,
+	until,
 	Workspace,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
@@ -48,12 +49,15 @@ import {
 	CoordinatorKind,
 	CoordinatorToolsKind,
 	FIRST_LIMIT,
+	MEMORY_MAX,
 	Results,
 	type ThreadNote,
 	type ThreadPull,
 } from "./contract.ts";
 import { FollowStore, serveFollowStore, standsAt } from "./follow-store.ts";
 import { followsSet } from "./following.ts";
+import { forget, recall, remember } from "./memory.ts";
+import { MemoryStore, serveMemoryStore } from "./memory-store.ts";
 import { messages } from "./messages.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -98,6 +102,7 @@ export default defineFacet((host, self) => {
 	servePullStore(host);
 	serveFollowStore(host);
 	serveQuietStore(host);
+	serveMemoryStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -168,6 +173,7 @@ export default defineFacet((host, self) => {
 			const queue = self.get(QueueStore, {});
 			const pullStore = self.get(PullStore, {});
 			const followStore = self.get(FollowStore, {});
+			const memory = self.get(MemoryStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -300,6 +306,19 @@ export default defineFacet((host, self) => {
 						return { rows: own === null ? [] : shownQueue(rows, names), moreAfter };
 					});
 				},
+				memory: () => {
+					const kept = self.liveQuery(memory.notes.of, { coordinator }, { first: MEMORY_MAX });
+					return self.derive([theRow(), kept], ([own, { rows }]) =>
+						own === null ? [] : rows.map(({ name, summary, by, at }) => ({ name, summary, by, at })),
+					);
+				},
+				recall: async ({ name }, ctx) => {
+					if ((await until(theRow(), () => true, ctx)) === null)
+						throw forbidden("coordinator: what this workspace remembers isn't yours to read");
+					return recall(acting, name, ctx);
+				},
+				remember: (args, ctx) => remember(acting, args, ctx),
+				forget: ({ name }, ctx) => forget(acting, name, ctx),
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
 				setWork: (changes, ctx) =>
 					host().root(
@@ -365,6 +384,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(PullStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(FollowStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(QuietStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(MemoryStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

@@ -1,5 +1,5 @@
-// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, resolve) and a thread's
-// (note, quiet). Each is only in the main conversation and opens the Coordinator for its call as the agents; the server decides
+// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, resolve), a thread's
+// (note, quiet) and both's for what the workspace remembers (recall, remember, forget). Each is only in the main conversation and opens the Coordinator for its call as the agents; the server decides
 // who may do what. Those that hand work out (start, tell) are offered to the model itself, as the tools that read and
 // write files are: what it had to look up first was passed over for those. The rest is behind code mode in the
 // Coordinator's namespace.
@@ -15,6 +15,9 @@ import {
 	CoordinatorKind,
 	EntryText,
 	Line,
+	MemoryChange,
+	MemoryInput,
+	MemoryNote,
 	MessagesFrom,
 	Started,
 	TextFrom,
@@ -30,6 +33,50 @@ const THREAD_FROM = `\`thread\` from ${toolName("start")}'s answer, ${toolName("
 /** The Coordinator `coordinator` with Coordinate, for one call. */
 const coordinating = (coordinator: CoordinatorId, ctx: Ctx<PiRoamPrincipal>) =>
 	getThingWith(CoordinatorKind, coordinator, "coordinate", ctx);
+
+/** The tools for what the workspace remembers, the coordinator's and every thread's; `tick`: how it holds the Coordinator. */
+export function memoryTools(coordinator: CoordinatorId, tick: "coordinate" | "report"): readonly HarnessTool[] {
+	const held = (ctx: Ctx<PiRoamPrincipal>) => getThingWith(CoordinatorKind, coordinator, tick, ctx);
+	return [
+		defineTool({
+			name: toolName("recall"),
+			description:
+				"One of the workspace's notes whole, by its `name` from the list you were given. Answers " +
+				"`{ name, summary, text, by, at, version }`: `by` who kept it, a person, the coordinator or a thread.",
+			parameters: obj({ name: MemoryInput.name }),
+			structuredOutputSchema: MemoryNote,
+			scope: "main",
+			replay: "safe",
+			execute: async (args, _api, context) =>
+				answered(await chord(async (ctx) => (await held(ctx)).recall(args, ctx), context)),
+		}),
+		defineTool({
+			name: toolName("remember"),
+			description:
+				"Keeps a note for all sessions of this workspace, also later ones: `name` a short name, `summary` in one line what " +
+				"it tells and when to read it, `text` what it says, in full. To correct or add to one that is there, " +
+				`${toolName("recall")} it first and give its \`version\` back with the whole new text. Answers \`{}\`.`,
+			parameters: MemoryChange,
+			structuredOutputSchema: obj({}),
+			scope: "main",
+			execute: async (args, _api, context) => {
+				await chord(async (ctx) => (await held(ctx)).remember(args, ctx), context);
+				return answered({});
+			},
+		}),
+		defineTool({
+			name: toolName("forget"),
+			description: "Drops one of the workspace's notes by its `name`: it is wrong or no longer so. Answers `{}`.",
+			parameters: obj({ name: MemoryInput.name }),
+			structuredOutputSchema: obj({}),
+			scope: "main",
+			execute: async (args, _api, context) => {
+				await chord(async (ctx) => (await held(ctx)).forget(args, ctx), context);
+				return answered({});
+			},
+		}),
+	];
+}
 
 /** The coordinator's tools over `coordinator`'s threads. */
 export function coordinatorTools(coordinator: CoordinatorId): readonly HarnessTool[] {

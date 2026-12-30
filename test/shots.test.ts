@@ -13,9 +13,12 @@ import {
 	MyMarks,
 	NO_TIME,
 	type SessionId,
+	ThingsList,
+	until,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { ReadAt } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type Browser,
@@ -28,6 +31,7 @@ import {
 	person,
 	TEST_MODEL_PROVIDER,
 	type Viewport,
+	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorApp } from "../contract.ts";
 import { FollowStore } from "../follow-store.ts";
@@ -270,6 +274,52 @@ describe("the app", () => {
 		await b.wait(shown("[data-coordinator-request]"));
 		await b.settled("[data-coordinator-request]");
 		await shot(b, "25-desktop-dark");
+	});
+
+	it("keeps instructions and notes in the settings", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.click("[data-coordinator-goal-link]");
+		await b.click("[data-coordinator-instructions-write]");
+		await b.type("[data-instructions-editor]", "Write the tests first.");
+		await b.wait(`document.querySelector("[data-instructions-saving='saved']") !== null`);
+		await b.back();
+		await b.wait(`document.querySelector("[data-instructions-text]")?.textContent.includes("tests first")`);
+		assert.match(
+			await as(world, world.owner, async (ctx) => {
+				const things = await ctx.get(ThingsList, {
+					workspace: tea.place,
+					kind: InstructionsKind.name,
+					from: "here",
+				});
+				const { rows } = await until(things.list, ({ rows }) => rows.length > 0, within("the instructions", ctx));
+				return rows.map(({ name }) => name).join();
+			}),
+			/^Instructions$/,
+		);
+
+		await b.click("[data-coordinator-memory-add]");
+		await b.type(`[data-coordinator-memory-field="name"]`, "Leaves");
+		await b.type(`[data-coordinator-memory-field="summary"]`, "Where the tea is from");
+		await b.type(`[data-coordinator-memory-field="text"]`, "From Assam, second flush.");
+		await shot(b, "61-memory-add");
+		await b.click("[data-coordinator-memory-save]");
+		await b.wait(shown(`[data-coordinator-memory-note="Leaves"]`));
+		await b.settled("[data-coordinator-settings-screen]");
+		await shot(b, "62-memory-settings");
+		await b.click(`[data-coordinator-memory-note="Leaves"]`);
+		await b.wait(`document.querySelector("[data-coordinator-memory-field='text']")?.value.includes("Assam")`);
+		await b.type(`[data-coordinator-memory-field="summary"]`, " and when");
+		await b.click("[data-coordinator-memory-save]");
+		await b.wait(
+			`document.querySelector("[data-coordinator-memory-note='Leaves']")?.textContent.includes("from and when")`,
+		);
+		await b.click(`[data-coordinator-memory-note="Leaves"]`);
+		await b.click("[data-coordinator-memory-forget]");
+		await b.click("[data-coordinator-memory-forgets] button:last-of-type");
+		await b.wait(`document.querySelector("[data-coordinator-memory-note]") === null`);
 	});
 
 	it("sets how threads work on code, and shows one made ready, its branch and a folder kept", BROWSER, async () => {

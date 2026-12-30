@@ -555,3 +555,19 @@ a.goal:hover {
 		padding: var(--semantic-dimension-space-padding-medium);
 	}
 }
+
+.noteText {
+	white-space: pre-wrap;
+}
+
+.noteActs {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.use {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}

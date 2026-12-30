@@ -340,13 +340,13 @@ function readIn(
 	});
 }
 
-/** What this plugin tells session `session`'s main agent of itself, once that began to work. */
-export function toldIn(world: World, session: SessionId): Promise<string> {
+/** What session `session`'s main agent is told in the prompt's `section`, this plugin's own, once that began to work. */
+export function toldIn(world: World, session: SessionId, section = "coordinator"): Promise<string> {
 	const told = (entries: readonly EntryRecord[]) =>
 		entries
 			.flatMap(({ model = [] }) => model)
-			.map((message) => (message.role === "system" ? message.sections?.coordinator : undefined))
-			.find((section) => section !== undefined) ?? "";
+			.map((message) => (message.role === "system" ? message.sections?.[section] : undefined))
+			.find((text) => text !== undefined) ?? "";
 	return readIn(world, session, told, (text) => text !== "", "what it is told");
 }
 

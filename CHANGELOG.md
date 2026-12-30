@@ -16,6 +16,8 @@
   people who may change the repository. After three tries in a row it waits for you.
 - A thread may say that its report needs nothing of the coordinator: it stands in the chat, and the coordinator
   reads it with what comes next instead of taking a turn for it alone.
+- **Notes** the coordinator and the threads keep for each other, in the Coordinator's settings: every thread gets their
+  list and reads one when it needs it. The place's **Instructions** can be written there, too.
 
 ### Fixed
 

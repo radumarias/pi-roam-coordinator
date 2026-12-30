@@ -247,6 +247,42 @@ export const QueuedWork = obj({ id: str(), title: str(), thread: str(), why: str
 /** Work that waits for room (see `QueuedWork`). */
 export type QueuedWork = Static<typeof QueuedWork>;
 
+/** The most notes a workspace remembers: every session reads their list. */
+export const MEMORY_MAX = 50;
+
+/** How long what is kept of a note may be. */
+export const MEMORY_LONGEST = { name: 80, summary: 160, text: 8_000 };
+
+const MemoryName = str({ min: 1, max: MEMORY_LONGEST.name });
+
+/** A note as it is kept: found by its `name`, `summary` says in a line what it tells, `text` is what it says. */
+export const MemoryInput = {
+	name: MemoryName,
+	summary: str({ min: 1, max: MEMORY_LONGEST.summary }),
+	text: str({ min: 1, max: MEMORY_LONGEST.text }),
+};
+
+/** A note to keep: a new one, or in place of the one of its name whose `version` is given. */
+export const MemoryChange = obj({ ...MemoryInput, version: opt(str()) });
+
+/** A note to keep (see `MemoryChange`). */
+export type MemoryChange = Static<typeof MemoryChange>;
+
+/** Who kept a note as it is now. */
+export const MemoryBy = oneOf("person", "coordinator", "thread");
+
+/** What a list shows of a note: who kept it as it is, and when. */
+export const MemoryHead = obj({ name: str(), summary: str(), by: MemoryBy, at: EpochMs });
+
+/** What a list shows of a note (see `MemoryHead`). */
+export type MemoryHead = Static<typeof MemoryHead>;
+
+/** A note whole; who gives its `version` back may replace it, unless someone else did meanwhile. */
+export const MemoryNote = obj({ name: str(), summary: str(), text: str(), by: MemoryBy, at: EpochMs, version: str() });
+
+/** A note whole (see `MemoryNote`). */
+export type MemoryNote = Static<typeof MemoryNote>;
+
 /** Where queued work goes: before all others, or out. */
 export const Arrange = { id: str(), to: oneOf("first", "out") };
 
@@ -282,6 +318,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		session: union([SessionId, nul()]),
 		limit: union([int({ min: 1, max: LIMIT_MAX }), nul()]),
 		threads: listOf(ThreadNote),
+		/** What the workspace remembers, by name. */
+		memory: arr(MemoryHead),
 		/** How threads work on code. */
 		work: union([WorkShown, nul()]),
 		/** The threads' own folders: those of threads the caller sees, and of ones archived since. */
@@ -310,6 +348,12 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 			}),
 			nul(),
 		),
+		/** A note whole, by its name. */
+		recall: method(obj({ name: MemoryName }), MemoryNote),
+		/** Keeps a note. */
+		remember: method(MemoryChange, nul()),
+		/** Drops a note. */
+		forget: method(obj({ name: MemoryName }), nul()),
 		/** Marks a thread resolved, or opens it again. */
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
 		/** Puts queued work before all others, or takes it out. */
@@ -341,25 +385,25 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["goal", "session", "limit", "threads", "work", "gh", "folders", "pulls", "queue"],
+			gives: ["goal", "session", "limit", "threads", "work", "gh", "folders", "pulls", "queue", "memory", "recall"],
 			atLeast: viewer,
 		},
 		mark: { label: messages.message("tickMark"), gives: ["read", "setResolved", "arrange"], atLeast: participant },
 		coordinate: {
 			label: messages.message("tickCoordinate"),
 			for: "agents",
-			gives: ["mark", "start", "tell", "stop", "look", "answers", "messages", "message"],
+			gives: ["mark", "start", "tell", "stop", "look", "answers", "messages", "message", "remember", "forget"],
 			atLeast: participant,
 		},
 		report: {
 			label: messages.message("tickReport"),
 			for: "agents",
-			gives: ["read", "note", "ready", "ended"],
+			gives: ["read", "note", "ready", "ended", "remember", "forget"],
 			atLeast: participant,
 		},
 		configure: {
 			label: messages.message("tickConfigure"),
-			gives: ["mark", "setGoal", "setLimit", "setWork"],
+			gives: ["mark", "setGoal", "setLimit", "setWork", "remember", "forget"],
 			atLeast: { people: editor, agents: admin },
 		},
 	},

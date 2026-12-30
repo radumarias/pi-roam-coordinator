@@ -103,8 +103,10 @@ const HOW: Readonly<Record<Outcome, string>> = {
 	joined: "is new here",
 };
 
-/** What stands under a report the coordinator wasn't woken for: its thread said so, or it tells of before. */
+/** What stands under a report the coordinator wasn't woken for: its thread said so, people had
+ * that thread at work, or it tells of before. */
 const THREAD_QUIET = "(It says that this needs nothing of you: you were not woken, and nobody waits for a word on it.)";
+const PEOPLE_QUIET = "(You were not woken for this: people had it do that.)";
 const JOINED_QUIET = "(You were not woken for this, and nothing is to be done: it is for you to know.)";
 
 /** What stands under a report of before, woken for it or not. */
@@ -133,7 +135,9 @@ export function reportText(report: {
 		made.length === 0 ? "" : `\n\nIts report shows people links to: ${made.map((thing) => thing.name).join(", ")}.`;
 	const isJoined = outcome === "joined";
 	const before = isJoined ? `\n\n${JOINED_READ}` : "";
-	const nothing = quiet === true ? `\n\n${isJoined ? JOINED_QUIET : THREAD_QUIET}` : "";
+	// One with people's words in it is never the thread's own to call off.
+	const why = isJoined ? JOINED_QUIET : said === "" ? THREAD_QUIET : PEOPLE_QUIET;
+	const nothing = quiet === true ? `\n\n${why}` : "";
 	return `Thread "${name}" (${thread}) ${how}.${answer}${things}${people}${before}${nothing}`;
 }
 

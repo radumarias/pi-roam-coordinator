@@ -65,6 +65,7 @@ describe("what was done before", () => {
 			asked: [{ entry: 4, by: "person Mario", text: "Add prices", cut: false }],
 			answer: { entry: 5, by: "the thread", text: "Prices are in.", cut: false },
 			asks: [],
+			last: 7,
 		});
 	});
 
@@ -81,7 +82,7 @@ describe("what was done before", () => {
 	it("ends before the entry given: what follows is told by itself", async () => {
 		const all = history(mario("One"), says("First."), mario("Two"), says("Second."));
 		const past = await readPast(all, 3);
-		assert.deepEqual([past?.asked, past?.answer?.text], [[], "First."]);
+		assert.deepEqual([past?.asked, past?.answer?.text, past?.last], [[], "First.", 2]);
 		assert.equal(await readPast(all, 1), null);
 	});
 

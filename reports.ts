@@ -27,7 +27,7 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
-import { type First, firstReport, isNew, keepFirst, passOver } from "./joined.ts";
+import { type First, firstReport, isNew, keepFirst, passOver, pastOf } from "./joined.ts";
 import { limited, limitsMoved, limitUnknown } from "./limits.ts";
 import { madeIn } from "./made.ts";
 import { authorNamed } from "./maker.ts";
@@ -78,6 +78,7 @@ export function serveReports(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 		const looks: Looks = {
 			workers: async () => (await runtime.value.runner(BACKGROUND_CONTEXT))?.state() ?? {},
 			started: new Map(),
+			unread: new Map(),
 			arrivesMs: ARRIVES_MS,
 			longPastMs: LONG_PAST_MS,
 		};
@@ -123,7 +124,7 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 	const own = await ownOf(known, root);
 	const live = await sessionsAt(own, root);
 	const sessions = live.map(({ session }) => session);
-	await passOver(known, live, epochNow() - looks.longPastMs, root);
+	const isFirst = await passOver(known, live, epochNow() - looks.longPastMs, root);
 	const rows = await rowsOf(known, sessions, root);
 	const { store, coordinator } = known;
 	await limitsMoved(coordinator, sessions, root);
@@ -133,9 +134,9 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 		if (row?.here === false) await store.setThread({ coordinator, session: one.session, here: true }, root);
 		if (isBusy(one)) await refreshed(one, looks, root);
 		else if (!unseen(one.touchedAt, row?.touchedAt ?? NO_TIME, looks)) continue;
-		// `line`: known to a version that didn't note what it saw.
-		else if (row === undefined || (isNew(row) && !row.line)) {
-			if (firsts < FIRSTS_MAX && (await keepFirst(known, one, root))) firsts += 1;
+		// At first a row with a line is of a version that didn't note what it saw.
+		else if (isNew(row) && !(isFirst && row?.line)) {
+			if (firsts < FIRSTS_MAX && (await keepFirst(known, one, root, looks.unread))) firsts += 1;
 		} else await missed(known, one, looks, root);
 	}
 	await markAbsent(known, own, new Set(sessions), root);
@@ -147,6 +148,8 @@ export type Looks = {
 	readonly workers: () => Promise<Readonly<Record<SessionId, unknown>>>;
 	/** Each with when it last said something: started once for that, not at every sweep. */
 	readonly started: Map<SessionId, EpochMs>;
+	/** How often each session couldn't be read whose first report is due (`keepFirst`). */
+	readonly unread: Map<SessionId, number>;
 	/** How long a run's end may take to get here before it counts as missed. */
 	readonly arrivesMs: number;
 	/** How far back a thread of before is worth a word. */
@@ -352,8 +355,8 @@ async function told(
 	let first: First | undefined;
 	if (isNew(row) && run.before !== NO_TIME) {
 		// Named the same way. A worker of a version before doesn't say where the run began.
-		const named = { run: run.run - 1, at: run.before, until: run.first ?? run.run, explored };
-		first = await firstReport(thread, named, root);
+		const past = await pastOf(thread.session, { explored, until: run.first ?? run.run }, root);
+		first = await firstReport(thread, { run: run.run - 1, at: run.before }, past, root);
 	}
 	reports.push(...(first?.reports ?? []));
 	// A run going on with a failed one begins with what was told of that.
@@ -386,7 +389,7 @@ async function told(
 	// One it took back itself waits for nobody, though its end may be recorded only later.
 	const asks = outcomes.some(({ kind }) => kind !== "closed");
 	// What people have done in one that just came is part of what was done before: the coordinator hears it, too.
-	const isToKnow = !worth && !asks && first !== undefined && run.outcome === "answered";
+	const isToKnow = !worth && !asks && said !== "" && first !== undefined && run.outcome === "answered";
 	if (isToKnow || (worth && !asks)) {
 		reports.push({
 			run: run.run,

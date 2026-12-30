@@ -1,7 +1,7 @@
 // What was done in a session before it became a thread (`readPast`), read off its own history by its worker: what it
 // began with, what people wrote there last and its newest answer. The coordinator hears it once (`joined.ts`).
 
-import { arr, nul, obj, type Static, union } from "@earendil-works/pi-roam/v1";
+import { arr, int, nul, obj, type Static, union } from "@earendil-works/pi-roam/v1";
 import { inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/worker";
 import { ThreadMessage } from "./contract.ts";
@@ -11,13 +11,15 @@ import { cut } from "./words.ts";
 
 /**
  * What was done in a session: the message it `began` with, those people wrote since (`asked`, the newest `ASKED_MAX`, the
- * oldest first), its newest `answer`, and the questions it asked people lately that nobody had settled then (`asks`).
+ * oldest first), its newest `answer`, and the questions it asked people lately that nobody had settled then (`asks`);
+ * `last` its last entry that was read.
  */
 export const Past = obj({
 	began: ThreadMessage,
 	asked: arr(ThreadMessage),
 	answer: union([ThreadMessage, nul()]),
 	asks: arr(Question),
+	last: int(),
 });
 
 /** What was done in a session (see `Past`). */
@@ -45,8 +47,10 @@ export async function readPast(history: History, until = Number.MAX_SAFE_INTEGER
 	const settled = new Set<string>();
 	let answer: ThreadMessage | null = null;
 	let last = until - 1;
+	let newest = began.entry;
 	for (let left = LOOKED_MAX; left > 0 && (asked.length < ASKED_MAX || answer === null); left -= PAGE) {
 		const entries = await history.back(last, PAGE);
+		newest = Math.max(newest, entries[0]?.id ?? 0);
 		for (const entry of entries) {
 			const [end, raised] = [settledBy(entry), raisedBy(entry)];
 			if (end !== undefined) settled.add(end);
@@ -62,7 +66,7 @@ export async function readPast(history: History, until = Number.MAX_SAFE_INTEGER
 		if (entries.length < PAGE) break;
 		last = entries.at(-1)!.id - 1;
 	}
-	return { began, asked: asked.reverse(), answer, asks: asks.reverse() };
+	return { began, asked: asked.reverse(), answer, asks: asks.reverse(), last: newest };
 }
 
 /** What stands for a message without any text. */

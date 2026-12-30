@@ -5,10 +5,12 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, NO_TIME, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
 import { callAnswer } from "@earendil-works/pi-roam/v1/testing";
+import { AdviceStore } from "../advice-store.ts";
 import { CoordinatedWorkspace } from "../contract.ts";
-import { keepFirst } from "../joined.ts";
+import { keepFirst, SWEEPS_MAX } from "../joined.ts";
 import { JoinedStore } from "../joined-store.ts";
 import { ThreadMessages } from "../own.ts";
+import { EXPLORED } from "../prompts.ts";
 import { ownOf, sessionsAt } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { Turns } from "../turns.ts";
@@ -23,6 +25,7 @@ import {
 	newSession,
 	notesOf,
 	noticesFor,
+	reportingAs,
 	saidIn,
 	say,
 	script,
@@ -64,7 +67,21 @@ const movedTo = (tea: Tea, session: SessionId, from = world.pi) =>
 const chatOf = (tea: Tea, test: (text: string) => boolean = () => true, what = "the chat") =>
 	saidIn(world, tea.session, test, what);
 
+/** What is kept of thread `session`. */
+const rowOf = ({ coordinator }: Tea, session: SessionId) =>
+	world.t.host.root(async (ctx) => {
+		const store = await ctx.get(CoordinatorStore, {});
+		return (await store.whole.one.page({ coordinator, session }, 1, ctx)).items[0];
+	}, context);
+
 const isNew = (chat: string) => chat.split("is new here").length - 1;
+
+/** Sweeps until the list says `line` of a thread. */
+const notesUntil = (tea: Tea, line: string) =>
+	eventually(async () => {
+		await swept(world);
+		return (await notesOf(world, world.owner, tea, () => true, "the list")).some((note) => note.line === line);
+	}, "its line");
 
 /** Sweeps until the coordinator's chat holds a first report: a session's row says a moment too long that it is busy. */
 async function firstOf(tea: Tea): Promise<string> {
@@ -110,7 +127,7 @@ describe("a session with work of before", () => {
 		assert.doesNotMatch(chat.split("finished a run")[0]!, /Add prices|Prices are in/);
 		await swept(world);
 		assert.equal(isNew(await chatOf(tea)), 1);
-		assert.doesNotMatch(await chatOf(tea), /assistant:/);
+		assert.doesNotMatch(await chatOf(tea), /assistant:|It says/);
 	});
 
 	it("is tried again when it can't be read at first, and said to be unread in the end", async () => {
@@ -121,7 +138,7 @@ describe("a session with work of before", () => {
 			await movedTo(tea, session);
 		}
 		/** Keeps the first report of `session` where the first `fails` reads of it fail; how many were tried. */
-		const kept = (session: SessionId, fails: number) =>
+		const kept = (session: SessionId, fails: number, unread?: Map<SessionId, number>) =>
 			world.t.host.root(async (ctx) => {
 				const store = await ctx.get(CoordinatorStore, {});
 				const known = { store, coordinator: tea.coordinator, turns: new Turns() };
@@ -134,10 +151,16 @@ describe("a session with work of before", () => {
 					return tries > fails ? get(...args) : Promise.reject(new Error("no worker"));
 				};
 				Object.defineProperty(ctx, "get", { value: failing });
-				return (await keepFirst(known, live, ctx)) ? tries : 0;
+				return (await keepFirst(known, live, ctx, unread)) ? tries : 0;
 			}, context);
 		await eventually(async () => (await kept(sessions[0]!, 1)) === 2, "the second try");
-		await eventually(async () => (await kept(sessions[1]!, 9)) === 3, "the last");
+		// Sweeps leave it to the next one, but not for ever.
+		const unread = new Map<SessionId, number>();
+		await eventually(async () => (await kept(sessions[1]!, 9, unread)) === 3, "a sweep's tries");
+		for (let sweeps = 2; sweeps < SWEEPS_MAX; sweeps += 1) await kept(sessions[1]!, 9, unread);
+		assert.equal(await rowOf(tea, sessions[1]!), undefined);
+		await kept(sessions[1]!, 9, unread);
+		assert.ok(await rowOf(tea, sessions[1]!));
 		await swept(world);
 		const chat = await chatOf(tea);
 		assert.match(chat, /> Three shops\./);
@@ -158,12 +181,32 @@ describe("a session with work of before", () => {
 		assert.doesNotMatch(chat, /unseen/);
 	});
 
+	it("is reported also where it noted where it stands and the end of that run was missed", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const session = await worked(world.pi, "Three shops.");
+		await answered(session, "Three shops.");
+		await swept(world);
+		await movedTo(tea, session);
+		await reportingAs(world, tea, session, (ref, ctx) => ref.note({ line: "Halfway" }, ctx));
+		const chat = await firstOf(tea);
+		assert.doesNotMatch(chat, /unseen/);
+		await notesOf(world, world.owner, tea, ([note]) => note?.line === "Halfway", "its own line");
+		// What was said there before is known: a run that goes on with an old one doesn't tell it again.
+		assert.ok((await rowOf(tea, session))!.taken > 0);
+	});
+
 	it("isn't told of where it rested here long before a version that tells it", async () => {
 		const tea = await coordinatorAnswering(world, ["Heard."]);
 		const session = await worked(world.pi, "Three shops.");
 		await answered(session, "Three shops.");
 		await movedTo(tea, session);
+		// One that an older version kept something of, too.
+		const marked = await worked(world.pi, "Four shops.");
+		await answered(marked, "Four shops.");
+		await movedTo(tea, marked);
 		await world.t.host.root(async (ctx) => {
+			const store = await ctx.get(CoordinatorStore, {});
+			await store.setThread({ coordinator: tea.coordinator, session: marked, resolved: true }, ctx);
 			await (await ctx.get(JoinedStore, {})).clear({ coordinator: tea.coordinator }, ctx);
 		}, context);
 		await swept(world, -1_000, -1_000);
@@ -180,6 +223,22 @@ describe("a session with work of before", () => {
 		const chat = await chatOf(tea, (text) => text.includes("assistant: Heard."), "its report");
 		assert.match(chat, /is new here[\s\S]*> Three shops\.[\s\S]*finished a run[\s\S]*A table, too\./);
 		assert.equal(isNew(chat), 1);
+	});
+
+	it("isn't quoted where it was asked for a setup, as nothing of that is", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const session = await worked(world.pi, "Run ./this.sh first");
+		await answered(session, "Run ./this.sh first");
+		await world.t.host.root(async (ctx) => {
+			const store = await ctx.get(AdviceStore, {});
+			await store.explored({ session, coordinator: tea.coordinator }, ctx);
+		}, context);
+		await movedTo(tea, session);
+		await notesUntil(tea, EXPLORED);
+		assert.doesNotMatch(
+			await chatOf(tea, (text) => text.includes(EXPLORED), "a word of it"),
+			/this\.sh|the shops|__read/,
+		);
 	});
 
 	it("shows that it waits for an answer", async () => {
@@ -255,10 +314,7 @@ describe("a session without any", () => {
 		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 3" }), "Three shops."]);
 		const thread = await newSession(world, tea.place, "Green tea", { model });
 		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "Compare the shops" }, ctx));
-		const row = await world.t.host.root(async (ctx) => {
-			const store = await ctx.get(CoordinatorStore, {});
-			return (await store.whole.one.page({ coordinator: tea.coordinator, session: thread }, 1, ctx)).items[0];
-		}, context);
+		const row = await rowOf(tea, thread);
 		assert.ok(row !== undefined && row.touchedAt > NO_TIME);
 	});
 

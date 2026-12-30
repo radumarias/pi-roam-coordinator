@@ -68,6 +68,12 @@ describe("a report", () => {
 		);
 	});
 
+	it("doesn't say so of its thread where only people had it work", () => {
+		const text = reportText({ ...TEA, outcome: "answered", text: "Done.", said: "- [1] Hi", made: [], quiet: true });
+		assert.doesNotMatch(text, /It says/);
+		assert.match(text, /\n\n\(You were not woken for this[^\n]*$/);
+	});
+
 	it("of what a thread did before says that nothing is to be done, not that its thread said so", () => {
 		const text = reportText({ ...TEA, outcome: "joined", text: "Before.", said: "", made: [], quiet: true });
 		assert.match(

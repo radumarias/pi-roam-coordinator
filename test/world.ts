@@ -526,6 +526,6 @@ export async function eventually(test: () => Promise<boolean>, what: string): Pr
  * far back a thread of before is worth a word.
  */
 export function swept({ t }: World, arrivesMs = -1_000, longPastMs = 1e9): Promise<void> {
-	const looks = { workers: () => t.workers(context), started: new Map(), arrivesMs, longPastMs };
+	const looks = { workers: () => t.workers(context), started: new Map(), unread: new Map(), arrivesMs, longPastMs };
 	return t.host.root((ctx) => sweep(t.host, new Turns(), looks, ctx), context);
 }

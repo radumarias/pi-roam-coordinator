@@ -31,13 +31,19 @@ export type News = {
 	readonly requests?: readonly string[];
 };
 
+/** The id a notice is kept by. */
+const idOf = (event: AlertEvent, key: string) => `${event}:${key}`;
+
+/** The `key` in the id of a notice of `event` (see `News`). */
+export const keyOf = (event: AlertEvent, id: string): string => id.slice(idOf(event, "").length);
+
 /** Has people be told of `news`, once, where they want to be; `false` where not everyone may see its session now. */
 export async function notify(coordinator: CoordinatorId, news: News, root: Root): Promise<boolean> {
 	const { event, session, key, text, url = "", requests = [] } = news;
 	const at = await placed(session, root);
 	if (at === undefined || at.private) return false;
 	const notice = {
-		id: `${event}:${key}`,
+		id: idOf(event, key),
 		event,
 		session,
 		name: at.name,

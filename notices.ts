@@ -28,6 +28,7 @@ import { type AlertsShown, isOver, isReady, type SetAlerts } from "./contract.ts
 import { LetterStore } from "./letter-store.ts";
 import { messages } from "./messages.ts";
 import { type AlertSetting, NO_ALERTS_SET, NoticeStore, type Waiting } from "./notice-store.ts";
+import { keyOf } from "./notify.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { whenDue } from "./scope.ts";
 import { send } from "./send.ts";
@@ -120,8 +121,7 @@ async function waitedFor(known: Known, own: Own, rows: readonly Waiting[], root:
 		switch (event) {
 			case "asks": {
 				// Without questions it is about a letter (`letters.ts`), by whose id it is kept.
-				if (requests.length === 0)
-					return (await letters.one({ id: id.slice(`${event}:`.length) }, root))?.to !== "";
+				if (requests.length === 0) return (await letters.one({ id: keyOf(event, id) }, root))?.to !== "";
 				const asked = requests.map((request) => ({ request }));
 				return (await openOf(asked, root)).length === 0;
 			}

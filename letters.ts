@@ -18,6 +18,7 @@ import {
 	reportError,
 	type SessionId,
 	type Static,
+	sleep,
 	ThingsList,
 	until,
 	uuidv7,
@@ -76,7 +77,6 @@ export function write(asked: Acting, { project, answers, message }: Write): Prom
 		const letter = { id: uuidv7(), coordinator, project: inOneLine(project), text: message };
 		const there = await allowed(acting, own, letter.project, root);
 		if (there !== undefined) {
-			await hearing(there, root);
 			await letters.put({ ...letter, to: there.coordinator }, root);
 			try {
 				await send(own, there, letter, root);
@@ -122,25 +122,22 @@ async function allowed(acting: Acting, here: Own, project: string, root: Root): 
 	const letters = await root.get(LetterStore, {});
 	const links = (await letters.links.of.page({ coordinator }, LINKS_MAX, root)).items;
 	const named = links.filter(({ name }) => isCalled(name, project));
-	const all = (await store.coordinators.all.page({}, 1_000, root)).items;
+	if (named.length === 0) return undefined;
+	const others = (await store.coordinators.all.page({}, 1_000, root)).items.filter(
+		(other) => other.coordinator !== coordinator,
+	);
+	const now = await Promise.all(others.map(async (row) => ({ row, name: await nameOf(row.place, root) })));
 	const still = named.map(async ({ to, name, by }) => {
-		const there = all.find((one) => one.coordinator === to);
-		const own = there && (await ownOf({ ...acting, coordinator: to }, root));
-		const isStill =
-			own !== undefined &&
-			(await nameOf(own.place, root)) === name &&
-			(await may(by, "mark", own, root)) &&
-			(await may(by, "configure", here, root));
-		if (isStill) return own;
+		const there = now.find(({ row }) => row.coordinator === to);
+		const own = there?.name === name ? await ownOf({ ...acting, coordinator: to }, root) : undefined;
+		const holds = own && (await may(by, "mark", own, root)) && (await may(by, "configure", here, root));
+		if (holds) return own;
 		await letters.unlink({ coordinator, to }, root);
 		return undefined;
 	});
-	const [one, ...more] = (await Promise.all(still)).filter((own) => own !== undefined);
-	if (one === undefined || more.length > 0) return undefined;
-	// Another one called so may be meant.
-	const others = all.filter((other) => other.coordinator !== one.coordinator && other.coordinator !== coordinator);
-	const names = await Promise.all(others.map(({ place }) => nameOf(place, root)));
-	return names.some((name) => isCalled(name, project)) ? undefined : one;
+	const [one] = (await Promise.all(still)).filter((own) => own !== undefined);
+	// Where another one is called so, too, that may be meant.
+	return now.filter(({ name }) => isCalled(name, project)).length === 1 ? one : undefined;
 }
 
 /** What the project at `place` is called now, in one line; `""`: it is archived or gone. */
@@ -175,52 +172,64 @@ async function answer(acting: Acting, own: Own, id: string, text: string, root: 
 			`coordinator: message "${id}" can't be answered: it was, or never came here. Write to its project.`,
 		);
 	const { coordinator } = letter;
-	const there = await hearing(await ownOf({ ...acting, coordinator }, root), root);
-	await deliver(own, there, { id, text, line: letter.line, isAnswer: true }, root);
+	await deliver(own, await ownOf({ ...acting, coordinator }, root), { id, text, answers: letter.line }, root);
 	await letters.drop({ coordinator, id }, root);
 }
 
-/** The coordinator in `there`, refused where it hears nobody now. */
-async function hearing(there: Own, root: Root): Promise<Own> {
+/** Refuses to go on where the coordinator in `there` hears nobody now. */
+async function mustHear(there: Own, root: Root): Promise<void> {
 	if (there.session === "" || (await namedAt(there, there.session, root)) === undefined)
 		throw forbidden("coordinator: the one there hears nobody now: its session is Private, or not in its place", {
 			message: messages.message("letterAway"),
 		});
-	return there;
 }
 
-/** Has the coordinator in `there` hear letter `id` of the one in `own`, or its answer to that. Sent again, it is heard once. */
+/**
+ * Has the coordinator in `there` hear a letter of the one in `own`, or what it `answers` to one: that one's first line.
+ * Sent again, it is heard once.
+ */
 async function deliver(
 	own: Own,
-	{ session }: Own,
-	letter: Pick<Letter, "id" | "text"> & { readonly line: string; readonly isAnswer: boolean },
+	there: Own,
+	letter: Pick<Letter, "id" | "text"> & { readonly answers?: string },
 	root: Root,
 ): Promise<void> {
-	const { id, isAnswer } = letter;
+	await mustHear(there, root);
+	const { id, answers } = letter;
 	const from = await nameOf(own.place, root);
 	const said = { text: letterText({ ...letter, from }), author: authorNamed(from) };
-	const requestId = `coordinator:${isAnswer ? "answer" : "letter"}:${id}`;
-	const signal = AbortSignal.timeout(ARRIVES_MS);
-	const late = new Promise<never>((_, reject) => {
-		signal.addEventListener("abort", () =>
-			reject(
-				invalid("args", "coordinator: the one there didn't take it: its session doesn't start", {
-					message: messages.message("letterLate"),
-				}),
-			),
-		);
+	const requestId = `coordinator:${answers === undefined ? "letter" : "answer"}:${id}`;
+	const control = await root.get(SessionControl, { session: there.session });
+	const over = new AbortController();
+	const ctx = withAbortSignal(over.signal, root);
+	const late = sleep(ARRIVES_MS, ctx).then(() => {
+		throw invalid("args", "coordinator: the one there didn't take it: its session doesn't start", {
+			message: messages.message("letterLate"),
+		});
 	});
-	const arrives = async () => {
-		const control = await root.get(SessionControl, { session });
-		await control.send({ ...said, requestId, whenBusy: "followUp" }, withAbortSignal(signal, root));
-	};
-	await Promise.race([arrives(), late]);
+	try {
+		await Promise.race([control.send({ ...said, requestId, whenBusy: "followUp" }, ctx), late]);
+	} finally {
+		// What still waits ends.
+		late.catch(() => undefined);
+		over.abort();
+	}
 }
 
-/** Has `letter`, kept as one on its way to the coordinator in `there`, arrive. */
+/**
+ * Has a letter arrive at the coordinator in `there`; it waits for people where that fails. Known before it goes: what is
+ * there can't be turned down, nor go elsewhere, though the server ends between.
+ */
 async function send(own: Own, there: Own, { id, text }: Pick<Letter, "id" | "text">, root: Root): Promise<void> {
-	await deliver(own, there, { id, text, line: "", isAnswer: false }, root);
-	await (await root.get(LetterStore, {})).arrived({ id }, root);
+	const letters = await root.get(LetterStore, {});
+	try {
+		await letters.goes({ id, to: there.coordinator }, root);
+		await deliver(own, there, { id, text }, root);
+	} catch (error) {
+		await letters.goes({ id, to: "" }, root);
+		throw error;
+	}
+	await letters.arrived({ id }, root);
 }
 
 /** Has what was on its way when the server ended arrive, at the plugin's start; what can't waits for people. */
@@ -231,18 +240,19 @@ export function serveLetters(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 			const finish = async (root: Root) => {
 				const store = await root.get(CoordinatorStore, {});
 				const letters = await root.get(LetterStore, {});
-				const arrive = async ({ id, coordinator, to }: Kept) => {
+				const arrive = async ({ id }: Kept) => {
 					// One written since is on its way itself, or there by now.
 					const letter = await letters.one({ id }, root);
 					if (letter === null || letter.to === "" || letter.text === "") return;
+					const own = await ownOf({ store, turns, coordinator: letter.coordinator }, root);
 					try {
-						const own = await ownOf({ store, turns, coordinator }, root);
 						// Cast: any text finds one or none.
-						const there = await ownOf({ store, turns, coordinator: to as CoordinatorId }, root);
-						await send(own, await hearing(there, root), letter, root);
+						const there = await ownOf({ store, turns, coordinator: letter.to as CoordinatorId }, root);
+						await send(own, there, letter, root);
 					} catch (error) {
 						root.abortSignal?.throwIfAborted();
 						await letters.goes({ id, to: "" }, root);
+						await tellPeople(own, letter, root);
 						reportError("coordinator: a message to another project didn't arrive", error, root);
 					}
 				};
@@ -276,21 +286,15 @@ export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place
 		// Refused for an agent before.
 		if (there === undefined || caller.kind !== "person" || !(await may(caller.person, "mark", there, root)))
 			throw forbidden("coordinator: you can't write there", { message: messages.message("letterNoPlace") });
-		await hearing(there, root);
-		// Before it goes, but kept after: what didn't arrive allows nothing.
-		const links = (await letters.links.of.page({ coordinator }, LINKS_MAX, root)).items;
-		if (to === "always" && links.length >= LINKS_MAX && !links.some((link) => link.to === there.coordinator))
-			throw invalid("args", `coordinator: ${LINKS_MAX} projects are the most it may write to by itself`, {
-				message: messages.message("linksFull", LINKS_MAX),
-			});
-		// Known before it goes: what is there can't be turned down, nor go elsewhere, though the server ends between.
-		await letters.goes({ id, to: there.coordinator }, root);
-		try {
-			await send(own, there, letter, root);
-		} catch (error) {
-			await letters.goes({ id, to: "" }, root);
-			throw error;
+		if (to === "always") {
+			// Before it goes, but kept after: what didn't arrive allows nothing.
+			const links = (await letters.links.of.page({ coordinator }, LINKS_MAX, root)).items;
+			if (links.length >= LINKS_MAX && !links.some((link) => link.to === there.coordinator))
+				throw invalid("args", `coordinator: ${LINKS_MAX} projects are the most it may write to by itself`, {
+					message: messages.message("linksFull", LINKS_MAX),
+				});
 		}
+		await send(own, there, letter, root);
 		if (to === "always") {
 			const name = await nameOf(place, root);
 			await letters.link({ coordinator, to: there.coordinator, name, by: caller.person }, root);

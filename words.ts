@@ -9,9 +9,8 @@ import { toolName } from "./tool-names.ts";
 /** `text`, such as a name or what something is for, in one line. */
 export const inOneLine = (text: string) => text.trim().replace(/\s+/g, " ");
 
-/** The signs that have an emoji shown as one, or two as one; anywhere else nobody sees them. */
-const SHOWN_AS_EMOJI =
-	/(?<=\p{Extended_Pictographic})\ufe0f|(?<=[0-9#*])\ufe0f(?=\u20e3)|(?<=\p{Extended_Pictographic}|\p{Emoji_Modifier}|\ufe0f)\u200d(?=\p{Extended_Pictographic})/gu;
+/** Emoji, each whole: some hold signs that anywhere else nobody sees. */
+const EMOJI = /\p{RGI_Emoji}/gv;
 
 /** A letter of a script whose words are written with joiners between letters, such as Persian or Hindi. */
 const JOINED = [
@@ -43,7 +42,7 @@ const JOINERS = new RegExp(`(?<=[${JOINED}])[\\u200c\\u200d](?=[${JOINED}])`, "g
 const UNSEEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|\n(?:[^\S\n]*\n){4}|[^\S\n]{100}/u;
 
 /** Whether someone who reads `text` sees all of it. */
-const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(SHOWN_AS_EMOJI, "").replaceAll(JOINERS, ""));
+const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(EMOJI, "").replaceAll(JOINERS, ""));
 
 /** Refuses `texts` that people are to read whole before they agree, where they can't see all of them. */
 export function mustBeSeen(...texts: readonly string[]): void {

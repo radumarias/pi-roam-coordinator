@@ -25,15 +25,8 @@ import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
 import type { CoordinatorHeld } from "./panel.tsx";
 
-/** What was made in `workspace` and its threads (see the file's head). */
+/** The files people added and what was made in `workspace` and its threads (see the file's head). */
 export function ContextTab({ workspace, held }: { readonly workspace: WorkspaceId; readonly held: CoordinatorHeld }) {
-	const { t } = useMessages(messages);
-	const results = useSelection(Results, { workspace });
-	const names = useTargetNames({
-		workspaces: results.kind === "ready" ? results.rows.map(({ parent }) => parent) : [],
-	});
-	const action = useAction();
-	if (results.kind !== "ready") return <HoldState hold={results} />;
 	return (
 		<div className={styles.groups} data-coordinator-context="">
 			<FilesPart
@@ -42,6 +35,22 @@ export function ContextTab({ workspace, held }: { readonly workspace: WorkspaceI
 				session={held.data.session}
 				workspace={workspace}
 			/>
+			<MadePart workspace={workspace} />
+		</div>
+	);
+}
+
+/** What was made there, the newest first, and Add. */
+function MadePart({ workspace }: { readonly workspace: WorkspaceId }) {
+	const { t } = useMessages(messages);
+	const results = useSelection(Results, { workspace });
+	const names = useTargetNames({
+		workspaces: results.kind === "ready" ? results.rows.map(({ parent }) => parent) : [],
+	});
+	const action = useAction();
+	if (results.kind !== "ready") return <HoldState hold={results} />;
+	return (
+		<>
 			{results.rows.length === 0 ? (
 				<EmptyState.Root>
 					<EmptyState.Body>
@@ -74,7 +83,7 @@ export function ContextTab({ workspace, held }: { readonly workspace: WorkspaceI
 			) : null}
 			<ErrorLine text={action.error} />
 			<Add workspace={workspace} />
-		</div>
+		</>
 	);
 }
 

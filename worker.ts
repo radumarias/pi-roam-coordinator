@@ -208,29 +208,33 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 }
 
 /** The main conversation's list of what the workspace remembers: a section of its own, as it changes by itself. */
-function remembered(held: HeldCoordinator, objects: SessionObjects): PromptSection {
+const remembered = (held: HeldCoordinator, objects: SessionObjects) =>
+	listed("workspace_memory", held, objects, (read) => memoryText(read.memory.value ?? []));
+
+/** The main conversation's list of the files people added, a section of its own like that. */
+const added = (held: HeldCoordinator, objects: SessionObjects) =>
+	listed("workspace_files", held, objects, (read) =>
+		filesText(read.files.value ?? [], objects.agent.location.value?.machine),
+	);
+
+/** A section `key` of the main conversation alone, with what `text` makes of the Coordinator. */
+function listed(
+	key: string,
+	held: HeldCoordinator,
+	objects: SessionObjects,
+	text: (read: NonNullable<ReturnType<typeof readOf>>) => string | undefined,
+): PromptSection {
 	return {
-		key: "workspace_memory",
+		key,
 		render: ({ conversationId }) => {
-			const read = withTicks(held.ref, "read");
-			return read === undefined || !isMain(conversationId, objects)
-				? undefined
-				: memoryText(read.memory.value ?? []);
+			const read = readOf(held);
+			return read === undefined || !isMain(conversationId, objects) ? undefined : text(read);
 		},
 	};
 }
 
-/** The main conversation's list of the files people added, a section of its own like that. */
-function added(held: HeldCoordinator, objects: SessionObjects): PromptSection {
-	return {
-		key: "workspace_files",
-		render: ({ conversationId }) => {
-			const read = withTicks(held.ref, "read");
-			if (read === undefined || !isMain(conversationId, objects)) return undefined;
-			return filesText(read.files.value ?? [], objects.agent.location.value?.machine);
-		},
-	};
-}
+/** The Coordinator as Read gives it. */
+const readOf = ({ ref }: HeldCoordinator) => withTicks(ref, "read");
 
 /** What is known of the folder, by conversation: a subagent may go on after the main one's run. */
 type Ready = Map<string, Promise<string>>;

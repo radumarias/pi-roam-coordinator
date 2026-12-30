@@ -3,9 +3,9 @@
 // for, and taking it off the list.
 
 import { Button, Field, IconButton, Input, Stack, Text } from "@earendil-works/elanor-react";
-import { type Context, lastName, pathSegments, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { Files } from "@earendil-works/pi-roam/v1/files";
+import { type Context, pathSegments, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { Files, messages as filesMessages } from "@earendil-works/pi-roam/v1/files";
 import {
 	type Access,
 	ActionRow,
@@ -23,14 +23,13 @@ import {
 	useLinks,
 	useMessages,
 	useSheet,
-	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
 import { FilePicker, FolderPicker } from "@earendil-works/pi-roam/v1/web/files";
-import { useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
+import { useConversationLocation, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useRef, useState } from "react";
 import styles from "./app.module.css";
-import { type CoordinatorKind, FILE_LONGEST, type ProjectFile } from "./contract.ts";
+import { type CoordinatorKind, FILE_LONGEST, FILES_MAX, type ProjectFile } from "./contract.ts";
 import { useCloseWhileShown } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { appRoute } from "./route.ts";
@@ -92,7 +91,13 @@ export function FilesPart({ workspace, session, files, configure }: FilesPartPro
 				</div>
 			)}
 			{configure !== undefined && session !== null && sheet.isOpen(ADD) ? (
-				<AddFiles close={sheet.close} configure={configure} session={session} workspace={workspace} />
+				<AddFiles
+					close={sheet.close}
+					configure={configure}
+					room={FILES_MAX - files.length}
+					session={session}
+					workspace={workspace}
+				/>
 			) : null}
 			{configure !== undefined && opened !== undefined && sheet.isOpen(ABOUT) ? (
 				<SheetFrame onClose={sheet.close} title={opened.name}>
@@ -143,11 +148,14 @@ function FileRow({
 function AddFiles({
 	workspace,
 	session,
+	room,
 	configure,
 	close,
 }: {
 	readonly workspace: WorkspaceId;
 	readonly session: SessionId;
+	/** How many more there may be. */
+	readonly room: number;
 	readonly configure: Configure;
 	readonly close: () => void;
 }) {
@@ -204,7 +212,14 @@ function AddFiles({
 						onChoose={() => setPicks("folder")}
 					/>
 					{machine === undefined ? null : (
-						<Upload configure={configure} done={done} key={machine} machine={machine} session={session} />
+						<Upload
+							configure={configure}
+							done={done}
+							key={machine}
+							machine={machine}
+							room={room}
+							session={session}
+						/>
 					)}
 				</RowList>
 				<ErrorLine text={action.error} />
@@ -214,22 +229,20 @@ function AddFiles({
 }
 
 /**
- * The computers the reader may reach files on, the one chosen (first where new threads work, else This device), and the
- * folder threads work in there.
+ * The computers the reader may reach files on, the one chosen (first where threads work: the folder set for them, else
+ * where the coordinator itself does), and that folder there.
  */
 function useWhere(workspace: WorkspaceId, session: SessionId) {
 	const hold = useMachines(session);
 	const nearest = useNearestDefaults(workspace);
-	const devices = useThings(session, { kind: ThisDevice });
+	const own = useConversationLocation(session, undefined);
 	const [chosen, choose] = useState<MachineId>();
 	const machines = hold.kind === "ready" ? hold.rows.filter(({ access }) => access !== "none") : [];
-	const location = nearest.kind === "ready" ? nearest.defaults?.location : undefined;
-	const own = location?.kind === "folder" ? location.location : location?.kind === "scratch" ? location : undefined;
-	const device = devices.kind === "ready" ? devices.rows.at(-1)?.thing : undefined;
-	const has = (one: string | undefined) => machines.find(({ machine }) => machine === one)?.machine;
-	const machine = has(chosen) ?? has(own?.machine) ?? has(device) ?? machines[0]?.machine;
-	const folder =
-		location?.kind === "folder" && location.location.machine === machine ? location.location.folder : undefined;
+	const set = nearest.kind === "ready" ? nearest.defaults?.location : undefined;
+	const at = set?.kind === "folder" ? set.location : own.kind === "ready" ? own.chosen : null;
+	const has = (one: MachineId | undefined) => machines.find(({ machine }) => machine === one)?.machine;
+	const machine = has(chosen) ?? has(at?.machine) ?? machines[0]?.machine;
+	const folder = at?.machine === machine ? at?.folder : undefined;
 	return { machine, machines, choose, folder };
 }
 
@@ -238,35 +251,34 @@ function Upload({
 	configure,
 	session,
 	machine,
+	room,
 	done,
 }: {
 	readonly configure: Configure;
 	readonly session: SessionId;
 	readonly machine: MachineId;
+	/** How many more there may be. */
+	readonly room: number;
 	readonly done: () => void;
 }) {
 	const { t } = useMessages(messages);
+	const { t: failed } = useMessages(filesMessages);
 	const input = useRef<HTMLInputElement>(null);
 	const hold = useHeld(Files, { workspace: session, machine }, []);
 	const files = hold.kind === "ready" ? hold.held.plain : undefined;
 	const action = useAction(configure);
-	const [failed, setFailed] = useState(false);
 	const send = async (picked: readonly File[], ctx: Context) => {
+		// Nothing is sent that there is no room for.
+		if (picked.length > room) throw new Error(t("filesFull", FILES_MAX));
 		for (const file of picked) {
 			const { url, path } = await files!.attach({ name: file.name }, ctx);
 			const answer = await fetch(url, { method: "PUT", body: file }).catch(() => undefined);
-			if (answer?.ok !== true) return false;
+			if (answer?.ok !== true) throw new Error(failed("uploadFailed"));
 			await configure.addFile({ machine, path, name: file.name }, ctx);
 		}
-		return true;
 	};
 	const upload = async (picked: readonly File[]) => {
-		if (picked.length === 0) return;
-		setFailed(false);
-		const sent = await action.run((ctx) => send(picked, ctx));
-		if (sent.kind !== "done") return;
-		if (sent.value) done();
-		else setFailed(true);
+		if (picked.length > 0 && (await action.run((ctx) => send(picked, ctx))).kind === "done") done();
 	};
 	return (
 		<>
@@ -290,7 +302,7 @@ function Upload({
 				ref={input}
 				type="file"
 			/>
-			<ErrorLine text={failed ? t("fileNotUploaded") : action.error} />
+			<ErrorLine text={action.error} />
 		</>
 	);
 }
@@ -346,12 +358,4 @@ function AboutFile({
 			<Text className={styles.line}>{t("fileDropHint")}</Text>
 		</Stack>
 	);
-}
-
-/** What the bar over an opened file calls it: as people do, else by its own name. */
-export function nameAt(files: readonly ProjectFile[], [machine, ...names]: readonly string[]): string {
-	const known = files.find(
-		(file) => file.machine === machine && pathSegments(file.path).join("/") === names.join("/"),
-	);
-	return known?.name ?? lastName(names.at(-1) ?? "");
 }

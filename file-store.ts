@@ -3,8 +3,6 @@
 
 import {
 	bool,
-	EpochMs,
-	epochNow,
 	eq,
 	type FacetHost,
 	method,
@@ -14,23 +12,19 @@ import {
 	type PiRoamPrincipal,
 	queries,
 	query,
-	type Static,
 	str,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { CoordinatorId, FILES_MAX, FileFacts, ProjectFile } from "./contract.ts";
-import { nameOf } from "./memory-store.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { inOneLine } from "./words.ts";
 
 const Of = obj({ coordinator: CoordinatorId });
 const One = { coordinator: CoordinatorId, id: str() };
 
 /** What came of adding a file: it is `kept`, was `there` already, or there are as many as there may be (`full`). */
 const Added = oneOf("kept", "there", "full");
-
-/** What came of adding a file (see `Added`). */
-export type Added = Static<typeof Added>;
 
 const { machine, path, kind, name } = FileFacts;
 
@@ -58,10 +52,9 @@ const Files = coordinatorPlugin.table("project-file", {
 		id: str(),
 		machine: str<MachineId>(),
 		path: str(),
-		kind: str(),
+		kind: str<ProjectFile["kind"]>(),
 		name: str(),
 		about: str(),
-		at: EpochMs,
 	},
 	key: ["coordinator", "id"],
 	indexes: {},
@@ -77,27 +70,20 @@ export function serveFileStore(host: FacetHost<PiRoamPrincipal>): void {
 				.where((row) => eq(row.coordinator, coordinator))
 				.orderBy((row) => row.id);
 		return {
-			files: self.queries(
-				files,
-				{
-					// Cast: written by `add` alone, whose schema checked it.
-					map: ({ coordinator: _, kind, ...row }) => ({ ...row, kind: kind as ProjectFile["kind"] }),
-				},
-				{ of },
-			),
-			add: ({ coordinator, ...file }, ctx) =>
+			files: self.queries(files, { map: ({ coordinator: _, ...row }) => row }, { of }),
+			add: ({ coordinator, name, ...file }, ctx) =>
 				self.tx(async (tx) => {
 					const { items } = await tx.page(files, of({ coordinator }), FILES_MAX);
 					if (items.some(({ machine, path }) => machine === file.machine && path === file.path)) return "there";
 					if (items.length === FILES_MAX) return "full";
-					tx.put(files, { coordinator, id: uuidv7(), ...file, about: "", at: epochNow() });
+					tx.put(files, { coordinator, id: uuidv7(), ...file, name: inOneLine(name), about: "" });
 					return "kept";
 				}, ctx),
 			describe: ({ coordinator, id, about }, ctx) =>
 				self.tx(async (tx) => {
 					const before = await tx.get(files, { coordinator, id });
 					if (before === undefined) return false;
-					tx.put(files, { ...before, about: nameOf(about) });
+					tx.put(files, { ...before, about: inOneLine(about) });
 					return true;
 				}, ctx),
 			drop: (key, ctx) =>

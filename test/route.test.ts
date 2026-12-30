@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { sessionOf } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { type AppRoute, appRoute, CHAT, shownAt } from "../route.ts";
+import { type AppRoute, appRoute, CHAT, nameAt, shownAt } from "../route.ts";
 
 const own = sessionOf(ids.workspace("coordinator"));
 const thread = sessionOf(ids.workspace("thread"));
@@ -47,4 +48,15 @@ describe("what shows", () => {
 			target: { kind: "workspace", workspace: place },
 		});
 	});
+});
+
+it("calls an opened file as people do, else by its own name", () => {
+	const machine = "m1" as MachineId;
+	const files = [{ id: "f", machine, path: "/up/1-100%.pdf", kind: "file", name: "100%.pdf", about: "" } as const];
+	assert.equal(nameAt(files, ["m1", "up", "1-100%25.pdf"]), "100%.pdf");
+	assert.equal(nameAt(files, ["m2", "up", "1-100%25.pdf"]), "1-100%.pdf");
+	// A folder's pane puts its conversation first once someone moved there.
+	assert.equal(nameAt(files, ["12", "m1", "up"]), "up");
+	assert.equal(nameAt(files, ["m1"]), "/");
+	assert.equal(nameAt(files, []), "/");
 });

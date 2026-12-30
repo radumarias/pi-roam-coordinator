@@ -291,7 +291,6 @@ export const messages = coordinatorPlugin.messages({
 		fileFolder: "A folder on the computer",
 		fileUpload: "Upload from this device",
 		fileUploading: "Uploading…",
-		fileNotUploaded: "It didn't arrive. Try again.",
 		fileMachine: "Computer",
 		fileEdit: (name: string) => `Change ${name}`,
 		fileAbout: "What it is for",
@@ -299,8 +298,6 @@ export const messages = coordinatorPlugin.messages({
 		fileDrop: "Take it off the list",
 		fileDropHint: "The file itself stays where it is.",
 		fileGone: "Someone took this file off the list meanwhile.",
-		fileMissing: "Nothing is there under that path.",
-		fileAway: "The computer can't be reached now.",
 		fileName: "A name with a line break in it can't be told to the threads.",
 		filesFull: (most: number) =>
 			`There are ${most} files and folders, the most there may be. Add their folder instead.`,
@@ -588,7 +585,6 @@ export const messages = coordinatorPlugin.messages({
 		fileFolder: "Ein Ordner auf dem Computer",
 		fileUpload: "Von diesem Gerät hochladen",
 		fileUploading: "Wird hochgeladen …",
-		fileNotUploaded: "Sie ist nicht angekommen. Versuch es noch einmal.",
 		fileMachine: "Computer",
 		fileEdit: (name: string) => `${name} ändern`,
 		fileAbout: "Wofür sie ist",
@@ -596,8 +592,6 @@ export const messages = coordinatorPlugin.messages({
 		fileDrop: "Von der Liste nehmen",
 		fileDropHint: "Die Datei selbst bleibt, wo sie ist.",
 		fileGone: "Jemand hat diese Datei inzwischen von der Liste genommen.",
-		fileMissing: "Unter diesem Pfad ist nichts.",
-		fileAway: "Der Computer ist gerade nicht erreichbar.",
 		fileName: "Ein Name mit einem Zeilenumbruch lässt sich den Threads nicht sagen.",
 		filesFull: (most: number) =>
 			`Es gibt ${most} Dateien und Ordner, mehr geht nicht. Füge stattdessen ihren Ordner hinzu.`,

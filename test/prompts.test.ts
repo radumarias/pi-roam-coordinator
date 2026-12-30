@@ -27,7 +27,7 @@ it("lists the notes by name, and says how to keep one while there are none", () 
 
 it("says where the files people added are, on which machine where that is another, and nothing while there are none", () => {
 	const here = "m1" as MachineId;
-	const file = { id: "f", machine: here, kind: "file", about: "", at: 0 as EpochMs } as const;
+	const file = { id: "f", machine: here, kind: "file", about: "" } as const;
 	const told = filesText(
 		[
 			{ ...file, name: "spec.md", path: "/home/ann/spec.md", about: "What to build" },

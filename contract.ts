@@ -471,7 +471,6 @@ export const FileFacts = {
 	kind: oneOf("file", "folder"),
 	name: str(),
 	about: str(),
-	at: EpochMs,
 };
 
 /** A file or folder people added for all sessions here (see `FileFacts`). */

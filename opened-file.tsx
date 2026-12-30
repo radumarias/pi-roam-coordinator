@@ -17,6 +17,7 @@ import { appRoute, type FileRoute, type Route } from "./route.ts";
 
 /** The panes, by what they show. */
 const PANES = { file: FilePane.part, folder: FilesPane.part } as const;
+const KINDS = ["file", "folder"] as const;
 
 /** What `shown` names, in `workspace`'s panel. */
 export function OpenedFile({
@@ -37,17 +38,19 @@ export function OpenedFile({
 			area: `coordinator:${workspace}`,
 			// Untyped, as it stands for each entry's own value; what isn't a file or folder has no place here.
 			open: (entry: unknown, value?: unknown) => {
-				const part = sides(parts).find(({ part }) => part === (entry as { readonly part?: string }).part);
-				const kind = part?.part === PANES.file ? "file" : part?.part === PANES.folder ? "folder" : undefined;
-				if (part === undefined || kind === undefined) return;
-				const piece = appRoute.format({ kind, spot: part.pieceOf(value) });
+				// Cast: an entry's token, or the id of a thing.
+				const { part } = entry as { readonly part?: string };
+				const kind = KINDS.find((kind) => PANES[kind] === part);
+				if (kind === undefined) return;
+				const spot = paneOf(parts, kind)?.pieceOf(value) ?? [];
+				const piece = appRoute.format({ kind, spot });
 				links.open({ kind: "workspace", workspace }, { kind: "piece", piece });
 			},
 		}),
 		[parts, links, workspace],
 	);
 	if (parts === undefined) return null;
-	const Pane = sides(parts).find(({ part }) => part === PANES[shown.kind])?.component;
+	const Pane = paneOf(parts, shown.kind)?.component;
 	if (Pane === undefined) return <NotAvailable />;
 	const { kind } = shown;
 	return (
@@ -64,5 +67,6 @@ export function OpenedFile({
 	);
 }
 
-/** The entries of a session's side. */
-const sides = (parts: readonly SessionPart[] | undefined) => (parts ?? []).filter((part) => part.slot === "side");
+/** The pane that shows a `kind`. */
+const paneOf = (parts: readonly SessionPart[] | undefined, kind: FileRoute["kind"]) =>
+	parts?.filter((part) => part.slot === "side").find(({ part }) => part === PANES[kind]);

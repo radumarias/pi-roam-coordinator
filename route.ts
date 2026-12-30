@@ -2,8 +2,9 @@
 // (`shownAt`): one of the panel's tabs, a thread, a new thread's start, or whatever else the address names (a document,
 // a place below). Every one is a link and a step of the browser's Back.
 
-import type { SessionId, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { lastName, type SessionId, segmentsPath, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { RouteShape, Target, ViewRoute } from "@earendil-works/pi-roam/v1/web";
+import type { ProjectFile } from "./contract.ts";
 
 /**
  * The app's piece: none is the workspace itself (its chat, on a desktop beside its threads), `~threads` and `~context`
@@ -85,3 +86,12 @@ export function shownAt(route: AppRoute, focus: Focus, own: SessionId | null): S
 }
 
 const CHAT_SHOWN: Shown = { kind: "chat" };
+
+/** What the bar over an opened file calls it: as people do, else by its own name. */
+export function nameAt(files: readonly ProjectFile[], spot: readonly string[]): string {
+	// A folder's pane names the conversation first, by a number, once someone moved in it.
+	const [machine, ...names] = /^\d+$/.test(spot[0] ?? "") ? spot.slice(1) : spot;
+	const path = segmentsPath(names) ?? "";
+	const known = files.find((file) => file.machine === machine && file.path === path);
+	return known?.name ?? (lastName(path) || path);
+}

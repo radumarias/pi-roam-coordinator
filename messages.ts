@@ -206,7 +206,9 @@ export const messages = coordinatorPlugin.messages({
 		alertTrouble: (trouble: string) =>
 			trouble === "away"
 				? "The last alert didn't arrive: no answer there."
-				: `The last alert was refused there (${trouble}).`,
+				: trouble === "inside"
+					? "The last alert wasn't sent: this address leads into the network Pi runs in. Someone who may use its computer can save it."
+					: `The last alert was refused there (${trouble}).`,
 		alertSays: (event: AlertEvent, name: string, isPull: boolean) =>
 			`${name} ${isPull && event === "fails" ? "can't mend its pull request" : HAPPENED[event]}`,
 		cardSchedule: "Set a schedule",
@@ -477,7 +479,9 @@ export const messages = coordinatorPlugin.messages({
 		alertTrouble: (trouble: string) =>
 			trouble === "away"
 				? "Der letzte Hinweis kam nicht an: Dort antwortet niemand."
-				: `Der letzte Hinweis wurde dort abgelehnt (${trouble}).`,
+				: trouble === "inside"
+					? "Der letzte Hinweis wurde nicht gesendet: Die Adresse führt in das Netz, in dem Pi läuft. Wer dessen Computer benutzen darf, kann sie speichern."
+					: `Der letzte Hinweis wurde dort abgelehnt (${trouble}).`,
 		alertSays: (event: AlertEvent, name: string, isPull: boolean) =>
 			`${name} ${isPull && event === "fails" ? "bekommt den Pull Request nicht in Ordnung" : HAPPENED_DE[event]}`,
 		cardSchedule: "Zeitplan gesetzt",

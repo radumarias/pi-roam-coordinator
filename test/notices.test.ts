@@ -89,6 +89,9 @@ const alertsOf = (tea: Tea, test: (alerts: AlertsShown) => boolean, what: string
 const noticesOf = (tea: Tea, test: (all: readonly Notice[]) => boolean, what: string) =>
 	noticesFor(world, world.owner, tea, test, what);
 
+const settingOf = ({ coordinator }: Tea) =>
+	world.t.host.root(async (ctx) => (await ctx.get(NoticeStore, {})).setting({ coordinator }, ctx), context);
+
 /** Has all that waits to be sent be due now. */
 const dueNow = ({ coordinator }: Tea) =>
 	world.t.host.root(async (ctx) => {
@@ -127,6 +130,17 @@ describe("a thread that asks people something", () => {
 		await notesOf(world, world.owner, tea, ([note]) => note?.line === "Still waiting.", "its answer");
 		await noticesOf(tea, ({ length }) => length === 1, "one notice");
 		assert.equal(got.length, 1);
+	});
+
+	it("isn't done while its question waits, whatever else it says", async () => {
+		const { tea, thread } = await asking({ events: ["asks", "done"] });
+		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "Any news?" }, ctx));
+		await notesOf(world, world.owner, tea, ([note]) => note?.line === "Still waiting.", "its answer");
+		const all = await noticesOf(tea, ({ length }) => length > 0, "its notices");
+		assert.deepEqual(
+			all.map(({ event }) => event),
+			["asks"],
+		);
 	});
 
 	it("is told of again while the service is away, but not where it refuses", async () => {
@@ -217,8 +231,12 @@ describe("where alerts go", () => {
 			}),
 			/address/,
 		);
+		// A name may lead inside, too: whoever may go there may have it so.
+		await set(tea, { address: "https://pi.example/x" });
+		assert.equal((await settingOf(tea)).isAnywhere, true);
 		await set(tea, { address: "" });
 		await alertsOf(tea, ({ to }) => to === "", "none");
+		assert.equal((await settingOf(tea)).isAnywhere, false);
 		await assert.rejects(
 			coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.testAlert({}, ctx)),
 			/no address/,
@@ -234,6 +252,7 @@ describe("where alerts go", () => {
 		});
 		await set(tea, { address: "https://hooks.slack.com/services/x" }, editor);
 		await alertsOf(tea, ({ to }) => to === "hooks.slack.com", "it");
+		assert.equal((await settingOf(tea)).isAnywhere, false);
 		await assert.rejects(set(tea, { address }, editor));
 		await assert.rejects(set(tea, { address: "https://localhost/x" }, editor));
 	});

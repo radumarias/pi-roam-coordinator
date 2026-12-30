@@ -7,6 +7,7 @@ import { useLinks, useMessages, usePageSlot, useThing } from "@earendil-works/pi
 import { useEffect, useEffectEvent, useRef } from "react";
 import { CoordinatorKind, type Notice } from "./contract.ts";
 import { useCoordinators, useOwnCoordinator } from "./coordinators.ts";
+import { type Heard, hearing } from "./heard.ts";
 import { messages } from "./messages.ts";
 import { AlertsHere } from "./slots.ts";
 
@@ -32,7 +33,7 @@ function Project({ workspace, name }: { readonly workspace: WorkspaceId; readonl
 	const notices = hold.kind === "ready" ? hold.held.data.notices : undefined;
 	const { t } = useMessages(messages);
 	const links = useLinks();
-	const seen = useRef<ReadonlySet<string>>(undefined);
+	const heard = useRef<Heard>(undefined);
 	const show = ({ id, event, session, name: thread, text, url }: Notice) => {
 		if (!document.hidden && document.hasFocus()) return;
 		try {
@@ -48,14 +49,13 @@ function Project({ workspace, name }: { readonly workspace: WorkspaceId; readonl
 				told.close();
 			};
 		} catch {
-			// Phones' browsers have none for a page; the switch says so where it is set.
+			// A browser that has none for a page any more; the switch says so where it is set.
 		}
 	};
 	const look = useEffectEvent((now: readonly Notice[]) => {
-		const before = seen.current;
-		// The oldest first.
-		if (before !== undefined) for (const one of now.toReversed()) if (!before.has(one.id)) show(one);
-		seen.current = new Set([...(before ?? []), ...now.map(({ id }) => id)]);
+		const { news, heard: after } = hearing(heard.current, now);
+		for (const one of news) show(one);
+		heard.current = after;
 	});
 	useEffect(() => {
 		if (notices !== undefined) look(notices);

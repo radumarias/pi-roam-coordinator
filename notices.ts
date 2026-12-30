@@ -4,7 +4,7 @@
 // archived or elsewhere, also when it became so before the alert went.
 //
 // An address is as good as a password: it is never shown again, and what its server answers is nobody's to read but for
-// the status. One inside the server's own network is only for who may use its computer.
+// the status. One inside the server's own network, also by a name that leads there, is only for who may use its computer.
 
 import {
 	type Ctx,
@@ -14,12 +14,13 @@ import {
 	type FacetHost,
 	forbidden,
 	invalid,
+	isChordError,
 	type PiRoamPrincipal,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { checkMachine, machineAnswer } from "@earendil-works/pi-roam/v1/server/environments";
-import { addressIn, type Message, messageOf, triesAgainIn, writtenAs } from "./alert-message.ts";
+import { type Address, addressIn, type Message, messageOf, triesAgainIn, writtenAs } from "./alert-message.ts";
 import { Bell } from "./bell.ts";
 import { thisMachine } from "./cloning.ts";
 import type { AlertsShown, SetAlerts } from "./contract.ts";
@@ -27,6 +28,7 @@ import { messages } from "./messages.ts";
 import { type AlertSetting, NO_ALERTS_SET, NoticeStore } from "./notice-store.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { whenDue } from "./scope.ts";
+import { send } from "./send.ts";
 import { type Known, namedAt, type Own, ownOf, placed } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, inWorkspace } from "./threads.ts";
@@ -101,17 +103,16 @@ async function projectOf({ place }: Own, setting: AlertSetting, root: Root) {
 	return { project: (await placed(place, root))?.name ?? "", link: linkTo(setting, place) };
 }
 
-/** Sends `message`; `trouble`: the status it was refused with, or `away` (`""`: it arrived); `isPassing`: that may pass. */
-async function post({ address, form }: AlertSetting, message: Message, ctx: Root) {
+/**
+ * Sends `message`; `trouble`: the status it was refused with, `inside` where it may not go, or `away` (`""`: it arrived);
+ * `isPassing`: that may pass.
+ */
+async function post({ address, form, isAnywhere }: AlertSetting, message: Message, ctx: Root) {
 	const { abortSignal: signal } = withAbortSignal(AbortSignal.timeout(ANSWER_MS), ctx);
 	try {
-		const { headers, body } = writtenAs(form, message);
-		// Followed, it could lead where its address was not allowed to.
-		const init = { method: "POST", headers, body, redirect: "manual", signal } as const;
-		const answer = await fetch(address, init);
-		await answer.body?.cancel();
-		const { status } = answer;
-		return { trouble: answer.ok ? "" : `${status}`, isPassing: status === 429 || status >= 500 };
+		const status = await send(address, writtenAs(form, message), { isAnywhere }, signal!);
+		if (status === "inside") return { trouble: status, isPassing: false };
+		return { trouble: status >= 200 && status < 300 ? "" : `${status}`, isPassing: status === 429 || status >= 500 };
 	} catch {
 		ctx.abortSignal?.throwIfAborted();
 		return { trouble: "away", isPassing: true };
@@ -136,17 +137,28 @@ export function setAlerts(acting: Acting, opened: Own["place"], changes: SetAler
 			throw invalid("args", "coordinator: that is no address alerts can be sent to", {
 				message: messages.message("alertAddressNone"),
 			});
-		if (goes?.isPublic === false) await mayUseThisComputer(acting, own, root);
+		const isAnywhere = goes !== undefined && (await mayGoInside(acting, own, goes, root));
 		const page = origin === undefined ? undefined : addressIn(origin)?.url.origin;
 		const set = {
 			...(events === undefined ? {} : { events: [...new Set(events)] }),
-			...(address === undefined ? {} : { address: goes?.url.href ?? "" }),
+			...(address === undefined ? {} : { address: goes?.url.href ?? "", isAnywhere }),
 			...(form === undefined ? {} : { form }),
 			...(page === undefined ? {} : { origin: page }),
 		};
 		return store.set({ coordinator, ...set }, root);
 	};
 	return inWorkspace(acting, opened, act, ctx);
+}
+
+/** Whether `address` may lead into the server's own network, as it may for who may go there; refused where it does openly. */
+async function mayGoInside(acting: Acting, own: Own, { isPublic }: Address, root: Root): Promise<boolean> {
+	try {
+		await mayUseThisComputer(acting, own, root);
+		return true;
+	} catch (error) {
+		if (!isPublic || !isChordError(error, "forbidden")) throw error;
+		return false;
+	}
 }
 
 /** Refuses who may not use the computer Pi runs on: from there its own network is reached. */

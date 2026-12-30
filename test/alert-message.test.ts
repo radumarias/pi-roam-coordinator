@@ -81,6 +81,21 @@ describe("the request", () => {
 		});
 	});
 
+	it("calls nobody in Slack's or Discord's channels, whatever a thread quotes", () => {
+		const { body } = writtenAs("slack", { ...message, text: "Post @everyone and <@123>?" });
+		const { text } = JSON.parse(body);
+		assert.doesNotMatch(text, /@everyone|<@|@123/);
+		assert.match(text.replaceAll("\u200b", ""), /Post @everyone and &lt;@123&gt;\?/);
+	});
+
+	it("is short enough for Discord, which takes 2,000 characters", () => {
+		const long = Array.from({ length: 10 }, () => told({ text: "Oak & <pine>? ".repeat(100) }));
+		const { text } = JSON.parse(writtenAs("slack", messageOf(long, TEA)).body);
+		assert.ok(text.length <= 2_000, `${text.length}`);
+		assert.match(text, /^\*Tea: 10 things for you\*\nGreen asks/);
+		assert.match(text, /\|Open>$/);
+	});
+
 	it("is the message as JSON for anything else", () => {
 		assert.deepEqual(JSON.parse(writtenAs("json", message).body), message);
 	});
@@ -108,6 +123,7 @@ describe("an address", () => {
 			"http://ntfy.sh/tea",
 			"https://localhost/x",
 			"https://localhost./x",
+			"https://localhost.localdomain/x",
 			"https://127.0.0.1/x",
 			"https://2130706433/x",
 			"https://[::1]/x",

@@ -37,13 +37,14 @@ import { coordinatorPlugin } from "./plugin.ts";
 const Of = { coordinator: CoordinatorId };
 
 /**
- * What a Coordinator's people chose; `address` where alerts go (`""`: nowhere), `origin` the address they open Pi at,
- * `trouble` what kept the last alert from arriving (`""`: nothing).
+ * What a Coordinator's people chose; `address` where alerts go (`""`: nowhere), `isAnywhere` whether that may lead into
+ * the server's own network, `origin` the address they open Pi at, `trouble` what kept the last alert from arriving (`""`: nothing).
  */
 export const AlertSetting = obj({
 	...Of,
 	events: arr(AlertEvent),
 	address: str(),
+	isAnywhere: bool(),
 	form: AlertForm,
 	origin: str(),
 	trouble: str(),
@@ -56,6 +57,7 @@ export type AlertSetting = Static<typeof AlertSetting>;
 export const NO_ALERTS_SET: Omit<AlertSetting, "coordinator"> = {
 	events: [...FIRST_ALERTS],
 	address: "",
+	isAnywhere: false,
 	form: "ntfy",
 	origin: "",
 	trouble: "",
@@ -100,6 +102,7 @@ export const NoticeStore = coordinatorPlugin.local("notices", {
 				...Of,
 				events: opt(arr(AlertEvent)),
 				address: opt(str()),
+				isAnywhere: opt(bool()),
 				form: opt(AlertForm),
 				origin: opt(str()),
 				trouble: opt(str()),
@@ -127,6 +130,7 @@ const Settings = coordinatorPlugin.table("alert-setting", {
 		...Of,
 		events: json(arr(AlertEvent), { version: 1 }),
 		address: str(),
+		isAnywhere: bool(),
 		form: str(),
 		origin: str(),
 		trouble: str(),

@@ -39,6 +39,7 @@ import {
 	modelAnswering,
 	moving,
 	newSession,
+	noticesFor,
 	notesOf,
 	questionsFor,
 	saidIn,
@@ -588,6 +589,10 @@ describe("what happened unseen", () => {
 		await switchPlugin(world, true);
 		await missedAt(tea);
 		await notesOf(world, world.owner, tea, ([note]) => note?.line === "The note is written.", "its line");
+		// People, too: it may have asked them something.
+		const [notice] = await noticesFor(world, world.owner, tea, ({ length }) => length === 1, "the notice");
+		assert.deepEqual([notice!.event, notice!.session], ["fails", thread]);
+		assert.match(notice!.text, /nobody heard of/);
 	});
 
 	it("is told of the first work given to a thread a person made", async () => {

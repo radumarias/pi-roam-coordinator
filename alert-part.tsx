@@ -115,7 +115,8 @@ function HereRow() {
 	const { t } = useMessages(messages);
 	const [isOn, setOn] = usePageSlot(AlertsHere);
 	const [why, setWhy] = useState<"alertsHereNone" | "alertsHereRefused">();
-	// It has none for a page that isn't at a secure address, and phones' have none for any page.
+	// It has none for a page that isn't at a secure address. Phones' have none for any page, and say so only as one is
+	// made.
 	const mayShow = typeof Notification !== "undefined" && window.isSecureContext;
 	const isAllowed = mayShow && Notification.permission === "granted";
 	const turn = async (on: boolean) => {
@@ -123,8 +124,13 @@ function HereRow() {
 		if (!on) return setOn(false);
 		if (!mayShow) return setWhy("alertsHereNone");
 		const answer = await Notification.requestPermission();
-		if (answer === "granted") setOn(true);
-		else setWhy("alertsHereRefused");
+		if (answer !== "granted") return setWhy("alertsHereRefused");
+		try {
+			new Notification(t("alertsHere"), { body: t("alertsHereUse") });
+			setOn(true);
+		} catch {
+			setWhy("alertsHereNone");
+		}
 	};
 	return (
 		<SwitchRow

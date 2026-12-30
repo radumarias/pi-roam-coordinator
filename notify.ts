@@ -33,7 +33,7 @@ export async function notify(coordinator: CoordinatorId, news: News, root: Root)
 
 /**
  * Has people be told of what a run of `session` came to: its questions that wait for them (`isOpen`), a failure, or its
- * answer where the coordinator is told of that, too (`isLoud`).
+ * answer where that is news and nothing waits for them (`isLoud`).
  */
 export async function notifyRun(
 	coordinator: CoordinatorId,

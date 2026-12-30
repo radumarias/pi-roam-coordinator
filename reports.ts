@@ -28,7 +28,7 @@ import { RequestOutcomeOf, ServerRuntime } from "@earendil-works/pi-roam/v1/serv
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
-import { notifyRun } from "./notify.ts";
+import { notify, notifyRun } from "./notify.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -160,6 +160,9 @@ function unseen(touchedAt: EpochMs, seen: EpochMs, { arrivesMs }: Looks): boolea
 	return touchedAt > seen && touchedAt < epochNow() - arrivesMs;
 }
 
+/** What people are told of a thread that did something unseen. */
+const MISSED = "Something happened there that nobody heard of. It may have asked something: have a look.";
+
 /** Records that thread `live` did something unseen. */
 async function missed(
 	{ store, coordinator, turns }: Known,
@@ -179,6 +182,8 @@ async function missed(
 		const report = missedReport(row, touchedAt, touchedAt);
 		const line = await newestLine(session, root);
 		await store.record({ ...seen, line, resolved: false, said: "", reports: [report] }, root);
+		const unheard = { event: "fails", session, key: `${session}:missed:${touchedAt}`, text: MISSED } as const;
+		await notify(coordinator, unheard, root);
 		// It may have opened a pull request.
 		await askSoon(session, root);
 	});
@@ -263,7 +268,7 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 				const done = isRun && isQuiet && !news.asking && (await onlyReads(known, session, root));
 				await store.record({ coordinator, session, ...news, ...(done ? { resolved: true } : {}) }, root);
 				if (isRun) await queue.endRun({ thread: session }, root);
-				const isLoud = !isQuiet && news.reports.some((one) => one.run === run.run);
+				const isLoud = !isQuiet && !news.asking && news.reports.some((one) => one.run === run.run);
 				await notifyRun(coordinator, session, run, { isLoud, isOpen }, root);
 			});
 		} else await notifyRun(known.coordinator, session, run, { isLoud: false, isOpen }, root);

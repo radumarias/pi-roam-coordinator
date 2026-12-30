@@ -454,8 +454,10 @@ describe("the app", () => {
 			await b.settled("[data-coordinator-settings-screen]");
 			await shot(b, "72-alerts");
 			await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Green", brief: "Ask", model }, ctx));
-			await b.wait("window.told.length === 1");
-			const [told] = await b.evaluate<readonly { title: string; body: string }[]>("window.told");
+			await b.wait("window.told.length === 2");
+			const [tried, told] = await b.evaluate<readonly { title: string; body: string }[]>("window.told");
+			// Switched on, it shows that it can.
+			assert.equal(tried!.title, "Alerts in this browser");
 			assert.equal(told!.title, "Tea: Green asks you something");
 			assert.match(told!.body, /Oak\?/);
 			await b.evaluate("window.last.onclick()");

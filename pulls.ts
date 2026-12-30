@@ -385,7 +385,7 @@ async function keptOf(
 	return one === undefined ? [] : [{ ...asked, of: one, next, isMerged }];
 }
 
-/** How long after a pull request was opened it isn't called ready yet: its checks may be about to begin. */
+/** How long after a pull request was opened or pushed to it isn't called ready yet: its checks may be about to begin. */
 const FRESH_MS = 2 * 60_000;
 
 /** For how long after that it may have been held back. */
@@ -395,16 +395,22 @@ const YOUNG_MS = 60 * 60_000;
 async function tellReady(coordinator: CoordinatorId, pull: Found, { row, thread }: Asked, root: Root): Promise<void> {
 	const { url, number, title, state, commit } = pull;
 	if ((state !== "open" && state !== "approved") || thread.resolved) return;
-	const age = Math.abs(epochNow() - Date.parse(pull.createdAt));
+	const age = Math.abs(epochNow() - Date.parse(pull.updatedAt));
 	const isChanged = row.url !== url || row.state !== state;
 	if (age < FRESH_MS || !(isChanged || age < YOUNG_MS)) return;
 	const text = `#${number} ${title}`;
-	const news = { session: row.session, key: `${url}:${state}:${commit}`, text, url };
+	const news = { session: row.session, key: `${url}:${commit}`, text, url };
 	await notify(coordinator, { event: "review", ...news }, root);
 }
 
 /** What is kept of a pull request. */
-const factsOf = ({ createdAt: _createdAt, commit: _commit, stands: _stands, ...facts }: Found): Pull => facts;
+const factsOf = ({
+	createdAt: _createdAt,
+	updatedAt: _updatedAt,
+	commit: _commit,
+	stands: _stands,
+	...facts
+}: Found): Pull => facts;
 
 /** When to ask about a thread's pull request next. */
 function nextOf(atGitHub: boolean, pull: Pull | undefined, row: StoredPull, { touchedAt, resolved }: Thread): EpochMs {

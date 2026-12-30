@@ -219,9 +219,20 @@ describe("a thread's pull request", () => {
 		await seen(one, checked("c1"), "running");
 		await seen(one, pullNode("open", 12, { headRefOid: "c1" }), "open");
 		await told(1);
+		// Its checks may be about to begin.
+		const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+		await seen(one, pullNode("open", 12, { headRefOid: "c2", updatedAt: ago(0) }), "open");
+		await told(1);
 		await seen(one, checked("c2"), "running");
-		await seen(one, pullNode("open", 12, { headRefOid: "c2" }), "open");
+		await seen(one, pullNode("open", 12, { headRefOid: "c2", updatedAt: ago(3) }), "open");
 		await told(2);
+		// Who approved it knows.
+		await seen(one, pullNode("open", 12, { headRefOid: "c2", reviewDecision: "APPROVED" }), "approved");
+		await told(2);
+		// Without checks nothing changes but the time.
+		await seen(one, pullNode("open", 12, { headRefOid: "c3", title: "Third", updatedAt: ago(0) }), "open");
+		await seen(one, pullNode("open", 12, { headRefOid: "c3", title: "Later", updatedAt: ago(3) }), "open");
+		await told(3);
 	});
 
 	it("merged, is no word on another one that could not be asked about", async () => {

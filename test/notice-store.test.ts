@@ -112,6 +112,7 @@ it("forgets a deleted session's and a deleted Coordinator's", async () => {
 		coordinator: c1,
 		events: FIRST_ALERTS,
 		address: "",
+		isAnywhere: false,
 		form: "ntfy",
 		origin: "",
 		trouble: "",

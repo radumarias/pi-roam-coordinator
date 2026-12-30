@@ -23,7 +23,7 @@ import type { Bell } from "./bell.ts";
 import { isOver, isReady } from "./contract.ts";
 import { followsSet, followUp, type Open } from "./following.ts";
 import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs, type Run, repositoryOf } from "./git.ts";
-import { askFor, type Found, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
+import { askFor, type Found, type Heard, nextAsk, type Pull, projectKey, pullsIn, type Repository } from "./github.ts";
 import { NoticeStore } from "./notice-store.ts";
 import { notify } from "./notify.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -328,8 +328,7 @@ async function sourceOf(
 ): Promise<Source | undefined> {
 	const repository = await repositoryOfRemote(at, folder.root, remote, root);
 	if (repository === undefined) return undefined;
-	const { host, owner, name } = repository;
-	return { key: [folder.machine, folder.place, host, owner, name].join("\n").toLowerCase(), at, repository };
+	return { key: [folder.machine, folder.place, projectKey(repository)].join("\n"), at, repository };
 }
 
 /** Asks about `branches` of one repository. */
@@ -388,8 +387,8 @@ async function keptOf(
 	const one = open ?? found[0];
 	const next = nextOf(heads.length > 0, one?.pull, row, thread);
 	const { id, next: planned } = row;
-	const at = one && { commit: one.pull.commit, head: one.name, remote: one.remote };
-	const pull = one === undefined ? null : { ...factsOf(one.pull), ...at! };
+	const pull =
+		one === undefined ? null : { ...factsOf(one.pull), commit: one.pull.commit, head: one.name, remote: one.remote };
 	const isMerged = await known.pulls.answered({ id, asked: planned, pull, next }, root);
 	// After that: of what is kept as over nobody is told.
 	if (one !== undefined) await tellReady(known, one.pull, asked, root);

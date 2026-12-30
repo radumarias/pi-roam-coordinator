@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { type FileError, OneThing, placedFolder, type Result } from "@earendil-works/pi-roam/v1/server";
-import { MachineConnections, type MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
+import { MachineConnections, type MachineHost, placedLocation } from "@earendil-works/pi-roam/v1/server/environments";
 import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { PROJECTS, type Wanted, wantedIn } from "./clone.ts";
 import type { CloneInput } from "./contract.ts";
@@ -99,11 +99,13 @@ export async function cloneTarget({ into }: CloneInput, ctx: Root, usual?: Machi
 export async function cloned(
 	workspace: WorkspaceId,
 	repository: string,
-	target: LocationChoice,
+	target: LocationChoiceInput,
 	ctx: Root,
 ): Promise<LocationChoice & { readonly kind: "folder" }> {
 	const { machine, folder: into } =
-		target.kind === "folder" ? target.location : { machine: target.machine, folder: undefined };
+		target.kind === "folder"
+			? await placedLocation(workspace, target.location, ctx)
+			: { machine: target.machine, folder: undefined };
 	const asked = { workspace, machine, repository, ...(into === undefined ? {} : { into }) };
 	const folder = await (await ctx.get(Cloner, {})).clone(asked, ctx);
 	return { kind: "folder", location: { machine, folder } };

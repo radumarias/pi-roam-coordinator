@@ -2,6 +2,7 @@
 // where people's copy of each is, what it is called and how threads work in it. A table of its own, beside the others.
 
 import {
+	and,
 	bool,
 	type Ctx,
 	eq,
@@ -17,6 +18,7 @@ import {
 	queries,
 	query,
 	str,
+	type Tx,
 	union,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
@@ -39,7 +41,7 @@ export const RepositoryStore = coordinatorPlugin.local("repositories", {
 	members: {
 		/** A Coordinator's, by when they were added. */
 		repositories: queries(ProjectRepository, { of: Of }),
-		/** One, whoever's; `null` where it is gone. */
+		/** One, whoever's, also one that was dropped: threads begun in it go on as they were. */
 		one: method(obj({ id: str() }), union([ProjectRepository, nul()])),
 		/** Adds one, unless the same folder is there; under a `name` no other has. */
 		add: method(obj({ coordinator: CoordinatorId, machine, folder, name }), Added),
@@ -62,9 +64,10 @@ const Repositories = coordinatorPlugin.table("project-repository", {
 		name: str(),
 		base: str(),
 		setup: str(),
+		dropped: bool(),
 	},
 	key: ["id"],
-	indexes: { by_coordinator: ["coordinator", "id"] },
+	indexes: { by_coordinator: ["coordinator", "dropped", "id"] },
 });
 
 /** The repositories in the list of `coordinator`. */
@@ -109,9 +112,17 @@ export function serveRepositoryStore(host: FacetHost<PiRoamPrincipal>): void {
 		/** Those of `coordinator`: index `by_coordinator`. */
 		const of = ({ coordinator }: { coordinator: CoordinatorId }) =>
 			query(Repositories)
-				.where((row) => eq(row.coordinator, coordinator))
+				.where((row) => and(eq(row.coordinator, coordinator), eq(row.dropped, false)))
 				.orderBy((row) => row.id);
-		const shown = ({ coordinator: _, ...row }: ProjectRepository & { readonly coordinator: CoordinatorId }) => row;
+		type Row = ProjectRepository & { readonly coordinator: CoordinatorId; readonly dropped: boolean };
+		const shown = ({ coordinator: _, dropped: _dropped, ...row }: Row) => row;
+		/** Changes one that is in the list of `coordinator`; whether it is. */
+		const changed = async (tx: Tx, coordinator: CoordinatorId, id: string, changes: Partial<Row>) => {
+			const row = await tx.get(repositories, { id });
+			if (row?.coordinator !== coordinator || row.dropped) return false;
+			tx.update(repositories, { id }, changes);
+			return true;
+		};
 		return {
 			repositories: self.queries(repositories, { map: shown }, { of }),
 			one: async (key, ctx) => {
@@ -124,21 +135,12 @@ export function serveRepositoryStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (items.some((row) => row.machine === machine && row.folder === folder)) return "there";
 					if (items.length === REPOSITORIES_MAX) return "full";
 					const free = freeName(inOneLine(name), [OWN_REPOSITORY, ...items.map(({ name }) => name)]);
-					tx.put(repositories, { id: uuidv7(), coordinator, machine, folder, name: free, base: "", setup: "" });
+					const row = { id: uuidv7(), coordinator, machine, folder, name: free, base: "", setup: "" };
+					tx.put(repositories, { ...row, dropped: false });
 					return "kept";
 				}, ctx),
-			change: ({ coordinator, id, ...changes }, ctx) =>
-				self.tx(async (tx) => {
-					if ((await tx.get(repositories, { id }))?.coordinator !== coordinator) return false;
-					tx.update(repositories, { id }, changes);
-					return true;
-				}, ctx),
-			drop: ({ coordinator, id }, ctx) =>
-				self.tx(async (tx) => {
-					if ((await tx.get(repositories, { id }))?.coordinator !== coordinator) return false;
-					tx.delete(repositories, { id });
-					return true;
-				}, ctx),
+			change: ({ coordinator, id, ...changes }, ctx) => self.tx((tx) => changed(tx, coordinator, id, changes), ctx),
+			drop: ({ coordinator, id }, ctx) => self.tx((tx) => changed(tx, coordinator, id, { dropped: true }), ctx),
 			clear: ({ coordinator }, ctx) =>
 				self.tx(async (tx) => {
 					tx.deleteWhere(repositories, (row) => eq(row.coordinator, coordinator));

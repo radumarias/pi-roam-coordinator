@@ -125,6 +125,10 @@ export function besideText(place: OwnPlace, name: string, how: HowMade): string 
 - Change and commit there what belongs to that repository; the people's own copy is ${root}: change nothing in it.${oddsText(place, how)}`;
 }
 
+/** What it reads where it has its `folder` in the repository `name` after all, which was there all the while. */
+export const besideAgainText = (name: string, folder: string) =>
+	`You have your folder in the repository ${name} again:\n\n    ${folder}`;
+
 /** What it reads where its folder in the repository `name` can't be had any more, for `why`. */
 export const besideNoneText = (name: string, why: string) =>
 	`Your folder in the repository ${name} can't be made now: ${why.replace(/\.$/, "")}. Go on without it, and say so where your work needs it.`;

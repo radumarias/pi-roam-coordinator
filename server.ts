@@ -174,11 +174,9 @@ export default defineFacet((host, self) => {
 					);
 				const tick = machineTick(caller);
 				if (tick !== undefined) requires.push({ kind: "answer", workspace: parent, thing: machine, caller, tick });
-				location =
-					chosen.kind === "scratch"
-						? chosen
-						: { kind: "folder", location: await placedLocation(parent, chosen.location, ctx) };
-				if (clone !== undefined) location = await cloned(parent, clone.repository, location, ctx);
+				if (clone !== undefined) location = await cloned(parent, clone.repository, chosen, ctx);
+				else if (chosen.kind === "scratch") location = chosen;
+				else location = { kind: "folder", location: await placedLocation(parent, chosen.location, ctx) };
 			}
 			if (location === null && (await thisMachine(ctx)) === undefined)
 				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });

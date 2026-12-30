@@ -43,6 +43,7 @@ import type { Bell } from "./bell.ts";
 import {
 	type CoordinatorId,
 	isOver,
+	OWN_REPOSITORY,
 	type ProjectRepository,
 	REPOSITORIES_EACH,
 	type ThreadFolder,
@@ -68,7 +69,7 @@ import {
 	removeFolder,
 	repositoryOf,
 } from "./git.ts";
-import { hostIn, isGitHub, isGitHubs, pullText, type Repository, repositoryAt } from "./github.ts";
+import { hostIn, isGitHub, isGitHubs, projectKey, pullText, type Repository, repositoryAt } from "./github.ts";
 import { notify } from "./notify.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { NO_PULLS_SET, PullStore, type StoredPull } from "./pull-store.ts";
@@ -79,6 +80,7 @@ import type { send } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 import { BEFORE_ALL } from "./words.ts";
 import {
+	besideAgainText,
 	besideNoneText,
 	besideText,
 	branchFor,
@@ -203,7 +205,7 @@ async function settingsOf(store: Store, coordinator: CoordinatorId, ctx: Root) {
 	return (await store.settings.one.page({ coordinator }, 1, ctx)).items[0] ?? UNSET;
 }
 
-/** How threads work in the repository of `row`; as nobody set anything in one that isn't in the list any more. */
+/** How threads work in the repository of `row`, also in one that isn't in the list any more. */
 async function settingsFor(store: Store, { coordinator, repository }: StoredFolder, ctx: Root) {
 	if (repository === "") return settingsOf(store, coordinator, ctx);
 	const found = await (await ctx.get(RepositoryStore, {})).one({ id: repository }, ctx);
@@ -356,21 +358,34 @@ export async function repositoriesFor(
 			);
 		if (source.machine !== (sources[0] ?? source).machine)
 			throw invalid("args", "coordinator: these repositories are on different computers, and a thread works on one");
-		// Several places in one repository are one: it gets all of it. So are its working copies, which share its branches.
-		if (!sources.some(({ common }) => common === source.common)) sources.push(source);
+		// Several places in one working copy are one: it gets all of it.
+		if (!sources.some(({ root }) => root === source.root)) sources.push(source);
 	}
-	return sources.length < 2 ? sources : eachOnce(sources, ctx);
+	if (sources.length > 1) await mustDiffer(sources, ctx);
+	return sources;
 }
 
-/** Of several clones of one project at GitHub the first alone: a branch of one name in both would be one pull request. */
-async function eachOnce(sources: readonly Source[], ctx: Root): Promise<readonly Source[]> {
-	const keys = await Promise.all(
-		sources.map(async ({ at, root }) => {
-			const found = await repositoryOfRemote(at, root, "", ctx);
-			return found === undefined ? root : [found.host, found.owner, found.name].join("/").toLowerCase();
-		}),
-	);
-	return sources.filter((_source, index) => keys.indexOf(keys[index]!) === index);
+/**
+ * Refuses two copies of one project: a branch of one name would be one in both working copies of a repository, and one
+ * pull request in both clones of one at GitHub. Where a clone is of can't always be told, which is no reason.
+ */
+async function mustDiffer(sources: readonly Source[], ctx: Root): Promise<void> {
+	const seen = new Map<string, string>();
+	const placed = sources.map(async ({ at, root }) => {
+		const found = await repositoryOfRemote(at, root, "", ctx).catch(() => undefined);
+		ctx.abortSignal?.throwIfAborted();
+		return found === undefined ? undefined : projectKey(found);
+	});
+	for (const [index, project] of (await Promise.all(placed)).entries()) {
+		const { common, called } = sources[index]!;
+		const name = called || OWN_REPOSITORY;
+		for (const key of [common, ...(project === undefined ? [] : [project])]) {
+			const other = seen.get(key) ?? name;
+			if (other !== name)
+				throw invalid("args", `coordinator: "${other}" and "${name}" are copies of one project: name one of them`);
+			seen.set(key, name);
+		}
+	}
 }
 
 /**
@@ -904,19 +919,25 @@ async function besideReady(known: Known & Working, seeing: Seeing, first: Stored
 	const { work } = known;
 	const all = await allFoldersOf(work, first.session as SessionId, ctx);
 	const made = all.map(async (row) => {
-		const { id, beside, state, why: before } = row;
+		const { id, beside, state, why: before, folder } = row;
 		if (beside !== first.id) return;
-		if (state !== "preparing") await work.move({ id, from: state, to: "preparing", why: "" }, ctx);
+		// What it was told, or is to be told, of one that couldn't be made is over.
+		const wasGone = state === "failed";
+		const news = wasGone ? "" : row.news;
+		if (state !== "preparing") await work.move({ id, from: state, to: "preparing", why: "", news }, ctx);
 		try {
-			await madeReady(known, seeing, row, ctx);
-			await work.move({ id, from: "preparing", to: "ready" }, ctx);
+			await madeReady(known, seeing, { ...row, news }, ctx);
+			const now = (await folderRow(work, id, ctx))?.news ?? "";
+			const again = wasGone && !now.includes(folder) ? { news: besideAgainText(calledIn(row), folder) + now } : {};
+			await work.move({ id, from: "preparing", to: "ready", ...again }, ctx);
 		} catch (error) {
 			ctx.abortSignal?.throwIfAborted();
 			const why = error instanceof Error ? error.message : String(error);
 			const isFirst = first.sent === 0;
 			// It is told once of what stays in the way.
-			const news = isFirst || why === before ? {} : { news: besideNoneText(calledIn(row), why) };
-			await work.move({ id, from: "preparing", to: "failed", why, at: epochNow(), ...news }, ctx);
+			const news = wasGone && why === before ? row.news : besideNoneText(calledIn(row), why);
+			const told = isFirst ? {} : { news };
+			await work.move({ id, from: "preparing", to: "failed", why, at: epochNow(), ...told }, ctx);
 			if (isFirst) throw new Error(`${calledIn(row)}: ${why}`);
 		}
 	});

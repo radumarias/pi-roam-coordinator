@@ -76,10 +76,17 @@ it("keeps how threads work in each, and is changed by its own Coordinator alone"
 	assert.equal(await store.drop({ coordinator: other, id }, context), false);
 	assert.equal(await store.drop({ coordinator, id }, context), true);
 	assert.equal(await store.drop({ coordinator, id }, context), false);
-	assert.equal(await store.one({ id }, context), null);
-	await store.add(SHOP, context);
-	await store.clear({ coordinator }, context);
+	assert.equal(await store.change({ coordinator, id, base: "" }, context), false);
 	assert.deepEqual(await all(), []);
+	// Threads begun in it go on as they were.
+	assert.equal((await store.one({ id }, context))?.setup, "npm ci");
+	await store.add(SHOP, context);
+	assert.deepEqual(
+		(await all()).map(({ name, setup }) => [name, setup]),
+		[["shop", ""]],
+	);
+	await store.clear({ coordinator }, context);
+	assert.deepEqual([await all(), await store.one({ id }, context)], [[], null]);
 	await close();
 });
 

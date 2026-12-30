@@ -4,7 +4,7 @@
 
 import { type Ctx, invalid, lastName, type PiRoamPrincipal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { placedLocation } from "@earendil-works/pi-roam/v1/server/environments";
-import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
+import type { LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { peoplesOwn, workPlace } from "./beginning.ts";
 import { cloned, cloneTarget } from "./cloning.ts";
 import { type AddRepository, REPOSITORIES_MAX, type SetRepository } from "./contract.ts";
@@ -41,16 +41,10 @@ export function addRepository(
 						await cloneTarget(clone, root, (await workPlace(own, root))?.location.machine);
 			const { machine } = wanted.kind === "folder" ? wanted.location : wanted;
 			await mustUse(acting.caller, own, machine, root);
-			const folderAt = async () => {
-				const at: LocationChoice =
-					wanted.kind === "folder"
-						? { kind: "folder", location: await placedLocation(place, wanted.location, root) }
-						: wanted;
-				if (clone !== undefined) return (await cloned(place, clone.repository, at, root)).location;
-				// Cast: only what is cloned begins without a folder.
-				return peoplesOwn((at as LocationChoice & { readonly kind: "folder" }).location, root);
-			};
-			const { folder } = await folderAt();
+			const { folder } =
+				clone === undefined
+					? await peoplesOwn(await placedLocation(place, chosen!, root), root)
+					: (await cloned(place, clone.repository, wanted, root)).location;
 			const host = await reached(acting.keep(), place, machine, root);
 			if (host === undefined) throw invalid("args", `coordinator: machine ${machine} can't be reached now`);
 			// Each is one line of what the agents are told.

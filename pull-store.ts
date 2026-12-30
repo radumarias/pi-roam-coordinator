@@ -29,6 +29,9 @@ import {
 import { CoordinatorId, PullFacts, type PullState } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 
+/** What GitHub said of one (see `StoredPull`). */
+const Answer = { ...PullFacts, commit: str(), head: str(), remote: str() };
+
 /**
  * A thread's pull request as stored, by its folder's id: `number` 0 while none is known, `commit` its last one (`""`:
  * not known), `head` the branch it is of,
@@ -36,7 +39,6 @@ import { coordinatorPlugin } from "./plugin.ts";
  * nothing), `isSettled` whether this one is merged and that was seen to, `settledAt` when its thread was done with then
  * (`NO_TIME`: it wasn't).
  */
-const Heard = { ...PullFacts, commit: str(), head: str(), remote: str() };
 const StoredPull = obj({
 	id: str(),
 	coordinator: CoordinatorId,
@@ -45,7 +47,7 @@ const StoredPull = obj({
 	trouble: str(),
 	isSettled: bool(),
 	settledAt: EpochMs,
-	...Heard,
+	...Answer,
 });
 
 /** A thread's pull request as stored (see `StoredPull`). */
@@ -88,7 +90,7 @@ export const PullStore = coordinatorPlugin.local("pulls", {
 			obj({
 				id: str(),
 				asked: EpochMs,
-				pull: union([obj(Heard), nul()]),
+				pull: union([obj(Answer), nul()]),
 				next: EpochMs,
 			}),
 			bool(),

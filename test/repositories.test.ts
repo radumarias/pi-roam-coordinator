@@ -152,6 +152,15 @@ async function bothWorked(commands: readonly string[], more: readonly string[] =
 /** Where a thread's folder in `store` is, as its commands find it. */
 const inStore = () => `cd "${world.t.home}"/.pi-coordinator/store/*`;
 
+/** Has the folder of `thread` that couldn't be made be due to be tried again, as it is after a while. */
+const tryAgain = (thread: WorkspaceId) =>
+	world.t.host.root(async (ctx) => {
+		const work = await ctx.get(WorkStore, {});
+		const { items } = await work.folders.ofSessions.page({ sessions: [thread] }, 9, ctx);
+		const { id } = items.find(({ state }) => state === "failed")!;
+		await work.move({ id, from: "failed", to: "failed", at: epochOf(1) }, ctx);
+	}, context);
+
 /** Has all pull requests due to be asked about now, as they are after a while. */
 const dueNow = () =>
 	world.t.host.root(async (ctx) => {
@@ -229,15 +238,40 @@ describe("a thread that works in several repositories", () => {
 		assert.equal(await there(own.folder), true);
 		// Tried again after a while, not at each step.
 		await rename(away, shop.root);
-		await world.t.host.root(async (ctx) => {
-			const work = await ctx.get(WorkStore, {});
-			const [row] = (await work.folders.ofSessions.page({ sessions: [thread] }, 9, ctx)).items.filter(
-				({ state }) => state === "failed",
-			);
-			await work.move({ id: row!.id, from: "failed", to: "failed", at: epochOf(1) }, ctx);
-		}, context);
+		await tryAgain(thread);
 		await say(world, thread, "And there?");
 		assert.match(await saidIn(world, thread, (text) => text.includes("Back."), "it back"), /toolResult: black/);
+	});
+
+	it("hears that it has a folder back that was there all the while", async () => {
+		const { at, thread, store } = await bothWorked(
+			[`echo green > green.md && ${COMMIT} green`, `${inStore()} && echo black > black.md`],
+			[
+				bash("pwd"),
+				"Without.",
+				bash("pwd"),
+				bash(`cat "${world.t.home}"/.pi-coordinator/store/*/black.md`),
+				"Back.",
+			],
+		);
+		await rename(shop.root, join(world.t.home, "away"));
+		await archive(at, thread);
+		await eventually(
+			async () => (await foldersOf(world, world.owner, at, () => true, "them")).length < 2,
+			"one gone",
+		);
+		await archive(at, thread, false);
+		await say(world, thread, "Go on");
+		await saidIn(world, thread, (text) => text.includes("Without."), "its answer");
+		await rename(join(world.t.home, "away"), shop.root);
+		await tryAgain(thread);
+		await say(world, thread, "And there?");
+		const said = await saidIn(world, thread, (text) => text.includes("Back."), "it back");
+		assert.match(
+			said,
+			/folder in the repository store can't be made[\s\S]*have your folder in the repository store again/,
+		);
+		assert.ok(said.split("again:")[1]!.includes(store.folder), said);
 	});
 
 	it("says in which of them something is wrong, and goes on once that is seen to", async () => {
@@ -471,7 +505,7 @@ describe("the list of repositories", () => {
 		);
 	});
 
-	it("takes a thread's folder for the people's own copy, and two working copies of a repository for one", async () => {
+	it("takes a thread's folder for the people's own copy, and gives a thread one copy of a project alone", async () => {
 		const { at, own, store } = await bothWorked([], [], ["Heard."]);
 		await add(at, join(store.folder, "shop"));
 		const release = join(world.t.home, "release");
@@ -482,39 +516,33 @@ describe("the list of repositories", () => {
 			all.map(({ folder }) => folder),
 			[shop.root, release],
 		);
-		const model = await modelAnswering(world, ["Done."]);
-		const { thread } = await coordinatingAs(world, at, (ref, ctx) =>
-			ref.start({ title: "Once", brief: "Do it.", model, repositories: ["own", "release", "store"] }, ctx),
-		);
-		const its = await foldersOf(
-			world,
-			world.owner,
-			at,
-			(rows) => rows.filter(({ session }) => session === thread).length > 0,
-			"its folders",
-		);
 		// Two clones of one project at GitHub are one, too: a branch of one name in both would be one pull request.
 		await git(shop.root, "remote", "set-url", "origin", "https://github.com/ann/store.git");
 		const again = join(world.t.home, "again");
 		await git(world.t.home, "clone", "-q", shop.origin, again);
 		await git(again, "remote", "set-url", "origin", "git@github.com:Ann/store.git");
 		await add(at, again);
-		const { thread: other } = await coordinatingAs(world, at, (ref, ctx) =>
-			ref.start({ title: "Twice", brief: "Do it.", model, repositories: ["store", "again"] }, ctx),
+		await coordinatingAs(world, at, async (ref, ctx) => {
+			for (const [one, other] of [
+				["own", "release"],
+				["store", "again"],
+			] as const)
+				await assert.rejects(
+					ref.start({ title: "Twice", brief: "Do it.", repositories: [one, other] }, ctx),
+					new RegExp(`"${one}" and "${other}" are copies of one project`),
+				);
+		});
+		assert.notEqual(own.folder, store.folder);
+	});
+
+	it("has a thread work in a folder's whole repository once, though that is named, too", async () => {
+		const at = await coordinatorAnswering(world, ["Hi."], { folder: shop.root });
+		await add(at, join(shop.root, "shop"));
+		const model = await modelAnswering(world, ["Done."]);
+		await coordinatingAs(world, at, (ref, ctx) =>
+			ref.start({ title: "Once", brief: "Do it.", model, repositories: ["own", "shop"] }, ctx),
 		);
-		const those = await foldersOf(
-			world,
-			world.owner,
-			at,
-			(rows) => rows.some(({ session }) => session === other),
-			"its folder",
-		);
-		assert.equal(those.filter(({ session }) => session === other).length, 1);
-		assert.deepEqual(its.flatMap(({ session, repository }) => (session === thread ? [repository] : [])).toSorted(), [
-			"store",
-			"tea",
-		]);
-		assert.notEqual(own.session, thread);
+		await foldersIn(at, "ready", 1);
 	});
 
 	it("takes only what is in a git repository, and drops one without touching it or its threads", async () => {

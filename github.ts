@@ -252,6 +252,9 @@ function pullOf(nodes: readonly Node[]): Found | null {
 	};
 }
 
+/** What tells the project at GitHub that `repository` is from others, however people write it. */
+export const projectKey = ({ host, owner, name }: Repository) => [host, owner, name].join("/").toLowerCase();
+
 /** Whether two names of repositories are the same: GitHub doesn't tell large letters from small. */
 export const isSame = (one: string | undefined, other: string) => one?.toLowerCase() === other.toLowerCase();
 

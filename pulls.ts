@@ -390,7 +390,8 @@ async function keptOf(
 	const { id, next: planned } = row;
 	const { name: head, remote } = one ?? { name: "", remote: "" };
 	const pull = one === undefined ? null : factsOf(one.pull);
-	const isMerged = await known.pulls.answered({ id, asked: planned, pull, head, remote, next }, root);
+	const commit = one?.pull.commit ?? "";
+	const isMerged = await known.pulls.answered({ id, asked: planned, pull, commit, head, remote, next }, root);
 	// After that: of what is kept as over nobody is told.
 	if (one !== undefined) await tellReady(known, one.pull, asked, root);
 	return one === undefined ? [] : [{ ...asked, of: one, next, isMerged }];
@@ -442,17 +443,23 @@ async function othersOf(seeing: Seeing, known: Asking, { id, session }: StoredPu
 async function hasMore(
 	seeing: Seeing,
 	folder: StoredFolder,
-	pull: StoredPull | undefined,
+	{ commit, remote, head }: Pick<StoredPull, "commit" | "remote" | "head"> = { commit: "", remote: "", head: "" },
 	root: Root,
 ): Promise<boolean> {
 	const at = await reached(seeing.keep(), folder.place, folder.machine, root);
 	if (at === undefined) return true;
 	const git = gitOn(at, root);
-	const { names, isOwn } = await branchesOf(git, folder);
-	// As it was pushed last: its last commit isn't kept.
-	const last = { commit: "", remote: pull?.remote ?? "", head: pull?.head ?? "", base: folder.base };
-	const more = names.map(async (name) => (await isOwn(name, "", name)) && goesOn(git, folder.root, name, last));
-	return (await Promise.all(more)).includes(true);
+	const last = { commit, remote, head, base: folder.base };
+	try {
+		const { names, isOwn } = await branchesOf(git, folder);
+		const more = names.map(async (name) => (await isOwn(name, "", name)) && goesOn(git, folder.root, name, last));
+		return (await Promise.all(more)).includes(true);
+	} catch (error) {
+		root.abortSignal?.throwIfAborted();
+		// Its repository may be gone, which must not keep others from hearing of theirs.
+		reportError("coordinator: a thread's other repository", error, root);
+		return true;
+	}
 }
 
 /** Resolves a thread whose pull request was merged, once it rests: at work, it may have more to come. */

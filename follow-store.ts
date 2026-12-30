@@ -86,7 +86,8 @@ export const FollowStore = coordinatorPlugin.local("follows", {
 			ofSessions: obj({ sessions: arr(str()) }),
 		}),
 		settings: queries(StoredFollowSettings, { one: Of }),
-		one: method(obj({ id: str() }), union([StoredFollow, nul()])),
+		/** What thread `session` was told of the pull request of its folder `id`. */
+		of: method(obj({ id: str(), session: SessionId }), union([StoredFollow, nul()])),
 		keep: method(StoredFollow, nul()),
 		forget: method(obj({ session: str() }), nul()),
 		/** Thread `session` heard what waited for it under `id`, or isn't to, at `at`. */
@@ -101,10 +102,20 @@ export const FollowStore = coordinatorPlugin.local("follows", {
 	},
 });
 
-/** (One called `follows` had a row per thread.) */
+const Columns = { ...Follow, told: json(Followed, { version: 1 }), waits: json(Waits, { version: 1 }) };
+const { id: _id, ...ColumnsThen } = Columns;
+
+/** As it was when a thread had one folder at most: each row is taken over once it is asked for. */
+const FollowsThen = coordinatorPlugin.table("follows", {
+	version: 1,
+	columns: ColumnsThen,
+	key: ["session"],
+	indexes: { by_coordinator: ["coordinator", "session"] },
+});
+
 const Follows = coordinatorPlugin.table("folder-follows", {
 	version: 1,
-	columns: { ...Follow, told: json(Followed, { version: 1 }), waits: json(Waits, { version: 1 }) },
+	columns: Columns,
 	key: ["id"],
 	indexes: { by_coordinator: ["coordinator", "session", "id"], by_session: ["session"] },
 });
@@ -132,6 +143,7 @@ export async function heard({ id, thread }: Item, ctx: Ctx<PiRoamPrincipal>): Pr
 export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(FollowStore, (_params, self) => {
 		const follows = self.table(Follows);
+		const then = self.table(FollowsThen);
 		const settings = self.table(Settings);
 		// Index `by_coordinator`; in the order of their pull requests (`pull-store.ts`), so as many of these are the same.
 		const ofCoordinator = ({ coordinator }: { readonly coordinator: CoordinatorId }) =>
@@ -166,7 +178,18 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 						query(Settings).where((row) => eq(row.coordinator, coordinator)),
 				},
 			),
-			one: async (key, ctx) => (await follows.get(key, ctx)) ?? null,
+			of: async ({ id, session }, ctx) => {
+				const kept = await follows.get({ id }, ctx);
+				if (kept !== undefined || (await then.get({ session }, ctx)) === undefined) return kept ?? null;
+				return self.tx(async (tx) => {
+					const old = await tx.get(then, { session });
+					if (old === undefined) return (await tx.get(follows, { id })) ?? null;
+					const row = { ...old, id };
+					tx.put(follows, row);
+					tx.delete(then, { session });
+					return row;
+				}, ctx);
+			},
 			keep: (row, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(follows, row);
@@ -176,6 +199,7 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					// Cast: an id compared as the text it is.
 					tx.deleteWhere(follows, (row) => eq(row.session, session as SessionId));
+					tx.delete(then, { session: session as SessionId });
 					return null;
 				}, ctx),
 			given: ({ session, id, at }, ctx) =>
@@ -213,18 +237,21 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 					const since = on && before?.follows !== true ? at : (before?.since ?? at);
 					tx.put(settings, { coordinator, follows: on, since });
 					// Whoever switches it off sees to it, and on again it starts anew.
-					if (!on)
-						for await (const { id, told } of tx.rows(follows, ofCoordinator({ coordinator })))
-							tx.update(
-								follows,
-								{ id },
-								{ isStuck: false, looked: "", waits: null, told: { ...told, tries: 0 } },
-							);
+					if (on) return null;
+					const anew = (told: Followed) => ({
+						...{ isStuck: false, looked: "", waits: null },
+						told: { ...told, tries: 0 },
+					});
+					for await (const { id, told } of tx.rows(follows, ofCoordinator({ coordinator })))
+						tx.update(follows, { id }, anew(told));
+					const ofThen = query(FollowsThen).where((row) => eq(row.coordinator, coordinator));
+					for await (const { session, told } of tx.rows(then, ofThen)) tx.update(then, { session }, anew(told));
 					return null;
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>
 				self.tx(async (tx) => {
 					tx.deleteWhere(follows, (row) => eq(row.coordinator, coordinator));
+					tx.deleteWhere(then, (row) => eq(row.coordinator, coordinator));
 					tx.delete(settings, { coordinator });
 					return null;
 				}, ctx),

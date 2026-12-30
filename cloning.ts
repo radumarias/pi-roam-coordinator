@@ -83,10 +83,13 @@ export async function thisMachine(ctx: Root): Promise<MachineId | undefined> {
 	return found === "" ? undefined : (found as MachineId);
 }
 
-/** Where a project is cloned into, as a location to be checked like any: a scratch choice for the usual folder. */
-export async function cloneTarget({ into }: CloneInput, ctx: Root): Promise<LocationChoiceInput> {
+/**
+ * Where a project is cloned into, as a location to be checked like any: a scratch choice for the usual folder, on
+ * machine `usual` where that is given, else the computer Pi runs on.
+ */
+export async function cloneTarget({ into }: CloneInput, ctx: Root, usual?: MachineId): Promise<LocationChoiceInput> {
 	if (into !== undefined) return { kind: "folder", location: into };
-	const machine = await thisMachine(ctx);
+	const machine = usual ?? (await thisMachine(ctx));
 	if (machine === undefined)
 		throw forbidden("coordinator: no machine to clone on", { message: messages.message("noMachine") });
 	return { kind: "scratch", machine };

@@ -8,6 +8,7 @@ import {
 	bool,
 	EpochMs,
 	eq,
+	evolveTable,
 	type FacetHost,
 	gt,
 	inArray,
@@ -29,7 +30,8 @@ import { CoordinatorId, PullFacts, type PullState } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 
 /**
- * A thread's pull request as stored, by its folder's id: `number` 0 while none is known, `head` the branch it is of,
+ * A thread's pull request as stored, by its folder's id: `number` 0 while none is known, `commit` its last one (`""`:
+ * not known), `head` the branch it is of,
  * `remote` where that is, as the repository names it or its address (`""`: where work goes), `next` when to ask about it (`NO_TIME`: not until its thread did more), `trouble` what is in the way of that (`""`:
  * nothing), `isSettled` whether this one is merged and that was seen to, `settledAt` when its thread was done with then
  * (`NO_TIME`: it wasn't).
@@ -39,6 +41,7 @@ const StoredPull = obj({
 	coordinator: CoordinatorId,
 	next: EpochMs,
 	session: SessionId,
+	commit: str(),
 	head: str(),
 	remote: str(),
 	trouble: str(),
@@ -88,6 +91,7 @@ export const PullStore = coordinatorPlugin.local("pulls", {
 				id: str(),
 				asked: EpochMs,
 				pull: union([obj(PullFacts), nul()]),
+				commit: str(),
 				head: str(),
 				remote: str(),
 				next: EpochMs,
@@ -105,7 +109,7 @@ export const PullStore = coordinatorPlugin.local("pulls", {
 	},
 });
 
-const Pulls = coordinatorPlugin.table("pulls", {
+const PullsV1 = coordinatorPlugin.table("pulls", {
 	version: 1,
 	columns: {
 		id: str(),
@@ -129,6 +133,9 @@ const Pulls = coordinatorPlugin.table("pulls", {
 	indexes: { by_next: ["next", "id"], by_coordinator: ["coordinator", "session", "id"], by_session: ["session"] },
 });
 
+/** Version 2: its last commit. */
+const Pulls = evolveTable(PullsV1, (table) => table.add("commit", str({ default: "" })));
+
 /** What is set where nothing is. */
 export const NO_PULLS_SET = { drafts: false };
 
@@ -140,7 +147,7 @@ const Settings = coordinatorPlugin.table("pull-settings", {
 });
 
 /** What is known where there is no pull request. */
-const NONE = { head: "", remote: "", number: 0, url: "", title: "", state: "open", failed: 0 } as const;
+const NONE = { commit: "", head: "", remote: "", number: 0, url: "", title: "", state: "open", failed: 0 } as const;
 
 /** Serves `PullStore` on `host`. */
 export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
@@ -210,12 +217,12 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(pulls, { ...row, coordinator, session, next: at, opened: opened || row.opened });
 					return null;
 				}, ctx),
-			answered: ({ id, asked, pull, head, remote, next }, ctx) =>
+			answered: ({ id, asked, pull, commit, head, remote, next }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(pulls, { id });
 					if (row === undefined) return false;
 					const isNews = pull?.state === "merged" && row.settled !== pull.url;
-					const facts = pull === null ? NONE : { ...pull, head, remote };
+					const facts = pull === null ? NONE : { ...pull, commit, head, remote };
 					const seen = isNews && row.opened ? { settled: pull.url, settledAt: NO_TIME } : {};
 					tx.update(
 						pulls,

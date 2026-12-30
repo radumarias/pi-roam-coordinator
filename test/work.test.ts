@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { epochOf } from "@earendil-works/pi-roam/v1";
 import {
+	besideNoneText,
 	besideText,
 	branchFor,
 	folderText,
@@ -151,6 +152,7 @@ describe("what a thread is told of its folder", () => {
 		assert.match(text, /thread\/green-1[\s\S]*origin\/main[\s\S]*out of date/);
 		assert.doesNotMatch(text, /You are in it already/);
 		assert.match(besideText(shop, "shop-2", { stale: false, back: true, instead: "" }), /made anew/);
+		assert.match(besideNoneText("shop-2", "it is gone."), /repository shop-2 can't be made now: it is gone\. Go/);
 	});
 
 	it("says that it was made anew for a thread that goes on", () => {

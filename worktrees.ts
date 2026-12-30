@@ -79,6 +79,7 @@ import type { send } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 import { BEFORE_ALL } from "./words.ts";
 import {
+	besideNoneText,
 	besideText,
 	branchFor,
 	FIRST_WORK,
@@ -355,8 +356,8 @@ export async function repositoriesFor(
 			);
 		if (source.machine !== (sources[0] ?? source).machine)
 			throw invalid("args", "coordinator: these repositories are on different computers, and a thread works on one");
-		// Several places in one repository are one: it gets all of it.
-		if (!sources.some(({ root }) => root === source.root)) sources.push(source);
+		// Several places in one repository are one: it gets all of it. So are its working copies, which share its branches.
+		if (!sources.some(({ common }) => common === source.common)) sources.push(source);
 	}
 	return sources;
 }
@@ -522,11 +523,12 @@ export async function ready(
 		const { id, state, why } = row;
 		const isThere = (one: StoredFolder) => one.state === "ready" || one.state === "kept";
 		const isOneLost = async () => {
-			// Those beside it are made ready with it.
-			if (!all.every(isThere)) return true;
+			// Those beside it are made ready with it. One it was told to go on without is tried again with that only.
+			const its = all.filter(({ beside, state }) => beside === "" || state !== "failed" || row.sent === 0);
+			if (!its.every(isThere)) return true;
 			const at = await reached(keep(), row.place, row.machine, ctx);
 			// Deleted by hand, it is made again as one that is gone; that is refused for one with files in it.
-			return (await Promise.all(all.map((one) => isLost(at, one, ctx)))).includes(true);
+			return (await Promise.all(its.map((one) => isLost(at, one, ctx)))).includes(true);
 		};
 		const missing = isThere(row) && !asked && (await isOneLost());
 		if (state === "ready" && !missing) {
@@ -879,7 +881,10 @@ const prepare: Act = async (known, seeing, { id, state }, ctx) => {
 	}
 };
 
-/** Makes the folders beside `first` ready, in the thread's other repositories; throws what went wrong in one of them. */
+/**
+ * Makes the folders beside `first` ready, in the thread's other repositories. What goes wrong in one of them is thrown
+ * while the thread knows nothing of its work yet; later it goes on without that one, and is told.
+ */
 async function besideReady(known: Known & Working, seeing: Seeing, first: StoredFolder, ctx: Root): Promise<void> {
 	const { work } = known;
 	const all = await allFoldersOf(work, first.session as SessionId, ctx);
@@ -894,7 +899,8 @@ async function besideReady(known: Known & Working, seeing: Seeing, first: Stored
 			ctx.abortSignal?.throwIfAborted();
 			const why = error instanceof Error ? error.message : String(error);
 			await work.move({ id, from: "preparing", to: "failed", why, at: epochNow() }, ctx);
-			throw new Error(`${calledIn(row)}: ${why}`);
+			if (first.sent === 0) throw new Error(`${calledIn(row)}: ${why}`);
+			await work.change({ id, news: besideNoneText(calledIn(row), why) }, ctx);
 		}
 	});
 	for (const one of await Promise.allSettled(made)) if (one.status === "rejected") throw one.reason;

@@ -190,6 +190,27 @@ describe("a thread that works in several repositories", () => {
 		assert.equal((await foldersIn(at, "ready"))("tea").folder, own.folder);
 	});
 
+	it("goes on in the one it works in once another repository is gone, and is told", async () => {
+		const { at, thread, own } = await bothWorked(
+			[`echo green > green.md && ${COMMIT} green`, `${inStore()} && echo black > black.md && ${COMMIT} black`],
+			[bash("cat green.md"), bash("cat green.md"), "More."],
+		);
+		await archive(at, thread);
+		await allGone();
+		await rm(shop.root, { recursive: true });
+		await archive(at, thread, false);
+		await say(world, thread, "Go on");
+		const said = await saidIn(world, thread, (text) => text.includes("More."), "its answer");
+		assert.match(said, /folder in the repository store can't be made[\s\S]*toolResult: green/);
+		const all = await foldersOf(world, world.owner, at, (rows) => rows.length === 2, "both");
+		const states = all.map(({ repository, state }) => [repository, state]).toSorted();
+		assert.deepEqual(states, [
+			["store", "failed"],
+			["tea", "ready"],
+		]);
+		assert.equal(await there(own.folder), true);
+	});
+
 	it("says in which of them something is wrong, and goes on once that is seen to", async () => {
 		const model = await modelAnswering(world, [bash(`${inStore()} && cat ready.txt`), "Written."]);
 		const tell =
@@ -288,7 +309,15 @@ describe("a thread that works in several repositories", () => {
 		await new Promise((done) => setTimeout(done, 1_000));
 		assert.equal((await notesOf(world, world.owner, at, () => true, "the note"))[0]!.resolved, false);
 		assert.deepEqual([await there(own.folder), await there(store.folder)], [true, true]);
-		answers(node("tea", "merged", 12), node("store", "merged", 7));
+		// Merged as one commit, and GitHub took their branches away: what was in them is known by their last commits.
+		const last = async (repo: TestRepo, branch: string) => {
+			await git(repo.root, "update-ref", "-d", `refs/remotes/origin/${branch}`);
+			return { headRefOid: await git(repo.root, "rev-parse", branch) };
+		};
+		answers(
+			node("tea", "merged", 12, await last(tea, own.branch)),
+			node("store", "merged", 7, await last(shop, store.branch)),
+		);
 		await due();
 		await notesOf(world, world.owner, at, ([note]) => note?.resolved === true, "resolved");
 		await allGone();
@@ -417,6 +446,35 @@ describe("the list of repositories", () => {
 				withTicks(ref, "configure")!.setRepository({ id: all[0]!.id, setup: "env" }, ctx),
 			),
 		);
+	});
+
+	it("takes a thread's folder for the people's own copy, and two working copies of a repository for one", async () => {
+		const { at, own, store } = await bothWorked([], [], ["Heard."]);
+		await add(at, join(store.folder, "shop"));
+		const release = join(world.t.home, "release");
+		await git(tea.root, "worktree", "add", "-q", "-b", "release", release);
+		await add(at, release);
+		const all = await listed(at, (all) => all.length === 2);
+		assert.deepEqual(
+			all.map(({ folder }) => folder),
+			[shop.root, release],
+		);
+		const model = await modelAnswering(world, ["Done."]);
+		const { thread } = await coordinatingAs(world, at, (ref, ctx) =>
+			ref.start({ title: "Once", brief: "Do it.", model, repositories: ["own", "release", "store"] }, ctx),
+		);
+		const its = await foldersOf(
+			world,
+			world.owner,
+			at,
+			(rows) => rows.filter(({ session }) => session === thread).length > 0,
+			"its folders",
+		);
+		assert.deepEqual(its.flatMap(({ session, repository }) => (session === thread ? [repository] : [])).toSorted(), [
+			"store",
+			"tea",
+		]);
+		assert.notEqual(own.session, thread);
 	});
 
 	it("takes only what is in a git repository, and drops one without touching it or its threads", async () => {

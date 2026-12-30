@@ -18,11 +18,15 @@ import {
 	nul,
 	obj,
 	type PiRoamPrincipal,
+	SessionId,
 	str,
+	union,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorId, CoordinatorKind } from "../contract.ts";
+import { Followed } from "../follow.ts";
+import { FollowStore, serveFollowStore } from "../follow-store.ts";
 import { coordinatorPlugin } from "../plugin.ts";
 import { QueueStore, serveQueueStore } from "../queue-store.ts";
 import { Task } from "../task.ts";
@@ -174,5 +178,71 @@ it("a folder made before a thread could have several is its thread's first", asy
 	const store = await now.host.get(WorkStore, {}, context);
 	const [row] = (await store.folders.ofSessions.page({ sessions: ["t1"] }, 9, context)).items;
 	assert.deepEqual([row?.id, row?.beside, row?.repository, row?.took], ["f1", "", "", ""]);
+	await now.close();
+});
+
+/** The table of what threads were told of their pull requests, as it was with one for each thread. */
+const FollowsThen = coordinatorPlugin.table("follows", {
+	version: 1,
+	columns: {
+		session: SessionId,
+		coordinator: CoordinatorId,
+		url: str(),
+		told: json(Followed, { version: 1 }),
+		waits: json(union([obj({ id: str(), told: Followed, words: str(), at: EpochMs }), nul()]), { version: 1 }),
+		looked: str(),
+		isStuck: bool(),
+		others: int(),
+		givenAt: EpochMs,
+		doneAt: EpochMs,
+	},
+	key: ["session"],
+	indexes: { by_coordinator: ["coordinator", "session"] },
+});
+
+it("what a thread was told of its pull request before it could have several it isn't told again", async () => {
+	const Then = coordinatorPlugin.local("follows", {
+		version: 1,
+		params: {},
+		members: { put: method(obj({}), nul()) },
+	});
+	const told = {
+		commit: "c1",
+		failed: ["build"],
+		conflict: false,
+		broken: ["build"],
+		tries: 3,
+		heard: ["C1"],
+		aside: [],
+	};
+	const at = { givenAt: epochOf(1), doneAt: epochOf(2) };
+	const [t1, t2, t3] = [ids.session("t1"), ids.session("t2"), ids.session("t3")];
+	const facts = { coordinator, url: "u", told, waits: null, looked: "k", isStuck: true, others: 0, ...at };
+	const { host, close } = await storeHost(folder, (host: FacetHost<PiRoamPrincipal>) =>
+		host.serve(Then, (_params, self) => {
+			const follows = self.table(FollowsThen);
+			return {
+				put: (_args, ctx) =>
+					self.tx(async (tx) => {
+						for (const session of [t1, t2, t3]) tx.put(follows, { session, ...facts });
+						return null;
+					}, ctx),
+			};
+		}),
+	);
+	await (await host.get(Then, {}, context)).put({}, context);
+	await close();
+	const now = await storeHost(folder, serveFollowStore);
+	const store = await now.host.get(FollowStore, {}, context);
+	const row = { id: "f1", session: t1, ...facts };
+	assert.deepEqual(await store.of({ id: "f1", session: t1 }, context), row);
+	await store.keep({ ...row, others: 2 }, context);
+	assert.equal((await store.of({ id: "f1", session: t1 }, context))?.others, 2);
+	assert.equal(await store.of({ id: "f2", session: t1 }, context), null);
+	await store.forget({ session: t2 }, context);
+	assert.equal(await store.of({ id: "f3", session: t2 }, context), null);
+	await store.set({ coordinator, follows: false, at: epochOf(3) }, context);
+	const after = await store.of({ id: "f4", session: t3 }, context);
+	assert.deepEqual([after?.isStuck, after?.looked, after?.told.tries], [false, "", 0]);
 	await now.close();
 });

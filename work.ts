@@ -125,6 +125,10 @@ export function besideText(place: OwnPlace, name: string, how: HowMade): string 
 - Change and commit there what belongs to that repository; the people's own copy is ${root}: change nothing in it.${oddsText(place, how)}`;
 }
 
+/** What it reads where its folder in the repository `name` can't be had any more, for `why`. */
+export const besideNoneText = (name: string, why: string) =>
+	`Your folder in the repository ${name} can't be made now: ${why.replace(/\.$/, "")}. Go on without it, and say so where your work needs it.`;
+
 /** What is out of the ordinary with a folder. */
 function oddsText({ base }: OwnPlace, { stale, instead }: HowMade): string {
 	const old = stale ? `\n- What is new on the remote could not be had, so ${base} may be out of date.` : "";

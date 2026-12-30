@@ -102,7 +102,7 @@ export async function mayWorkOn(own: Own, machine: Location["machine"], root: Ro
 }
 
 /** `location`, but where a thread's own folder was made from for one in there: that folder goes with its thread. */
-async function peoplesOwn(location: Location, root: Root): Promise<Location> {
+export async function peoplesOwn(location: Location, root: Root): Promise<Location> {
 	const { machine, folder } = location;
 	const { folders } = await root.get(WorkStore, {});
 	let after: string | undefined;

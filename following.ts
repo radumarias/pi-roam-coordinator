@@ -82,7 +82,7 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 	const gh = ghOn(at, open.host, root, ASK_SECONDS, {}, SAID_MAX);
 	const ask: Asks = async (argv) => gh(argv, at.home);
 	const follows = await root.get(FollowStore, {});
-	const kept = await follows.one({ id: folder }, root);
+	const kept = await follows.of({ id: folder, session }, root);
 	// Its repository may be called something else now: the comments are the same.
 	const told = kept === null ? FIRST : kept.url === url ? kept.told : { ...FIRST, heard: kept.told.heard };
 	const asked = epochNow();
@@ -105,7 +105,7 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 	await giving(known, async () => {
 		const now = await standing(known, await ownOf(known, root), root);
 		// It may have heard what waited meanwhile, and people may have switched this off.
-		const isAsBefore = (await follows.one({ id: folder }, root))?.waits?.id === waits?.id;
+		const isAsBefore = (await follows.of({ id: folder, session }, root))?.waits?.id === waits?.id;
 		const isGone = isThere && (await queue.text({ id: waits.id }, root)) === "";
 		if (now.working.has(session) || !isAsBefore || !(await followsSet(coordinator, root)).follows) return;
 		if (isStuck && kept?.isStuck !== true) {

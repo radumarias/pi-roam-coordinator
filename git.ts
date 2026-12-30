@@ -8,8 +8,11 @@ export type Ran = { readonly code: number; readonly out: string; readonly err: s
 /** Runs a program with its arguments, no shell between, in folder `cwd`. */
 export type Run = (argv: readonly string[], cwd: string) => Promise<Ran>;
 
-/** A repository's working copy: its top folder, and where in it the folder asked about is (`""`, else ends in `/`). */
-export type Repository = { readonly root: string; readonly inside: string };
+/**
+ * A repository's working copy: its top folder, and where in it the folder asked about is (`""`, else ends in `/`);
+ * `common`: where git keeps what all of the repository's working copies share, as its branches.
+ */
+export type Repository = { readonly root: string; readonly common: string; readonly inside: string };
 
 /** A thread's branch and folder in the repository whose working copy is `root`; `base`: what the branch begins at. */
 export type Place = {
@@ -54,16 +57,16 @@ const NO_REPOSITORY = /not a git repository|gitfile does not point to a valid re
  * of the folder, or where git is missing. Where git can't tell it is refused with why.
  */
 export async function repositoryOf(run: Run, folder: string): Promise<Repository | undefined> {
-	const asked = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--show-prefix"];
+	const asked = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--show-prefix"];
 	const ran = await git(run, folder, asked);
 	const none = ran.code === 127 || NO_REPOSITORY.test(ran.err) || /must be run in a work tree/.test(ran.err);
 	if (none) return undefined;
 	if (ran.code !== 0) throw new Error(wordsOf(ran));
-	const [root = "", inside = ""] = ran.out.split("\n");
+	const [root = "", common = "", inside = ""] = ran.out.split("\n");
 	if (root.startsWith("--")) throw new Error("git here is older than 2.31");
 	if ((await commitOf(run, root, "HEAD")) === undefined) return undefined;
 	const kept = inside === "" || (await said(run, root, ["ls-tree", "HEAD", "--", inside.slice(0, -1)])) !== "";
-	return kept ? { root, inside } : undefined;
+	return kept ? { root, common, inside } : undefined;
 }
 
 /** Whether `folder` is the top of a repository's working copy, also of one without a commit. */

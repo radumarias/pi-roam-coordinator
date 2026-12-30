@@ -5,6 +5,7 @@
 import { type Ctx, invalid, lastName, type PiRoamPrincipal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { placedLocation } from "@earendil-works/pi-roam/v1/server/environments";
 import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
+import { peoplesOwn, workPlace } from "./beginning.ts";
 import { cloned, cloneTarget } from "./cloning.ts";
 import { type AddRepository, REPOSITORIES_MAX, type SetRepository } from "./contract.ts";
 import { repositoryOf } from "./git.ts";
@@ -34,7 +35,10 @@ export function addRepository(
 				throw invalid("args", "coordinator: name either a folder or a project to clone");
 			const { place } = own;
 			const wanted: LocationChoiceInput =
-				clone === undefined ? { kind: "folder", location: chosen! } : await cloneTarget(clone, root);
+				clone === undefined
+					? { kind: "folder", location: chosen! }
+					: // A thread works on one computer: this is for the one it does.
+						await cloneTarget(clone, root, (await workPlace(own, root))?.location.machine);
 			const { machine } = wanted.kind === "folder" ? wanted.location : wanted;
 			await mustUse(acting.caller, own, machine, root);
 			let at: LocationChoice =
@@ -43,7 +47,7 @@ export function addRepository(
 					: wanted;
 			if (clone !== undefined) at = await cloned(place, clone.repository, at, root);
 			// Cast: only what is cloned begins without a folder.
-			const { folder } = (at as LocationChoice & { readonly kind: "folder" }).location;
+			const { folder } = await peoplesOwn((at as LocationChoice & { readonly kind: "folder" }).location, root);
 			const host = await reached(acting.keep(), place, machine, root);
 			if (host === undefined) throw invalid("args", `coordinator: machine ${machine} can't be reached now`);
 			// Each is one line of what the agents are told.

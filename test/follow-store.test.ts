@@ -67,8 +67,8 @@ it("keeps what each thread was told, also after a restart, until its thread or C
 	await store.keep({ ...one, others: 4 }, context);
 	await close();
 	await open();
-	assert.deepEqual(await store.one({ id: "f1" }, context), { ...one, others: 4 });
-	assert.equal(await store.one({ id: "f9" }, context), null);
+	assert.deepEqual(await store.of({ id: "f1", session: T1 }, context), { ...one, others: 4 });
+	assert.equal(await store.of({ id: "f9", session: T3 }, context), null);
 	assert.deepEqual(new Set((await all()).map(({ session }) => session)), new Set([T1, T2]));
 	for (const session of [T2, T3]) await store.forget({ session }, context);
 	assert.deepEqual([(await all()).length, (await all(OTHER)).length], [1, 0]);
@@ -95,12 +95,12 @@ it("counts as told what waited for a thread only once that heard it", async () =
 		context,
 	);
 	await store.given({ session: T1, id: "w0", at: epochOf(5) }, context);
-	assert.deepEqual((await store.one({ id: "f1" }, context))?.told, TOLD);
+	assert.deepEqual((await store.of({ id: "f1", session: T1 }, context))?.told, TOLD);
 	await store.given({ session: T1, id: "w1", at: epochOf(5) }, context);
-	const { told, waits, givenAt } = (await store.one({ id: "f1" }, context))!;
+	const { told, waits, givenAt } = (await store.of({ id: "f1", session: T1 }, context))!;
 	assert.deepEqual([told, waits, givenAt], [after, null, 5]);
 	await store.given({ session: T2, id: "w1", at: epochOf(5) }, context);
-	assert.equal(await store.one({ id: "f2" }, context), null);
+	assert.equal(await store.of({ id: "f2", session: T2 }, context), null);
 });
 
 it("has a thread hear later what people wrote, when what waited for it was called off", async () => {
@@ -108,9 +108,9 @@ it("has a thread hear later what people wrote, when what waited for it was calle
 	const waits = { id: "w1", told: after, words: "", at: epochOf(1) };
 	await store.keep({ ...row("1", COORDINATOR, T1), waits }, context);
 	await store.left({ session: T1, id: "w0" }, context);
-	assert.deepEqual((await store.one({ id: "f1" }, context))?.waits, waits);
+	assert.deepEqual((await store.of({ id: "f1", session: T1 }, context))?.waits, waits);
 	await store.left({ session: T1, id: "w1" }, context);
-	const kept = (await store.one({ id: "f1" }, context))!;
+	const kept = (await store.of({ id: "f1", session: T1 }, context))!;
 	assert.deepEqual([kept.told, kept.waits, kept.looked], [{ ...after, heard: ["C1"] }, null, ""]);
 	assert.equal(kept.givenAt, NO_TIME);
 });

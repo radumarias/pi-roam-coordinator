@@ -257,8 +257,8 @@ Move a session into the coordinator's place, and it is a thread there from then 
 - Within about a minute the coordinator hears what was done in it: what it began with, what people wrote there last and
   its newest answer. It isn't woken for that. The rest it reads in the thread when it needs it.
 - The session keeps its model and its folder: it gets no branch of its own, and pull requests from it aren't followed.
-- One that is at work is reported once its run ends, unless that is its first; a Private one once you share it. One you mark as resolved right
-  away isn't reported.
+- One that is at work is reported once its run ends, unless that is its first; a Private one once you share it. One you
+  mark as resolved right away isn't reported.
 
 ## Usage limits
 

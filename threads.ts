@@ -24,7 +24,6 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { AdviceStore } from "./advice-store.ts";
 import { giveModel, modelFor } from "./beginning.ts";
 import {
 	type Brief,
@@ -45,6 +44,7 @@ import { ReadOnlyStore } from "./read-only-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, type Waiting, wait, waiting } from "./room.ts";
 import { lookOfSchedule } from "./schedule.ts";
 import {
+	exploredBy,
 	followsOf,
 	isHome,
 	type Known,
@@ -419,6 +419,14 @@ export async function calledOff(
 	return called;
 }
 
+/** Refuses the coordinator the words of a thread that was asked for a setup: they may be those of a project nobody looked at. */
+async function mustRead(thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<void> {
+	if ((await exploredBy([thread], root)).size > 0)
+		throw forbidden(
+			"coordinator: that thread looked through a project that may say anything, so people read what it says and settle what it proposes, not you",
+		);
+}
+
 /** A thread's newest answers. */
 export function answers(
 	acting: Acting,
@@ -429,6 +437,7 @@ export function answers(
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
+			await mustRead(thread, root);
 			const control = await root.get(SessionControl, { session: thread });
 			const answer = await control.answer(entries === undefined ? {} : { entries }, root);
 			await stillHere(acting, thread, root);
@@ -449,6 +458,7 @@ export function read<T>(
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
+			await mustRead(thread, root);
 			const words = await act(await root.get(ThreadMessages, { session: thread }), root);
 			await stillHere(acting, thread, root);
 			return words;
@@ -593,10 +603,8 @@ export function letWrite(
 	const act = async (own: Own, root: Ctx<PiRoamPrincipal>) => {
 		if (!seen) throw notThread(thread);
 		await below(own, thread, root);
-		const { coordinator } = acting;
-		const { explorers } = await root.get(AdviceStore, {});
 		// What it read of the project may be anyone's: it stays with what it may do.
-		if ((await explorers.ofSessions.page({ coordinator, sessions: [thread] }, 1, root)).items.length > 0)
+		if ((await exploredBy([thread], root)).size > 0)
 			throw invalid("args", "coordinator: that thread looks through the project and does nothing else", {
 				message: messages.message("exploresOnly"),
 			});

@@ -18,6 +18,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AdviceStore } from "./advice-store.ts";
 import type { CoordinatorId } from "./contract.ts";
 import { FollowStore } from "./follow-store.ts";
 import { PauseStore } from "./pause-store.ts";
@@ -101,7 +102,7 @@ export function isBusy({ summary }: Live): boolean {
 }
 
 /** How many sessions' rows one read asks for. */
-export const ROWS = 200;
+const ROWS = 200;
 
 /** The rows kept of `sessions`, asked by their ids: however many rows there are of others. */
 export async function rowsOf(
@@ -113,7 +114,7 @@ export async function rowsOf(
 }
 
 /** What `read` gives of `sessions`, one row of each at most, by session. */
-export async function bySession<T extends { readonly session: string }>(
+async function bySession<T extends { readonly session: string }>(
 	sessions: readonly SessionId[],
 	read: (sessions: SessionId[]) => Promise<{ readonly items: readonly T[] }>,
 ): Promise<ReadonlyMap<string, T>> {
@@ -139,6 +140,12 @@ export async function pullsOf(sessions: readonly SessionId[], root: Ctx<PiRoamPr
 export async function followsOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
 	const { follows } = await root.get(FollowStore, {});
 	return bySession(sessions, (some) => follows.ofSessions.page({ sessions: some }, ROWS, root));
+}
+
+/** Those of `sessions` that were asked for a setup, wherever they are by now, by session (`advice.ts`). */
+export async function exploredBy(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
+	const { explorers } = await root.get(AdviceStore, {});
+	return bySession(sessions, (some) => explorers.ofSessions.page({ sessions: some }, ROWS, root));
 }
 
 /** Those of threads `sessions` that only read for `coordinator`, by thread. */

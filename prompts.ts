@@ -146,7 +146,7 @@ ${goalText(goal)}`;
 
 /** What the coordinator hears of an answer of that thread: its words may be those of the project. */
 export const EXPLORED =
-	"Looked through the project. What it proposes stands in the list, for people to accept or dismiss: nothing is needed of you.";
+	"Looked through the project. What it proposes stands in the list, for an Editor to accept or dismiss.";
 
 /** What the thread that proposes a workspace's setup is called. */
 export const EXPLORE_TITLE = "Suggest a setup";

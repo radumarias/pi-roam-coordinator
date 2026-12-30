@@ -25,7 +25,6 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { AdviceStore } from "./advice-store.ts";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
@@ -39,6 +38,7 @@ import { QuietStore } from "./quiet-store.ts";
 import type { Question, Run, Said } from "./run.ts";
 import { scoped } from "./scope.ts";
 import {
+	exploredBy,
 	isBusy,
 	isHome,
 	type Known,
@@ -178,8 +178,9 @@ async function missed(
 		// A row of a version that didn't note what it saw: whether something was missed isn't known, so it is said once,
 		// unless that is long past.
 		if (row.touchedAt === NO_TIME && touchedAt < epochNow() - LONG_PAST_MS) return store.setThread(seen, root);
-		const report = missedReport(row, touchedAt, touchedAt);
-		const line = await newestLine(session, root);
+		const explored = (await exploredBy([session], root)).size > 0;
+		const report = missedReport(row, touchedAt, touchedAt, explored);
+		const line = explored ? EXPLORED : await newestLine(session, root);
 		await notifyMissed(coordinator, session, touchedAt, root);
 		await store.record({ ...seen, line, resolved: false, said: "", reports: [report] }, root);
 		// It may have opened a pull request.
@@ -202,9 +203,18 @@ async function newestLine(session: SessionId, root: Ctx<PiRoamPrincipal>): Promi
 	}
 }
 
-/** What the coordinator hears of a thread, last seen as `row`, that did something unseen until `to`. */
-function missedReport({ taken, touchedAt, said }: StoredThread, to: EpochMs, run: number): NewReport {
-	return { run, at: to, outcome: "missed", text: missedText({ after: taken, from: touchedAt, to }), said };
+/**
+ * What the coordinator hears of a thread, last seen as `row`, that did something unseen until `to`: to read it, unless it
+ * was asked for a setup (`explored`).
+ */
+function missedReport(
+	{ taken, touchedAt, said }: StoredThread,
+	to: EpochMs,
+	run: number,
+	explored: boolean,
+): NewReport {
+	const text = explored ? EXPLORED : missedText({ after: taken, from: touchedAt, to });
+	return { run, at: to, outcome: "missed", text, said };
 }
 
 type NewReport = Omit<StoredReport, "coordinator" | "session">;
@@ -248,7 +258,9 @@ async function markAbsent(
  */
 export function ended(host: Root, known: Known, session: SessionId, ran: Run): Promise<null> {
 	return host.root(async (root) => {
-		const run = await heardOf(known, session, ran, root);
+		// Of an answer in a thread that was asked for a setup only that there is one.
+		const explored = (await exploredBy([session], root)).size > 0;
+		const run = explored && ran.outcome === "answered" ? { ...ran, text: EXPLORED, quiet: true } : ran;
 		const own = await ownOf(known, root);
 		if ((await placed(session, root))?.parent !== own.place) return null;
 		await touched(own.place, root);
@@ -257,7 +269,7 @@ export function ended(host: Root, known: Known, session: SessionId, ran: Run): P
 			const { store, coordinator, turns } = known;
 			await turns.in(`thread:${coordinator}:${session}`, async () => {
 				const row = await wholeOf(store, { coordinator, session }, root);
-				const news = await told(run, row, root);
+				const news = await told(run, row, explored, root);
 				// First: it would be told loudly otherwise if this stopped in between.
 				const isQuiet = needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === "");
 				if (isQuiet) await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
@@ -266,7 +278,9 @@ export function ended(host: Root, known: Known, session: SessionId, ran: Run): P
 				const done = isRun && isQuiet && !news.asking && (await onlyReads(known, session, root));
 				// First, as it is once each: what is recorded is not looked at again.
 				const isMissed = news.reports.some(({ outcome }) => outcome === "missed");
-				await notifyRun(coordinator, session, run, { isMissed, isDone: !isQuiet && !news.asking }, root);
+				// What was proposed waits for people, though not for the coordinator.
+				const isDone = (!isQuiet || explored) && !news.asking;
+				await notifyRun(coordinator, session, run, { isMissed, isDone }, root);
 				await store.record({ coordinator, session, ...news, ...(done ? { resolved: true } : {}) }, root);
 				if (isRun) await queue.endRun({ thread: session }, root);
 			});
@@ -277,14 +291,6 @@ export function ended(host: Root, known: Known, session: SessionId, ran: Run): P
 		void scoped(host, goes, "delivering reports", BACKGROUND_CONTEXT);
 		return null;
 	}, BACKGROUND_CONTEXT);
-}
-
-/** What of a run is told on: of an answer in a thread that was asked for a setup only that there is one (`EXPLORED`). */
-async function heardOf({ coordinator }: Known, session: SessionId, run: Run, root: Ctx<PiRoamPrincipal>): Promise<Run> {
-	if (run.outcome !== "answered") return run;
-	const { explorers } = await root.get(AdviceStore, {});
-	const { items } = await explorers.ofSessions.page({ coordinator, sessions: [session] }, 1, root);
-	return items.length === 0 ? run : { ...run, text: EXPLORED, quiet: true };
 }
 
 /**
@@ -304,13 +310,13 @@ const onlyReads = async ({ coordinator }: Known, session: SessionId, root: Ctx<P
 const QUESTIONS_KEPT = 20;
 
 /** What a thread's row and its reports become with `run`, after `row`. */
-async function told(run: Run, row: StoredThread | undefined, root: Ctx<PiRoamPrincipal>) {
+async function told(run: Run, row: StoredThread | undefined, explored: boolean, root: Ctx<PiRoamPrincipal>) {
 	const reports: NewReport[] = [];
 	const taken = row?.taken ?? UNKNOWN;
 	let said = row?.said ?? "";
 	if (row !== undefined && row.touchedAt !== NO_TIME && run.before > row.touchedAt) {
 		// Named by the entry before the run's last: its own first or later, so no other run's.
-		reports.push(missedReport(row, run.before, run.run - 1));
+		reports.push(missedReport(row, run.before, run.run - 1, explored));
 		said = "";
 	}
 	// A run going on with a failed one begins with what was told of that.

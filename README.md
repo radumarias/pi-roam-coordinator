@@ -174,7 +174,8 @@ command that makes a new folder ready to work in, instructions for every session
 settings you can ask for it at any time.
 
 - That thread can read files and propose, and nothing else: it runs no commands, starts nothing and keeps no notes. The
-  coordinator hears only that it looked, not what it says: read that in the thread. Like all others it waits for room, and uses the model new threads begin with; it waits where none is
+  coordinator hears only that it looked and can't read what it says: that is for you, in the thread. Don't move the thread
+  to where there is no coordinator: there it is a session like any other. Like all others it waits for room, and uses the model new threads begin with; it waits where none is
   chosen yet.
 - **Nothing counts before an Editor accepts it**, one by one, in the list. You see each whole first: what is in a repository
   may have been written by anyone, and a set-up command runs on your computer.

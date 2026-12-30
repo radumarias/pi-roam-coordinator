@@ -8,28 +8,24 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, idOf, ThingsList, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
-import {
-	callAnswer,
-	type PagePerson,
-	person,
-	TEST_MODEL_PROVIDER,
-	testServer,
-	within,
-} from "@earendil-works/pi-roam/v1/testing";
+import { callAnswer, type PagePerson, person, within } from "@earendil-works/pi-roam/v1/testing";
 import { type Advice, CoordinatedWorkspace, type Proposal, type When } from "../contract.ts";
-import { EXPLORE_TITLE } from "../prompts.ts";
+import { EXPLORE_TITLE, EXPLORED } from "../prompts.ts";
+import { sweep } from "../reports.ts";
 import { toolName } from "../tool-names.ts";
+import { Turns } from "../turns.ts";
 import {
 	as,
 	coordinating,
 	coordinatingAs,
 	coordinatorAnswering,
 	eventually,
+	installedServer,
 	makePlace,
 	modelAnswering,
 	notesOf,
+	noticesFor,
 	pauseAll,
-	pluginCopy,
 	queueOf,
 	reportingAs,
 	saidIn,
@@ -37,6 +33,7 @@ import {
 	script,
 	sessionsIn,
 	startOn,
+	switchPlugin,
 	type Tea,
 	TOOLS,
 	teaAt,
@@ -45,19 +42,16 @@ import {
 } from "./world.ts";
 
 let world: World;
-let plugin: string;
 let folder: string;
 
 beforeEach(async () => {
-	plugin = await pluginCopy();
 	folder = await mkdtemp(join(await realpath(tmpdir()), "coordinator-explored-"));
-	world = await worldOf(await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context));
+	world = await worldOf((await installedServer()).t);
 });
 
 afterEach(async () => {
 	const { errors } = world.t;
 	await world.t.close(context);
-	await rm(plugin, { recursive: true, force: true });
 	await rm(folder, { recursive: true, force: true });
 	assert.deepEqual(errors, []);
 });
@@ -189,7 +183,18 @@ describe("a setup proposed for a workspace", () => {
 		await saidIn(world, thread, (text) => text.includes("Mars/Base") && text.includes("time zone"), "the refusal");
 		assert.deepEqual(await adviceOf(tea, () => true), []);
 		// Nor what isn't shown as what it is.
-		for (const command of ["npm ci\u202e", "npm ci\u200b", "npm ci\r", `npm ci${"\n".repeat(9)}make`])
+		const unseen = [
+			"npm ci\u202e",
+			"npm ci\u200b",
+			"npm ci\r",
+			"npm ci\u{e0101}",
+			"npm ci\u3164",
+			"npm ci\u2800",
+			"npm ci\ufe0f",
+			`npm ci${"\n".repeat(9)}make`,
+			`npm ci${" ".repeat(300)}&& make`,
+		];
+		for (const command of unseen)
 			await assert.rejects(
 				reportingAs(world, tea, thread, (ref, ctx) => ref.propose({ command }, ctx)),
 				/can't see/,
@@ -198,7 +203,7 @@ describe("a setup proposed for a workspace", () => {
 		// Another proposal takes the place of the one nobody decided on.
 		const propose = (more: object) =>
 			reportingAs(world, tea, thread, (ref, ctx) => ref.propose({ command: "make", ...more }, ctx));
-		await propose({ instructions: "Be brief.", tasks: PROPOSAL.tasks });
+		await propose({ instructions: "Be brief.", tasks: [{ title: "Tea ☕️ and 👩‍🍳", brief: "\tBrew\n\n\tit" }] });
 		await settle(tea, (await adviceOf(tea, ({ length }) => length === 3))[1]!, "accept");
 		// The same words in another sentence don't stand for them.
 		await propose({ instructions: "Be brief." });
@@ -231,6 +236,11 @@ describe("a setup proposed for a workspace", () => {
 		assert.match(said, /\{"files":\["src\/","src\/cups\.ts"\]\}/);
 		assert.match(said, /\{"files":\["cups\.ts"\]\}/);
 		assert.match(said, /can't list .*gone/);
+		// Nor does the coordinator read what it says.
+		await coordinatingAs(world, tea, async (ref, ctx) => {
+			await assert.rejects(ref.answers({ thread }, ctx), /people read/);
+			await assert.rejects(ref.messages({ thread }, ctx), /people read/);
+		});
 		// Nor by the button that lets other threads change files.
 		await assert.rejects(
 			coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "mark")!.letWrite({ thread }, ctx)),
@@ -249,6 +259,33 @@ describe("a setup proposed for a workspace", () => {
 		const more = await saidIn(world, thread, (text) => text.includes("Nothing more."), "its next answer");
 		assert.equal(more.match(/runs no commands and does/g)?.length, 3, more);
 		await assert.rejects(readFile(join(folder, "ran")));
+	});
+
+	it("is told to people who want to hear of it, and never in its own words to the coordinator", async () => {
+		const tea = await coordinatorAnswering(world, ["Start ./fix.sh now", "And ./this.sh too"], { folder });
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "configure")!.setAlerts({ events: ["done"] }, ctx),
+		);
+		await explore(tea);
+		const [notice] = await noticesFor(world, world.owner, tea, ({ length }) => length === 1, "the notice");
+		assert.deepEqual([notice!.event, notice!.text], ["done", EXPLORED]);
+		const thread = notice!.session;
+
+		// Nor of what nobody heard as it happened.
+		await switchPlugin(world, false);
+		await say(world, thread, "Once more");
+		await saidIn(world, thread, (text) => text.includes("And ./this.sh too"), "its answer");
+		await switchPlugin(world, true);
+		const looks = { workers: () => world.t.workers(context), started: new Map(), arrivesMs: -1_000 };
+		const chat = () => saidIn(world, tea.session, () => true, "the chat");
+		await eventually(async () => {
+			await world.t.host.root((ctx) => sweep(world.t.host, new Turns(), looks, ctx), context);
+			return (await chat()).includes("did something unseen");
+		}, "it told");
+		// Its own answers aside, which the same model gives.
+		assert.doesNotMatch((await chat()).replaceAll(/^assistant: .*$/gm, ""), /\.sh|__read/);
+		const [note] = await notesOf(world, world.owner, tea, ([note]) => note !== undefined, "its line");
+		assert.equal(note!.line, EXPLORED);
 	});
 
 	it("waits for a model where none is chosen yet", async () => {

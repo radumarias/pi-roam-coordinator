@@ -395,7 +395,7 @@ export default defineFacet((host, self) => {
 				explores: () => {
 					if (caller.kind !== "agent") return self.derive([], () => false);
 					const sessions = [caller.session];
-					const kept = self.liveQuery(advice.explorers.ofSessions, { coordinator, sessions }, { first: 1 });
+					const kept = self.liveQuery(advice.explorers.ofSessions, { sessions }, { first: 1 });
 					return self.derive([kept], ([{ rows }]) => rows.length > 0);
 				},
 				paused: () => {

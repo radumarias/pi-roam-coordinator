@@ -29,10 +29,8 @@ async function opened() {
 	const { host, close } = await storeHost(folder, serveAdviceStore);
 	const store = await host.get(AdviceStore, {}, context);
 	const all = async (of = coordinator) => (await store.advice.of.page({ coordinator: of }, 100, context)).items;
-	const asked = async (sessions: SessionId[], of = coordinator) =>
-		(await store.explorers.ofSessions.page({ coordinator: of, sessions }, 10, context)).items.map(
-			({ session }) => session,
-		);
+	const asked = async (sessions: SessionId[]) =>
+		(await store.explorers.ofSessions.page({ sessions }, 10, context)).items.map(({ session }) => session);
 	return { store, close, all, asked };
 }
 
@@ -70,10 +68,12 @@ it("knows the threads that were asked, for good", async () => {
 	await store.explored({ coordinator, session: later }, context);
 	assert.deepEqual(await asked([thread]), [thread]);
 	assert.deepEqual(await asked([thread, later]), [thread, later]);
-	assert.deepEqual(await asked([thread], other), []);
+	// Wherever it is by now.
+	await store.clear({ coordinator }, context);
+	assert.deepEqual(await asked([thread, later]), [thread, later]);
 	await store.forget({ session: later }, context);
 	assert.deepEqual(await asked([thread, later]), [thread]);
-	await store.clear({ coordinator }, context);
+	await store.forget({ session: thread }, context);
 	assert.deepEqual(await asked([thread, later]), []);
 	await close();
 });

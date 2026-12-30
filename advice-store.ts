@@ -3,7 +3,6 @@
 // its own, beside the others.
 
 import {
-	and,
 	arr,
 	bool,
 	eq,
@@ -28,6 +27,8 @@ const Of = obj({ coordinator: CoordinatorId });
 const One = obj({ coordinator: CoordinatorId, id: str() });
 
 const Thread = obj({ session: SessionId });
+/** A thread asked for a setup, and by which Coordinator. */
+const Explorer = obj({ session: SessionId, coordinator: CoordinatorId });
 
 const { id: _, ...Said } = AdviceFacts;
 
@@ -43,11 +44,12 @@ export const AdviceStore = coordinatorPlugin.local("advice", {
 		/** Drops one; `false` where it is gone. */
 		drop: method(One, bool()),
 		/** Those among some threads that were asked for a setup: what they read then stays with them. */
-		explorers: queries(Thread, { ofSessions: obj({ coordinator: CoordinatorId, sessions: arr(str()) }) }),
+		explorers: queries(Explorer, { ofSessions: obj({ sessions: arr(str()) }) }),
 		/** A thread was made to look for one. */
-		explored: method(obj({ coordinator: CoordinatorId, session: SessionId }), nul()),
+		explored: method(Explorer, nul()),
 		/** It is deleted. */
 		forget: method(Thread, nul()),
+		/** Drops what is proposed; the threads stay known, which may be elsewhere by now. */
 		clear: method(Of, nul()),
 	},
 });
@@ -73,7 +75,7 @@ const Explorers = coordinatorPlugin.table("setup-asked", {
 	version: 1,
 	columns: { session: SessionId, coordinator: CoordinatorId },
 	key: ["session"],
-	indexes: { by_coordinator: ["coordinator", "session"] },
+	indexes: {},
 });
 
 /** Serves `AdviceStore` on `host`. */
@@ -113,13 +115,11 @@ export function serveAdviceStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			explorers: self.queries(
 				explorers,
-				{ map: ({ session }) => ({ session }) },
+				{ map: ({ session, coordinator }) => ({ session, coordinator }) },
 				{
 					// The key. Cast: ids compared as the text they are.
-					ofSessions: ({ coordinator, sessions }: { coordinator: CoordinatorId; sessions: string[] }) =>
-						query(Explorers).where((row) =>
-							and(inArray(row.session, sessions as SessionId[]), eq(row.coordinator, coordinator)),
-						),
+					ofSessions: ({ sessions }: { sessions: string[] }) =>
+						query(Explorers).where((row) => inArray(row.session, sessions as SessionId[])),
 				},
 			),
 			explored: (row, ctx) =>
@@ -135,7 +135,6 @@ export function serveAdviceStore(host: FacetHost<PiRoamPrincipal>): void {
 			clear: ({ coordinator }, ctx) =>
 				self.tx(async (tx) => {
 					tx.deleteWhere(advice, (row) => eq(row.coordinator, coordinator));
-					tx.deleteWhere(explorers, (row) => eq(row.coordinator, coordinator));
 					return null;
 				}, ctx),
 		};

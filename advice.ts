@@ -27,14 +27,24 @@ import { exploreId, explores, QueueStore } from "./queue-store.ts";
 import { enqueue, giving, waiting } from "./room.ts";
 import { ownZone, tidied } from "./schedule.ts";
 import { nextOf, schedule } from "./schedules.ts";
-import { bySession, type Own, ownOf, ROWS, standing } from "./standing.ts";
+import { exploredBy, type Own, ownOf, standing } from "./standing.ts";
 import { type Acting, asPerson, taskOf, threadAt } from "./threads.ts";
 import { setWork } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
-/** What someone who reads a text doesn't see, or not where it stands: control and format characters, and gaps of many lines. */
-const UNSEEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}]|\n(?:[^\S\n]*\n){4}/u;
+/** The signs that have an emoji shown as one, or two as one; anywhere else nobody sees them. */
+const SHOWN_AS_EMOJI =
+	/(?<=\p{Extended_Pictographic})\ufe0f|(?<=\p{Extended_Pictographic}|\ufe0f)\u200d(?=\p{Extended_Pictographic})/gu;
+
+/**
+ * What someone who reads a text doesn't see, or not where it stands: characters that show nothing or only steer others,
+ * and gaps of many lines or spaces.
+ */
+const UNSEEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|\n(?:[^\S\n]*\n){4}|[^\S\n]{100}/u;
+
+/** Whether someone who reads `text` sees all of it. */
+const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(SHOWN_AS_EMOJI, ""));
 
 /** Has a thread look through the workspace's project as soon as there is room; refused while one is about to or at it. */
 export function explore(acting: Acting, opened: WorkspaceId, ctx: Root): Promise<null> {
@@ -48,10 +58,7 @@ export function explore(acting: Acting, opened: WorkspaceId, ctx: Root): Promise
 				const found = await standing(acting, own, root);
 				const waits = await waiting(acting, found, root);
 				const sessions = found.threads.map(({ session }) => session);
-				const { explorers } = await root.get(AdviceStore, {});
-				const asked = await bySession(sessions, (some) =>
-					explorers.ofSessions.page({ coordinator, sessions: some }, ROWS, root),
-				);
+				const asked = await exploredBy(sessions, root);
 				// Paused, its word to go on waits.
 				const isAtIt = (session: SessionId) =>
 					found.working.has(session) || waits.some(({ thread }) => thread === session);
@@ -84,10 +91,9 @@ export function propose(
 ): Promise<null> {
 	const { host, caller, coordinator } = acting;
 	return host().root(async (root) => {
-		const store = await root.get(AdviceStore, {});
 		const sessions = caller.kind === "agent" ? [caller.session] : [];
-		const { items } = await store.explorers.ofSessions.page({ coordinator, sessions }, 1, root);
-		if (caller.kind !== "agent" || items.length === 0)
+		const by = (await exploredBy(sessions, root)).values().next().value?.coordinator;
+		if (caller.kind !== "agent" || by !== coordinator)
 			throw forbidden("coordinator: only a thread asked for a setup proposes one");
 		await threadAt(await ownOf(acting, root), caller.session, root);
 		for (const { title = "", text } of [
@@ -95,10 +101,10 @@ export function propose(
 			{ text: instructions ?? "" },
 			...[...schedules, ...tasks].map(({ title, brief }) => ({ title, text: brief })),
 		])
-			if (UNSEEN.test(title) || UNSEEN.test(text))
+			if (!isSeen(title) || !isSeen(text))
 				throw invalid(
 					"args",
-					"coordinator: people can't see all of that: leave out control characters and long gaps",
+					"coordinator: people can't see all of that: leave out characters that show nothing and long gaps",
 				);
 		const none = { title: "", when: null, zone: "", readOnly: false };
 		const advice: Omit<Advice, "id">[] = [
@@ -117,7 +123,7 @@ export function propose(
 				readOnly,
 			})),
 		];
-		await store.put({ coordinator, advice }, root);
+		await (await root.get(AdviceStore, {})).put({ coordinator, advice }, root);
 		return null;
 	}, ctx);
 }

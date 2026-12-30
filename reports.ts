@@ -26,7 +26,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { RequestOutcomeOf, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { type CoordinatorId, ReportEntry } from "./contract.ts";
+import { ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
@@ -43,7 +43,7 @@ import {
 	type Own,
 	ownOf,
 	placed,
-	pullsOf,
+	readOnlyOf,
 	rowsOf,
 	sessionsAt,
 } from "./standing.ts";
@@ -256,7 +256,9 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 				const isQuiet = needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === "");
 				if (isQuiet) await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
 				const done =
-					isQuiet && !news.asking && (await isOver(coordinator, session, root)) ? { resolved: true } : {};
+					isQuiet && row?.taken === UNKNOWN && !news.asking && (await isOver(known, session, root))
+						? { resolved: true }
+						: {};
 				await store.record({ coordinator, session, ...news, ...done }, root);
 			});
 		}
@@ -276,13 +278,14 @@ const needsNothing = ({ quiet, outcome }: Run) => quiet === true && outcome === 
 
 /**
  * Whether a schedule's run is done with once it needs nothing: else one would be left each time, with nobody to look at it.
- * Not one with a pull request, which is still to be seen to. A folder of its own goes in time, but not with work in it.
+ * Only the run itself, not what its thread is told later, and only of a thread that only reads: another may have
+ * changed something, and that people are to see.
  */
-async function isOver(coordinator: CoordinatorId, session: SessionId, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+async function isOver({ coordinator }: Known, session: SessionId, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
 	const queue = await root.get(QueueStore, {});
 	return (
 		(await queue.isRun({ thread: session, coordinator }, root)) &&
-		((await pullsOf([session], root)).get(session)?.number ?? 0) === 0
+		(await readOnlyOf(coordinator, [session], root)).has(session)
 	);
 }
 

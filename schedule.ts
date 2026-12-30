@@ -154,5 +154,5 @@ export const lookOfSchedule = ({ id, title, when, zone, next }: Schedule): Sched
 export const runText = (brief: string, when: When, zone: string) =>
 	`${brief}\n\nThis is one run of a schedule (${whenText(when, zone)}): it began by itself, and maybe nobody is there. ` +
 	"Ask people only what you can't go on without. Where there is nothing new and nothing to do, say so in a sentence and " +
-	`call ${toolName("quiet")} right before it: then this thread is put away as done. Never call it here where people ` +
-	"should see what you found, made or changed, also when all is done as asked.";
+	`call ${toolName("quiet")} right before it. Never call it here where people should see what you found, made or ` +
+	"changed, also when all is done as asked.";

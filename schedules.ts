@@ -18,7 +18,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import type { Bell } from "./bell.ts";
-import { SCHEDULES_MAX, type Schedule, type ScheduleWhole, type SetSchedule, type When } from "./contract.ts";
+import { SCHEDULES_MAX, type ScheduleWhole, type SetSchedule, type When } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore, runId, workId } from "./queue-store.ts";
@@ -39,13 +39,15 @@ const LOOK_MS = 60_000;
 /** What acting on schedules needs beside the rest: the bell of the loop that has them run. */
 type Scheduling = Acting & { readonly due: Bell };
 
-/** A schedule as lists show it. */
-export const shownSchedule = ({ id, title, when, zone, next }: Schedule): Schedule => ({
+/** A schedule whole, as those see it who may. */
+const wholeOf = ({ id, title, when, zone, next, brief, readOnly }: StoredSchedule): ScheduleWhole => ({
 	id,
 	title,
 	when,
 	zone,
 	next,
+	brief,
+	readOnly,
 });
 
 /** Schedule `id` whole; refused where it is gone. */
@@ -53,7 +55,7 @@ export function scheduled({ queue, coordinator, host }: Acting, id: string, ctx:
 	return host().root(async (root) => {
 		const row = await queue.schedule({ id, coordinator }, root);
 		if (row === null) throw none(id);
-		return { ...shownSchedule(row), brief: row.brief, readOnly: row.readOnly };
+		return wholeOf(row);
 	}, ctx);
 }
 
@@ -63,7 +65,7 @@ export function schedule(
 	opened: WorkspaceId,
 	{ id, on, when, ...rest }: SetSchedule,
 	ctx: Root,
-): Promise<Schedule> {
+): Promise<ScheduleWhole> {
 	const { queue, coordinator, due } = acting;
 	const said = { ...rest, ...(when === undefined ? {} : { when: tidied(when) }) };
 	const act = async (_own: unknown, root: Root) => {
@@ -73,7 +75,7 @@ export function schedule(
 			});
 		const kept = id === undefined ? await add(said, on, root) : await change(id, said, on, root);
 		due.ring();
-		return shownSchedule(kept);
+		return wholeOf(kept);
 	};
 	const add = async (
 		{ title, brief, when, zone = ownZone(), model = null, code = true, readOnly = false }: typeof said,
@@ -83,13 +85,13 @@ export function schedule(
 		if (title === undefined || brief === undefined || when === undefined)
 			throw invalid("args", "coordinator: a new schedule needs a `title`, a `brief` and `when`");
 		const next = nextOf(when, zone);
-		const said = { title, model, code, readOnly, when, zone, next: on ? next : NO_TIME };
+		const said = { title, brief, model, code, readOnly, when, zone, next: on ? next : NO_TIME };
 		const row = { id: workId(), coordinator, ...said };
-		if (!(await queue.addSchedule({ ...row, brief }, root)))
+		if (!(await queue.addSchedule(row, root)))
 			throw invalid("args", `coordinator: at most ${SCHEDULES_MAX} schedules: drop one first`, {
 				message: messages.message("scheduleFull", SCHEDULES_MAX),
 			});
-		return row;
+		return { ...row, thread: "" };
 	};
 	const change = async (id: string, changes: typeof said, on: boolean | undefined, root: Root) => {
 		const before = await queue.schedule({ id, coordinator }, root);
@@ -101,16 +103,12 @@ export function schedule(
 		const next = !isOn ? { next: NO_TIME } : isMoved ? { next: nextOf(when, zone) } : {};
 		const now = { ...before, ...changes, ...next };
 		const kept = { id, coordinator, changes: { ...changes, ...next }, work: runOf(now) };
-		// Its run that waits changes with it, but not while that is being given.
-		if (!(await giving(acting, () => queue.changeSchedule(kept, root)))) throw none(id);
+		if (!(await queue.changeSchedule(kept, root))) throw none(id);
 		return now;
 	};
-	return inOrder(acting, () => inWorkspace(acting, opened, act, ctx));
+	// Its run that waits changes with it, but not while that is being given.
+	return giving(acting, () => inWorkspace(acting, opened, act, ctx));
 }
-
-/** Runs `act` after what else changes a Coordinator's schedules or has them run: each knows what the last made of them. */
-const inOrder = <T>({ turns, coordinator }: Pick<Known, "turns" | "coordinator">, act: () => Promise<T>): Promise<T> =>
-	turns.in(`schedule:${coordinator}`, act);
 
 /** A run of a schedule as it is now, as work that waits. */
 function runOf({ title, brief, model, code, readOnly, when, zone }: StoredSchedule) {
@@ -171,7 +169,7 @@ export function serveSchedules(
 									async (root) => {
 										const store = await root.get(CoordinatorStore, {});
 										const known = { store, coordinator, turns };
-										if (await inOrder(known, () => runAll(known, rows, root))) next.ring();
+										if (await giving(known, () => runAll(known, rows, root))) next.ring();
 									},
 									"starting what is due",
 									ctx,
@@ -207,12 +205,12 @@ async function runAll(known: Known, due: readonly { readonly id: string }[], roo
 		// As it is now: it may have been changed since it was found.
 		const row = await queue.schedule({ id, coordinator: known.coordinator }, root);
 		if (row === null || row.next === NO_TIME || row.next > now) continue;
-		const { when, zone, next: was, thread } = row;
+		const { when, zone, next: was } = row;
 		// From when it was due on: every so many hours stays that, however late this look is.
 		const planned = when.every === "once" ? NO_TIME : (nextRun(when, zone, was) ?? NO_TIME);
 		const next = planned === NO_TIME || planned > now ? planned : (nextRun(when, zone, now) ?? NO_TIME);
-		const last = lastRun(thread as SessionId, found);
-		if (await queue.runSchedule({ id, was, next, thread, last, work: runOf(row) }, root)) any = true;
+		const last = lastRun(row.thread as SessionId, found);
+		if (await queue.runSchedule({ id, was, next, last, work: runOf(row) }, root)) any = true;
 	}
 	return any;
 }

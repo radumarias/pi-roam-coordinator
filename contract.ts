@@ -311,11 +311,16 @@ export const SetSchedule = obj({
 /** A schedule to set (see `SetSchedule`). */
 export type SetSchedule = Static<typeof SetSchedule>;
 
+const Looked = { id: str(), title: str(), when: str(), next: str() };
+
 /** A schedule as the coordinator's agent reads it: `when` and `next` in words. */
-export const ScheduleLook = obj({ id: str(), title: str(), when: str(), next: str() });
+export const ScheduleLook = obj(Looked);
 
 /** A schedule as the coordinator's agent reads it (see `ScheduleLook`). */
 export type ScheduleLook = Static<typeof ScheduleLook>;
+
+/** A schedule as its agent reads it once it is set: whole. */
+export const ScheduleTold = obj({ ...Looked, brief: str(), readOnly: bool() });
 
 /** Work that waits for room: its id in the queue, how much is before it, and whether people paused all work. */
 export const Waits = obj({ id: str(), before: int(), paused: opt(bool()) });
@@ -487,7 +492,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		/** A schedule whole. */
 		scheduled: method(ScheduleNamed, ScheduleWhole),
 		/** Makes a schedule, or changes one; gives it as it is then. */
-		schedule: method(SetSchedule, Schedule),
+		schedule: method(SetSchedule, ScheduleWhole),
 		/** Drops a schedule; what it started stays. */
 		unschedule: method(ScheduleNamed, nul()),
 		/** Has a thread that only read change files from now on: a person's to do. */

@@ -169,8 +169,8 @@ each time a new thread starts with that task, and its report comes to the coordi
 - **Pi has to run then.** What a schedule missed while Pi was off happens once, at its next start, however many times that was.
 - A run waits in the queue like other work: for room, and while all work is paused.
 - Runs don't pile up: while the last one still waits, works or asks you something, the next is left out.
-- A run that says it found nothing new is resolved by itself, unless it asks you something or has a pull request. Its
-  folder goes like that of any resolved thread, never with work that is nowhere else.
+- A run of a schedule that **Only reads** is resolved by itself where it says it found nothing new. Others stay in the
+  list until someone resolves them: they may have changed something.
 - While the coordinator's chat is archived nothing starts; what was missed happens once when it is back.
 - What you change holds for a run that waits in the queue, too. Switched off or deleted, a schedule takes that out.
   Threads that began stay.

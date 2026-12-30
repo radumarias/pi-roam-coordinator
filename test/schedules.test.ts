@@ -8,13 +8,11 @@ import { BACKGROUND_CONTEXT as context, epochOf, NO_TIME, sleep, until, withTick
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import type { QueuedWork, Schedule, SetSchedule, When } from "../contract.ts";
 import { QueueStore } from "../queue-store.ts";
-import { testRepo } from "./repo.ts";
 import {
 	coordinating,
 	coordinatingAs,
 	coordinatorAnswering,
 	eventually,
-	foldersOf,
 	modelAnswering,
 	moving,
 	notesOf,
@@ -89,6 +87,7 @@ describe("a schedule", () => {
 		assert.ok(one!.next > Date.now());
 		const answer = await saidIn(world, tea.session, (text) => text.includes("It is set."), "its answer");
 		assert.match(answer, /09:00 \(Europe\/Bucharest\)/);
+		assert.match(answer, /See if they are fresh\.[\s\S]*See if they are fresh\./);
 		await say(world, tea.session, "What is set?");
 		const seen = await saidIn(world, tea.session, (text) => text.includes("Seen."), "its look");
 		assert.match(seen, /every day at 09:00/);
@@ -141,15 +140,23 @@ describe("a schedule", () => {
 		assert.deepEqual([said[0]!.asking, said[0]!.resolved], [true, false]);
 	});
 
-	it("has done with a run that found nothing new, also with a branch of its own", async () => {
-		const model = await modelAnswering(world, [QUIET, "All fresh."]);
-		const { root } = await testRepo(world.t.home);
-		const tea = await coordinatorAnswering(world, ["Hi."], { folder: root });
-		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, when: DAILY });
+	it("has done with a run that only read and found nothing new, but with nothing its thread does later", async () => {
+		const model = await modelAnswering(world, [QUIET, "All fresh.", QUIET, "Still fresh."]);
+		const writes = await modelAnswering(world, [QUIET, "All swept."]);
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, readOnly: true, when: DAILY });
 		await isDue(tea, id);
-		await foldersOf(world, world.owner, tea, ([folder]) => folder !== undefined, "its folder");
-		const [note] = await notesOf(world, world.owner, tea, ([one]) => one?.resolved === true, "it done with");
-		assert.equal(note!.line, "All fresh.");
+		const noted = async (line: string) => {
+			const notes = await notesOf(world, world.owner, tea, (all) => all.some((one) => one.line === line), line);
+			return notes.find((one) => one.line === line)!;
+		};
+		const { session: thread, resolved } = await noted("All fresh.");
+		assert.equal(resolved, true);
+		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "Look again" }, ctx));
+		assert.equal((await noted("Still fresh.")).resolved, false);
+		const other = await set(tea, { title: "Sweep", brief: "Sweep", model: writes, when: DAILY });
+		await isDue(tea, other.id);
+		assert.equal((await noted("All swept.")).resolved, false);
 	});
 
 	it("begins no thread beside one the pause stopped, and none once it is off or deleted", async () => {

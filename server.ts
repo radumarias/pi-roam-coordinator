@@ -75,7 +75,7 @@ import { QuietStore, serveQuietStore } from "./quiet-store.ts";
 import { ReadOnlyStore, serveReadOnlyStore } from "./read-only-store.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
 import { QUEUE_MAX, shownQueue } from "./room.ts";
-import { schedule, scheduled, serveSchedules, shownSchedule, unschedule } from "./schedules.ts";
+import { schedule, scheduled, serveSchedules, unschedule } from "./schedules.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
 import { decide, suggest } from "./suggest.ts";
@@ -341,7 +341,7 @@ export default defineFacet((host, self) => {
 				},
 				schedules: () => {
 					const kept = self.liveQuery(queue.schedules.of, { coordinator }, { first: SCHEDULES_MAX });
-					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows.map(shownSchedule)));
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
 				readOnly: () => {
 					const kept = self.liveQuery(readers.marks.of, { coordinator }, { first: NOTES_MAX });

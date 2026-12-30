@@ -214,17 +214,11 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 			waits: async (tx, id) => (await tx.get(queue, { id }))?.thread === "",
 			hears: async (tx, thread) => (await tx.page(queue, ofThread(thread), 1)).items.length > 0,
 			drop: (tx, id) => tx.delete(queue, { id }),
-			swap: async (tx, id, { id: other, ...task }) => {
-				// What kept it from starting may be seen to by this.
-				const now = { ...task, why: "", told: false };
-				if (onlyReads(id) === onlyReads(other)) {
-					tx.update(queue, { id }, now);
-					return id;
-				}
+			swap: async (tx, id, work) => {
 				const row = await tx.get(queue, { id });
 				tx.delete(queue, { id });
-				tx.put(queue, { ...row!, ...now, id: other });
-				return other;
+				// Under its own id: that says whether it only reads, and what keeps this one from starting is told anew.
+				tx.put(queue, { ...row!, ...work, why: "", told: false });
 			},
 			put: atEnd,
 		});

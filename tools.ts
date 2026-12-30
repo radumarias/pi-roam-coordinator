@@ -23,8 +23,8 @@ import {
 	MemoryRead,
 	MessagesFrom,
 	SCHEDULES_MAX,
-	ScheduleLook,
 	ScheduleNamed,
+	ScheduleTold,
 	SetSchedule,
 	Started,
 	SUGGESTED_MAX,
@@ -293,13 +293,14 @@ function schedule(coordinator: CoordinatorId) {
 			'`when`: `{ every: "week", on: [1, 2, 3, 4, 5], at: "09:00" }` (1 Monday to 7 Sunday), `{ every: "month", day: 1, at: "09:00" }`, ' +
 			'`{ every: "hours", hours: 6 }` or `{ every: "once", date: "2027-01-31", at: "09:00" }`; `zone` the time zone people mean, like "Europe/Berlin", ' +
 			`this computer's when left out. With \`id\` (from ${toolName("look")}) it changes what you give of that one; \`on: false\` rests it, \`model: null\` takes a model back. At most ${SCHEDULES_MAX}. ` +
-			"Answers `{ id, title, when, next }`: tell people when it runs first, with the time zone.",
+			"Answers `{ id, title, when, next, brief, readOnly }`: tell people when it runs first, with the time zone. Its `id` alone changes nothing: " +
+			"read its `brief` that way before you write another, which takes the place of the whole.",
 		parameters: SetSchedule,
-		structuredOutputSchema: ScheduleLook,
+		structuredOutputSchema: ScheduleTold,
 		scope: "main",
 		execute: async (args, _api, context) => {
 			const kept = await chord(async (ctx) => (await coordinating(coordinator, ctx)).schedule(args, ctx), context);
-			return answered(lookOfSchedule(kept));
+			return answered({ ...lookOfSchedule(kept), brief: kept.brief, readOnly: kept.readOnly });
 		},
 	});
 }

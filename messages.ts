@@ -143,7 +143,8 @@ export const messages = coordinatorPlugin.messages({
 		scheduleAt: "Time (24 hours)",
 		scheduleZoneUse: (zone: string) => `By the clocks of ${zone}.`,
 		scheduleReads: "Only reads",
-		scheduleReadsUse: "Its threads look things up and report; they can't change files.",
+		scheduleReadsUse:
+			"Its threads look things up and report; they can't change files. One that finds nothing new is resolved by itself.",
 		scheduleOn: "On",
 		scheduleOff: "Off",
 		scheduleNext: (at: EpochMs, zone: string, isElsewhere: boolean) => `next ${runTime(at, zone, isElsewhere)}`,
@@ -378,7 +379,8 @@ export const messages = coordinatorPlugin.messages({
 		scheduleAt: "Uhrzeit (24 Stunden)",
 		scheduleZoneUse: (zone: string) => `Nach der Uhr in ${zone}.`,
 		scheduleReads: "Liest nur",
-		scheduleReadsUse: "Seine Threads sehen nach und berichten; Dateien ändern sie nicht.",
+		scheduleReadsUse:
+			"Seine Threads sehen nach und berichten; Dateien ändern sie nicht. Findet einer nichts Neues, wird er von selbst als erledigt markiert.",
 		scheduleOn: "An",
 		scheduleOff: "Aus",
 		scheduleNext: (at: EpochMs, zone: string, isElsewhere: boolean) =>

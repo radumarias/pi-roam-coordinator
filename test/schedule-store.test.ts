@@ -59,13 +59,12 @@ const runs = (asked: {
 	readonly id?: string;
 	readonly was: number;
 	readonly next: number;
-	readonly thread?: string;
 	readonly last?: LastRun;
 	readonly work: string;
 }) => {
-	const { id = "tea", was, next, thread = "", last = "rests" } = asked;
+	const { id = "tea", was, next, last = "rests" } = asked;
 	const times = { was: epochOf(was), next: epochOf(next) };
-	return store.runSchedule({ id, ...times, thread, last, work: work(asked.work) }, context);
+	return store.runSchedule({ id, ...times, last, work: work(asked.work) }, context);
 };
 const listed = async (coordinator = COORDINATOR) =>
 	(await store.schedules.of.page({ coordinator }, 100, context)).items;
@@ -107,10 +106,8 @@ it("puts a run in the queue once, and no other while that one waits", async () =
 	await store.made({ id: "run-one", thread: "t1", folder: "" }, context);
 	await store.remove({ id: "run-one", coordinator: COORDINATOR }, context);
 	assert.equal((await store.schedule({ id: "tea", coordinator: COORDINATOR }, context))?.thread, "t1");
-	assert.equal(await runs({ was: 300, next: 400, last: "works", thread: "t1", work: "run-more" }), false);
-	// Begun since whoever asks looked.
-	assert.equal(await runs({ was: 400, next: 450, last: "away", thread: "", work: "run-more" }), false);
-	assert.equal(await runs({ was: 450, next: 500, thread: "t1", work: "run-three" }), true);
+	assert.equal(await runs({ was: 300, next: 400, last: "works", work: "run-more" }), false);
+	assert.equal(await runs({ was: 400, next: 500, work: "run-three" }), true);
 	assert.deepEqual(
 		(await queued()).map(({ id }) => id),
 		["run-three"],
@@ -129,15 +126,15 @@ it("begins none while its last thread is still to hear something, unless that is
 	await runs({ was: 100, next: 200, work: "run-one" });
 	// Made, but it couldn't be told its work.
 	await store.made({ id: "run-one", thread: "t1", folder: "" }, context);
-	assert.equal(await runs({ was: 200, next: 300, thread: "t1", work: "run-two" }), false);
-	assert.equal(await runs({ was: 300, next: 400, thread: "t1", last: "away", work: "run-two" }), true);
+	assert.equal(await runs({ was: 200, next: 300, work: "run-two" }), false);
+	assert.equal(await runs({ was: 300, next: 400, last: "away", work: "run-two" }), true);
 	await store.made({ id: "run-two", thread: "t2", folder: "" }, context);
 	await store.remove({ id: "run-two", coordinator: COORDINATOR }, context);
 	// Told to go on, once a pause ends.
 	await store.add({ ...work("on"), coordinator: COORDINATOR, thread: "t2" }, context);
-	assert.equal(await runs({ was: 400, next: 500, thread: "t2", work: "run-three" }), false);
+	assert.equal(await runs({ was: 400, next: 500, work: "run-three" }), false);
 	await store.forget({ thread: "t2" }, context);
-	assert.equal(await runs({ was: 500, next: 600, thread: "t2", work: "run-three" }), true);
+	assert.equal(await runs({ was: 500, next: 600, work: "run-three" }), true);
 });
 
 it("begins the only run of one whatever its last does", async () => {
@@ -162,8 +159,8 @@ it("takes the run that waits out of the queue with one that is dropped or switch
 	await store.made({ id: "run-begun", thread: "t1", folder: "" }, context);
 	// As it was, too.
 	assert.equal(await change("rests", {}), true);
-	assert.equal(await change("rests", { title: "Cups" }), true);
 	assert.deepEqual(await waiting(), ["run-drops", "run-rests", "run-begun"]);
+	assert.equal(await change("rests", { title: "Cups" }), true);
 	assert.equal(await change("rests", { next: NO_TIME }), true);
 	assert.deepEqual(await waiting(), ["run-drops", "run-begun"]);
 	for (const id of ["drops", "begun"]) await store.dropSchedule({ id, coordinator: COORDINATOR }, context);
@@ -186,10 +183,9 @@ it("has the run that waits be as its schedule is now, in its place and once", as
 		);
 	await change("run-two", "Cups");
 	assert.deepEqual(await waiting(), [
-		["run-one", "Cups", "Cups", ""],
+		["run-two", "Cups", "Cups", ""],
 		["after", "Tea", "Do it", ""],
 	]);
-	// Its id says that it only reads.
 	await change("reads-run-three", "Pots");
 	assert.deepEqual((await waiting())[0], ["reads-run-three", "Pots", "Pots", ""]);
 	assert.equal((await queued()).length, 2);

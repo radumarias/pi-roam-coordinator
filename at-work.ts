@@ -19,7 +19,9 @@ export function serveAtWork(host: FacetHost<PiRoamPrincipal>): void {
 					const runs = await Promise.all(
 						all.map(async (one) => (await open.durable.snapshot(LiveDoc, conversationId(one), ctx))?.run),
 					);
-					const inbox = (await open.durable.snapshot(InboxDoc, main.id, ctx))?.items ?? [];
+					// Without a run a stop drops nothing: what waits there stays.
+					const isRunning = runs[0] !== undefined;
+					const inbox = !isRunning ? [] : ((await open.durable.snapshot(InboxDoc, main.id, ctx))?.items ?? []);
 					const unheard = inbox.flatMap((item) => {
 						if (item.mode === "write") return [];
 						const author = inputAuthor(item.entry);

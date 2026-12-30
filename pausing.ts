@@ -63,10 +63,13 @@ export async function setPaused(asked: Acting, paused: boolean): Promise<null> {
 	return asked.host().root(async (root) => {
 		const acting = { ...asked, ...(await storesOf(root)) };
 		try {
-			if (paused) await pause(acting, root);
-			// Not after a pause under way, which ends with this: one thread may be slow to stop.
-			else if (await isHome(await ownOf(acting, root), root))
-				await (await root.get(PauseStore, {})).clear({ coordinator }, root);
+			const pauses = await root.get(PauseStore, {});
+			// Both at once, not after a pause under way: one thread may be slow to stop. What was asked last holds.
+			if (paused) {
+				await giving(acting, () => pauses.pause({ coordinator }, root));
+				await stopAll(acting, root);
+			} else if (await isHome(await ownOf(acting, root), root))
+				await giving(acting, () => pauses.clear({ coordinator }, root));
 			else
 				throw invalid(
 					"args",
@@ -95,7 +98,7 @@ export function servePauses(
 				const finished = async (coordinator: Pausing["coordinator"]) => {
 					const known = { ...stores, coordinator, turns, bell, next, keep: () => connections.value };
 					try {
-						await pause({ ...known, host: () => runtime.value.host }, root);
+						await stopAll({ ...known, host: () => runtime.value.host }, root);
 					} catch (error) {
 						root.abortSignal?.throwIfAborted();
 						reportError("coordinator: finishing a pause", error, root);
@@ -109,15 +112,17 @@ export function servePauses(
 	});
 }
 
-/** Pauses all work and stops what is under way, one pause of a Coordinator after another. */
-function pause(acting: Pausing, root: Root): Promise<void> {
+/** Stops what is under way in a Coordinator that is paused, one time after another; nothing once its work goes on. */
+function stopAll(acting: Pausing, root: Root): Promise<void> {
 	const { coordinator, queue, turns } = acting;
 	return turns.in(`pause:${coordinator}`, async () => {
 		const pauses = await root.get(PauseStore, {});
 		/** What each waits for that is told to go on, by thread. */
 		const waits = new Map<SessionId, string>();
 		// In turn with what is being given: that is at work by then, and nothing is given after.
-		const { own, atWork } = await giving(acting, async () => {
+		const found = await giving(acting, async () => {
+			if (!(await isPaused(coordinator, root))) return undefined;
+			// Said again: one before this may have ended meanwhile.
 			await pauses.pause({ coordinator }, root);
 			const own = await ownOf(acting, root);
 			const { threads, working, rows } = await standing(acting, own, root);
@@ -136,6 +141,8 @@ function pause(acting: Pausing, root: Root): Promise<void> {
 			}
 			return { own, atWork };
 		});
+		if (found === undefined) return;
+		const { own, atWork } = found;
 		const stops = atWork.map(async (thread) => {
 			const isStopped = await quieted(acting, own, thread, root);
 			const id = waits.get(thread);

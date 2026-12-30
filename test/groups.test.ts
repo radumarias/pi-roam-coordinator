@@ -7,7 +7,7 @@ import { ReadAt } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { markOf } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { FolderState, PullState } from "../contract.ts";
-import { groupThreads, QUIET_MS, type ThreadRow } from "../groups.ts";
+import { groupThreads, isAnyAtWork, QUIET_MS, type ThreadRow } from "../groups.ts";
 
 const NOW = 100 * QUIET_MS;
 
@@ -204,6 +204,14 @@ describe("the overview's groups", () => {
 			["resumed", false, ""],
 			["waits", true, "I asked"],
 		]);
+	});
+
+	it("tells whether a pause has something to stop, whatever group that is in", () => {
+		const isAny = (one: ThreadRow) => isAnyAtWork(new Map([["waiting", [one]]]));
+		assert.equal(isAny(row("rests")), false);
+		assert.equal(isAny(row("runs", { summary: { run: "busy", busy: 1 } })), true);
+		assert.equal(isAny(row("its subagent runs", { summary: { run: "idle", busy: 1 } })), true);
+		assert.equal(isAny({ ...row("Private", { summary: { run: "busy", busy: 1 } }), private: true }), false);
 	});
 
 	it("shows the last active first", () => {

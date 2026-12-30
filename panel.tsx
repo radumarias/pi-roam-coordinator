@@ -26,6 +26,7 @@ import styles from "./app.module.css";
 import { ContextTab } from "./context.tsx";
 import type { CoordinatorKind } from "./contract.ts";
 import { Branch } from "./folders.tsx";
+import { isAnyAtWork } from "./groups.ts";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
 import { Overview } from "./overview.tsx";
@@ -98,7 +99,7 @@ function Lists({ workspace, held, threads, shown }: PanelProps) {
 	const { paused, queue } = held.data;
 	// Where nothing is at work there is nothing to pause.
 	const isIdle = threads.kind !== "ready" || (threads.count === 0 && queue.rows.length === 0);
-	const atWork = threads.kind === "ready" && threads.groups.get("working")!.length > 0;
+	const atWork = threads.kind === "ready" && isAnyAtWork(threads.groups);
 	const list = context ? (
 		<ContextTab workspace={workspace} />
 	) : (

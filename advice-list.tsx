@@ -21,6 +21,7 @@ import { useState } from "react";
 import styles from "./app.module.css";
 import type { Advice, CoordinatorKind } from "./contract.ts";
 import { useCloseWhileShown } from "./kept.ts";
+import { HERE } from "./memory.tsx";
 import { messages } from "./messages.ts";
 import { useRepeatText } from "./schedule-part.tsx";
 
@@ -80,7 +81,6 @@ function useAdviceName(): (one: Advice) => string {
 
 /** When a schedule would run; `undefined` for all else. */
 function useAdviceTime(): (one: Advice) => string | undefined {
-	const { t } = useMessages(messages);
 	const repeats = useRepeatText();
 	return ({ when, zone }) =>
 		when === null
@@ -206,9 +206,6 @@ function Accept({
 	);
 }
 
-/** Those written at the workspace itself. */
-const HERE = { kind: InstructionsKind, from: "here" } as const;
-
 /** Accept for instructions: they go under those of the workspace, or are its first. */
 function WriteFirst({
 	workspace,
@@ -226,10 +223,12 @@ function WriteFirst({
 	const hold = useThing(InstructionsKind, workspace, thing, ["text"]);
 	const { text } = rest.one;
 	const before = hold.kind === "ready" ? hold.held.data.text.trim() : "";
-	const write = async (ctx: Context) => {
+	const write = async (ctx: Context): Promise<unknown> => {
 		if (thing === undefined)
 			return makeIn(workspace, InstructionsKind, { name: t("instructions"), input: { text } }, ctx);
 		if (hold.kind !== "ready" || hold.held.can.edit === undefined) throw new Error(t("adviceNotYours"));
+		// Written before, but not settled then.
+		if (before.includes(text.trim())) return;
 		return hold.held.can.edit.set({ text: before === "" ? text : `${before}\n\n${text}` }, ctx);
 	};
 	const isKnown = things.kind === "ready" && (thing === undefined || hold.kind !== "loading");

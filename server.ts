@@ -46,6 +46,7 @@ import { AdviceStore, serveAdviceStore } from "./advice-store.ts";
 import { Bell } from "./bell.ts";
 import { cloned, cloneTarget, serveCloner, thisMachine } from "./cloning.ts";
 import {
+	ADVICE_MAX,
 	COORDINATOR_SWITCHES,
 	CoordinatedWorkspace,
 	CoordinatorApp,
@@ -100,9 +101,6 @@ const CoordinatorSwitches = coordinatorPlugin.thingValue(
 
 /** The most threads a list shows notes on: its live ones, the newest. */
 const NOTES_MAX = 5_000;
-
-/** The most parts of a proposed setup a list shows: a command, instructions and some schedules. */
-const ADVICE_MAX = 10;
 
 /** The most threads' folders a list shows. */
 const FOLDERS_MAX = 1_000;
@@ -394,9 +392,9 @@ export default defineFacet((host, self) => {
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
 				advises: () => {
-					const sessions = caller.kind === "agent" ? [caller.session] : [];
-					const kept = self.liveQuery(advice.asked.ofSessions, { coordinator, sessions }, { first: 1 });
-					return self.derive([kept], ([{ rows }]) => rows.length > 0);
+					if (caller.kind !== "agent") return self.derive([], () => false);
+					const kept = self.liveQuery(advice.asked.of, { coordinator }, { first: 1 });
+					return self.derive([kept], ([{ rows }]) => rows[0]?.thread === caller.session);
 				},
 				paused: () => {
 					const kept = self.liveQuery(pauses.pauses.of, { coordinator }, { first: 1 });

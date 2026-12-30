@@ -29,8 +29,7 @@ async function opened() {
 	const { host, close } = await storeHost(folder, serveAdviceStore);
 	const store = await host.get(AdviceStore, {}, context);
 	const all = async (of = coordinator) => (await store.advice.of.page({ coordinator: of }, 100, context)).items;
-	const asked = async (...sessions: string[]) =>
-		(await store.asked.ofSessions.page({ coordinator, sessions }, 10, context)).items.length > 0;
+	const asked = async () => (await store.asked.of.page({ coordinator }, 10, context)).items;
 	return { store, close, all, asked };
 }
 
@@ -63,19 +62,18 @@ it("keeps what was proposed last, in its order, until it is settled, also after 
 
 it("knows the thread that was asked last", async () => {
 	const { store, close, asked } = await opened();
-	assert.equal(await store.last({ coordinator }, context), null);
+	assert.deepEqual(await asked(), []);
 	await store.ask({ coordinator, work: "w1" }, context);
-	assert.deepEqual(await store.last({ coordinator }, context), { work: "w1", thread: "" });
-	assert.equal(await asked(""), false);
+	assert.deepEqual(await asked(), [{ work: "w1", thread: "" }]);
 	await store.made({ coordinator, work: "w1", thread }, context);
-	assert.equal(await asked(thread), true);
+	assert.deepEqual(await asked(), [{ work: "w1", thread }]);
 	await store.ask({ coordinator, work: "w2" }, context);
 	// Work that was asked for before says nothing any more.
 	await store.made({ coordinator, work: "w1", thread }, context);
-	assert.equal(await asked(thread), false);
+	assert.deepEqual(await asked(), [{ work: "w2", thread: "" }]);
 	await store.made({ coordinator, work: "w2", thread: later }, context);
-	assert.deepEqual([await asked(thread), await asked(later)], [false, true]);
+	assert.deepEqual(await asked(), [{ work: "w2", thread: later }]);
 	await store.clear({ coordinator }, context);
-	assert.equal(await asked(later), false);
+	assert.deepEqual(await asked(), []);
 	await close();
 });

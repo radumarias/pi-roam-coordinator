@@ -316,8 +316,15 @@ export const SetSchedule = obj({
 /** A schedule to set (see `SetSchedule`). */
 export type SetSchedule = Static<typeof SetSchedule>;
 
-/** The longest instructions proposed for a workspace. */
+/** The longest text a setup proposed for a workspace has: every page of it holds them all. */
 export const ADVICE_LONGEST = 8_000;
+
+/** The most schedules and first tasks proposed at once. */
+export const ADVICE_SCHEDULES = 5;
+export const ADVICE_TASKS = 5;
+
+/** The most parts a proposed setup has beside its tasks: with a command and instructions. */
+export const ADVICE_MAX = ADVICE_SCHEDULES + 2;
 
 /** What is known of a part of a workspace's setup that a thread proposes: `when` and `zone` of a schedule, whose brief is `text`. */
 export const AdviceFacts = {
@@ -336,14 +343,14 @@ export const Advice = obj(AdviceFacts);
 /** A part of a workspace's setup that a thread proposes (see `Advice`). */
 export type Advice = Static<typeof Advice>;
 
-const ProposedThread = { title: Brief.title, brief: Brief.brief, readOnly: Brief.readOnly };
+const ProposedThread = { title: Brief.title, brief: str({ min: 1, max: ADVICE_LONGEST }), readOnly: Brief.readOnly };
 
 /** A setup a thread proposes: what each new folder needs, what every session should know, what to do again and again, and first. */
 export const Proposal = obj({
 	command: opt(str({ min: 1, max: SETUP_MAX })),
 	instructions: opt(str({ min: 1, max: ADVICE_LONGEST })),
-	schedules: opt(arr(obj({ ...ProposedThread, when: When, zone: opt(str({ max: 100 })) }), { max: 5 })),
-	tasks: opt(arr(obj(ProposedThread), { max: 8 })),
+	schedules: opt(arr(obj({ ...ProposedThread, when: When, zone: opt(str({ max: 100 })) }), { max: ADVICE_SCHEDULES })),
+	tasks: opt(arr(obj(ProposedThread), { max: ADVICE_TASKS })),
 });
 
 /** A setup a thread proposes (see `Proposal`). */

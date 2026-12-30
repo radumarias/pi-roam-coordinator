@@ -189,7 +189,9 @@ async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root)
 					{ ...item, readOnly: onlyReads(id) },
 					async (thread, folder, kept) => {
 						const { coordinator } = acting;
-						await (await kept.get(AdviceStore, {})).made({ coordinator, work: id, thread }, kept);
+						// One asked for a setup is told by this.
+						if (onlyReads(id))
+							await (await kept.get(AdviceStore, {})).made({ coordinator, work: id, thread }, kept);
 						// Its own reference: the loop's ends with the plugin's version, and the thread is there.
 						await (await kept.get(QueueStore, {})).made({ id, thread, folder }, kept);
 					},

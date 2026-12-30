@@ -37,7 +37,7 @@ type Read = Access<typeof CoordinatorKind.contract, "read">;
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
 
 /** Those written at the place itself. */
-const HERE = { kind: InstructionsKind, from: "here" } as const;
+export const HERE = { kind: InstructionsKind, from: "here" } as const;
 
 /**
  * The instructions at `workspace`, each leading to its own settings, where they are written, and the start of the first.

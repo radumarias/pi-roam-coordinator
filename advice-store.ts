@@ -3,12 +3,10 @@
 // Tables of its own, beside the others.
 
 import {
-	and,
 	arr,
 	bool,
 	eq,
 	type FacetHost,
-	inArray,
 	json,
 	method,
 	nul,
@@ -41,14 +39,10 @@ export const AdviceStore = coordinatorPlugin.local("advice", {
 		one: method(One, union([Advice, nul()])),
 		/** Keeps `advice` in place of all that is there. */
 		put: method(obj({ coordinator: CoordinatorId, advice: arr(obj(Said)) }), nul()),
-		/** Keeps again what was dropped, in its place. */
-		keep: method(obj({ coordinator: CoordinatorId, advice: Advice }), nul()),
 		/** Drops one; `false` where it is gone. */
 		drop: method(One, bool()),
-		/** A Coordinator's among `sessions` that was asked last. */
-		asked: queries(Asked, { ofSessions: obj({ coordinator: CoordinatorId, sessions: arr(str()) }) }),
-		/** What was asked for last. */
-		last: method(Of, union([Asked, nul()])),
+		/** What was asked for last: one, or none. */
+		asked: queries(Asked, { of: Of }),
 		/** A thread is to be asked with `work`. */
 		ask: method(obj({ coordinator: CoordinatorId, work: str() }), nul()),
 		/** The thread for `work` was made; nothing where that isn't what was asked for last. */
@@ -110,11 +104,6 @@ export function serveAdviceStore(host: FacetHost<PiRoamPrincipal>): void {
 					for (const one of all) tx.put(advice, { coordinator, id: uuidv7(), ...one });
 					return null;
 				}, ctx),
-			keep: ({ coordinator, advice: one }, ctx) =>
-				self.tx(async (tx) => {
-					tx.put(advice, { coordinator, ...one });
-					return null;
-				}, ctx),
 			drop: (key, ctx) =>
 				self.tx(async (tx) => {
 					if ((await tx.get(advice, key)) === undefined) return false;
@@ -126,22 +115,10 @@ export function serveAdviceStore(host: FacetHost<PiRoamPrincipal>): void {
 				{ map: ({ work, thread }) => ({ work, thread }) },
 				{
 					// The key.
-					ofSessions: ({ coordinator, sessions }: { coordinator: CoordinatorId; sessions: string[] }) =>
-						query(Explorers).where((row) =>
-							and(
-								eq(row.coordinator, coordinator),
-								inArray(
-									row.thread,
-									sessions.filter((session) => session !== ""),
-								),
-							),
-						),
+					of: ({ coordinator }: { coordinator: CoordinatorId }) =>
+						query(Explorers).where((row) => eq(row.coordinator, coordinator)),
 				},
 			),
-			last: async (key, ctx) => {
-				const row = await explorers.get(key, ctx);
-				return row === undefined ? null : { work: row.work, thread: row.thread };
-			},
 			ask: (asked, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(explorers, { ...asked, thread: "" });

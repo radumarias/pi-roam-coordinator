@@ -202,6 +202,23 @@ describe("a coordinator made with a project from GitHub", () => {
 		assert.equal(await git(join(dev, "tea"), "remote"), "upstream");
 	});
 
+	it("isn't put off by remotes that someone's own git settings only speak of", async () => {
+		const remotes = async () =>
+			(await git(join(dev, "tea"), "config", "--local", "--get-regexp", "^remote\\..*\\.url$")).replaceAll(
+				/ .*/g,
+				"",
+			);
+		await writeFile(SETTINGS, '[remote "upstream"]\n\ttagOpt = --no-tags\n');
+		// No fork: `gh` adds no other.
+		ghAnswers({}, { fork: false });
+		await make(cloneOf("ann/tea"));
+		assert.equal(await remotes(), "remote.origin.url");
+		await rm(join(dev, "tea"), { recursive: true });
+		await writeFile(SETTINGS, '[clone]\n\tdefaultRemoteName = upstream\n[remote "origin"]\n\tprune = true\n');
+		await make(cloneOf("ann/tea"));
+		assert.equal(await remotes(), "remote.upstream.url");
+	});
+
 	it("is cloned without gh, and signed in nowhere, from a server only named like GitHub's", async () => {
 		const at = "github.example.com";
 		await writeFile(SETTINGS, `[url "${GITHUB}/"]\n\tinsteadOf = https://${at}/\n`);

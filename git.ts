@@ -259,9 +259,18 @@ export function asGh(host: string, alone: boolean): readonly string[] {
 
 /** Drops the remote `gh` adds to the clone of a fork, for what that was forked from: pull requests would go there. */
 export async function withoutUpstream(run: Run, root: string): Promise<void> {
-	const remotes = await remotesOf(run, root);
+	// Only those the clone itself has: `git remote` also names what someone's own settings speak of.
+	const { out } = await answered(run, root, [
+		"config",
+		"--local",
+		"--name-only",
+		"--get-regexp",
+		"^remote\\..*\\.url$",
+	]);
+	const remotes = out.split("\n").filter((name) => name !== "");
 	// Git may be set to call the one it cloned from like that.
-	if (remotes.length > 1 && remotes.includes("upstream")) await said(run, root, ["remote", "remove", "upstream"]);
+	if (remotes.length > 1 && remotes.includes("remote.upstream.url"))
+		await said(run, root, ["remote", "remove", "upstream"]);
 }
 
 /** Whether a remote has the branch wanted: `there` (also with none wanted), `gone`, or `away`: it can't be reached now. */

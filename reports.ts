@@ -183,7 +183,7 @@ async function missed(
 		const line = explored ? EXPLORED : await newestLine(session, root);
 		await notifyMissed(coordinator, session, touchedAt, root);
 		await store.record({ ...seen, line, resolved: false, said: "", reports: [report] }, root);
-		await limitUnknown(coordinator, session, root);
+		await limitUnknown(session, root);
 		// It may have opened a pull request.
 		await askSoon(session, root);
 	});
@@ -264,7 +264,8 @@ export function ended(host: Root, known: Known, session: SessionId, ended: Run):
 		const own = await ownOf(known, root);
 		if ((await placed(session, root))?.parent !== own.place) return null;
 		await touched(own.place, root);
-		const { ran, goesOn } = await limited(known, own, session, ended, root);
+		const isTheirs = ended.outcome === "failed" && (await isLeftToPeople(known, session, ended, root));
+		const { ran, goesOn } = await limited(known, own, session, { run: ended, isTheirs }, root);
 		const run = explored && ran.outcome === "answered" ? { ...ran, text: EXPLORED, quiet: true } : ran;
 		// Its own run's end has what waited for that go.
 		if (session !== own.session) {
@@ -293,6 +294,17 @@ export function ended(host: Root, known: Known, session: SessionId, ended: Run):
 		void scoped(host, goes, "delivering reports", BACKGROUND_CONTEXT);
 		return null;
 	}, BACKGROUND_CONTEXT);
+}
+
+/** Whether a thread waits for people's answer after `run`, or they are done with it. */
+async function isLeftToPeople(
+	{ store, coordinator }: Known,
+	session: SessionId,
+	{ asks }: Run,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<boolean> {
+	const row = await wholeOf(store, { coordinator, session }, root);
+	return row?.resolved === true || (await openOf([...(row?.questions ?? []), ...asks], root)).length > 0;
 }
 
 /**

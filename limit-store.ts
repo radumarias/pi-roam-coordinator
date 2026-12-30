@@ -37,7 +37,7 @@ export const LimitStore = coordinatorPlugin.local("limit", {
 	members: {
 		/** Those of a Coordinator that go on by themselves, the ones told to first, then the next. */
 		limits: queries(Limited, { of: obj(Of) }),
-		of: method(obj(One), union([obj(Tried), nul()])),
+		of: method(obj(One), union([obj({ ...Of, ...Tried }), nul()])),
 		/** Those among some sessions, whosever they are. */
 		rows: queries(obj({ ...One, ...Of, ...Tried }), { ofSessions: obj({ sessions: arr(str()) }) }),
 		/** A session's run failed on a limit: it is tried again `at` then. */
@@ -85,7 +85,7 @@ export function serveLimitStore(host: FacetHost<PiRoamPrincipal>): void {
 			),
 			of: async (key, ctx) => {
 				const row = await limits.get(key, ctx);
-				return row === undefined ? null : { tries: row.tries, at: row.at };
+				return row === undefined ? null : { coordinator: row.coordinator, tries: row.tries, at: row.at };
 			},
 			put: (row, ctx) =>
 				self.tx(async (tx) => {

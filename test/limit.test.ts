@@ -65,6 +65,8 @@ describe("when it resets", () => {
 		["Rate limit reached for gpt-5-2025-08-07. Please try again in 6m0s.", 6 * MINUTE],
 		["Rate limit for gpt-5-2025-08-07 reached, resets at 2026-10-22T12:30:00Z", 2.5 * HOUR],
 		["resets at 2026-10-22T12:30:00+0200", HOUR / 2],
+		["Your limit will reset at 2026-10-22 20:00:00", 2 * HOUR],
+		["Your limit will reset at 2026-10-22 12:00:00", 2 * HOUR],
 		["Rate limit of 50 requests in 5 hours reached, try again in 20 minutes", 20 * MINUTE],
 		["Your quota will reset after 26h10m5s.", 26 * HOUR + 10 * MINUTE + 5_000],
 	];

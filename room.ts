@@ -98,8 +98,8 @@ export async function waitsWith(
 	root: Root,
 ): Promise<{ readonly id: string; readonly text: string } | undefined> {
 	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
-	// One that was sent, as before a restart, isn't told again.
-	const its = items.filter((item) => item.thread === thread && !item.sent);
+	// One that was sent, as before a restart, isn't told again, unless that failed.
+	const its = items.filter((item) => item.thread === thread && (!item.sent || item.why !== ""));
 	const all = await Promise.all(its.map(async ({ id }) => ({ id, text: await queue.text({ id }, root) })));
 	return all.find((one) => one.text.includes(text));
 }

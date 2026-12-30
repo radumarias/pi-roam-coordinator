@@ -59,7 +59,7 @@ it("remembers how often one was tried until its run comes to something", async (
 	await store.move({ session: green, from: epochOf(50), to: NO_TIME }, context);
 	await store.move({ session: black, from: NO_TIME, to: epochOf(70) }, context);
 	assert.deepEqual([await waiting(), (await store.due({ at: epochOf(99) }, context)).due], [[[green, NO_TIME]], []]);
-	assert.deepEqual(await store.of({ session: green }, context), { tries: 2, at: NO_TIME });
+	assert.deepEqual(await store.of({ session: green }, context), { coordinator: tea, tries: 2, at: NO_TIME });
 	assert.equal(await store.forget({ session: green }, context), false);
 	assert.equal(await store.of({ session: green }, context), null);
 	await close();

@@ -22,6 +22,7 @@ import { TRIES_MAX } from "../limit.ts";
 import { LimitStore } from "../limit-store.ts";
 import { sweep } from "../reports.ts";
 import type { Run } from "../run.ts";
+import { CoordinatorStore } from "../store.ts";
 import { Turns } from "../turns.ts";
 import {
 	coordinating,
@@ -83,6 +84,12 @@ const kept = (session: SessionId) => inStore(async (ctx) => (await ctx.get(Limit
 async function isTime(tea: Tea, session: SessionId, by: SessionId, tries = 1) {
 	await limitedUntil(world, tea, session, epochOf(epochNow() - 1), tries);
 	await ends(tea, by, { outcome: "answered", text: "", news: false, work: false });
+}
+
+/** One sweep, to which what a run said counts as told or missed after `arrivesMs`. */
+function swept(arrivesMs = 30_000): Promise<void> {
+	const looks = { workers: () => world.t.workers(context), started: new Map(), arrivesMs };
+	return world.t.host.root((ctx) => sweep(world.t.host, new Turns(), looks, ctx), context);
 }
 
 /** The sessions that go on by themselves as the owner sees them, once `test` holds. */
@@ -151,7 +158,7 @@ describe("a run that ends at its model's usage limit", () => {
 		assert.equal((await kept(thread))?.tries, 2);
 		await saidIn(world, tea.session, (text) => text.includes("Heard again."), "that it waits");
 
-		// One that did some work before it reached the limit again begins anew.
+		// One that got on with its work before it reached the limit again begins anew.
 		await limitedUntil(world, tea, thread, NO_TIME, 5);
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests", calls: 5 });
 		assert.equal((await kept(thread))?.tries, 1);
@@ -277,10 +284,39 @@ describe("a run that ends at its model's usage limit", () => {
 		await isTime(tea, thread, tea.session);
 		await queueOf(world, world.owner, tea, ({ length }) => length === 1, "its word");
 		await moving(world, tea.place, (at, ctx) => at.moveWorkspace({ workspace: thread, to: other.place }, ctx));
-		const looks = { workers: () => world.t.workers(context), started: new Map(), arrivesMs: 30_000 };
-		await world.t.host.root((ctx) => sweep(world.t.host, new Turns(), looks, ctx), context);
+		await swept();
 		await ends(other, other.session, { outcome: "answered", text: "", news: false, work: false });
 		await saidIn(world, thread, (text) => text.includes("All done."), "it done there");
+	});
+
+	it("isn't promised to one that was resolved at work, nor kept for one that ran unseen", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard one.", "Heard.", "Heard."]);
+		const thread = await green(tea);
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.setResolved({ thread, resolved: true }, ctx),
+		);
+		await ends(tea, thread);
+		assert.equal(await kept(thread), null);
+
+		await limitedUntil(world, tea, thread, epochOf(epochNow() + 3_600_000));
+		await inStore(async (ctx) => {
+			const store = await ctx.get(CoordinatorStore, {});
+			await store.setThread({ coordinator: tea.coordinator, session: thread, touchedAt: epochOf(1) }, ctx);
+		});
+		await swept(-1_000);
+		assert.equal(await kept(thread), null);
+	});
+
+	it("isn't promised to one that waits for an answer", async () => {
+		const ask = script(
+			"return await tools.pi__things__workspace__ask({ question: 'Oak?', choices: ['Yes', 'No'] });",
+		);
+		const tea = await coordinatorAnswering(world, ["Heard one."]);
+		const thread = await green(tea, ask, "I asked.");
+		await say(world, thread, "Ask me");
+		await notesOf(world, world.owner, tea, ([note]) => note?.asking === true, "it asking");
+		await ends(tea, thread);
+		assert.equal(await kept(thread), null);
 	});
 
 	it("isn't promised to a Private thread", async () => {

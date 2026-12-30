@@ -43,8 +43,7 @@ export type Said = Static<typeof Said>;
  * what people did in it, the questions it asked, whether anyone but people gave it something to do (`work`), whether
  * anything did at all but a question's end (`news`). Times are the worker's clock, as the session's own: `endedAt`, and
  * `before`, when the conversation last did something before this run (`NO_TIME`: never). `quiet`: the thread said that
- * nothing is needed of the coordinator. `calls`: how many tools
- * its agent called, a script as one.
+ * nothing is needed of the coordinator. `calls`: how many tools its agent called, a script as one.
  */
 export const Run = obj({
 	run: int(),

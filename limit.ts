@@ -75,12 +75,12 @@ const SAYS: readonly ((text: string, now: number) => readonly number[])[] = [
 	(text, now) =>
 		[
 			...text.matchAll(
-				/(\d{4}-\d\d-\d\d)(?:(?:T|\s+at\s+|\s+)(\d\d:\d\d(?::\d\d)?)(?:\.\d+)?\s*(?:Z|UTC|([+-]\d\d):?(\d\d))?)?/gi,
+				/(\d{4}-\d\d-\d\d)(?:(?:T|\s+at\s+|\s+)(\d\d:\d\d(?::\d\d)?)(?:\.\d+)?\s*(Z|UTC|([+-]\d\d):?(\d\d))?)?/gi,
 			),
-		].map(([, day, time = "00:00", hours, minutes]) => {
-			// Without a zone it is anyone's guess, and UTC the best one.
-			const zone = hours === undefined ? "Z" : `${hours}:${minutes}`;
-			return Date.parse(`${day}T${time}${zone}`) - now;
+		].flatMap(([, day, time = "00:00", zone, hours, minutes]) => {
+			// Without a zone it is anyone's guess: that of China, whose providers leave it out, and then UTC.
+			const zones = zone === undefined ? ["+08:00", "Z"] : [hours === undefined ? "Z" : `${hours}:${minutes}`];
+			return zones.map((one) => Date.parse(`${day}T${time}${one}`) - now);
 		}),
 	(text) => found(text, SPAN).map(lengthOf),
 ];

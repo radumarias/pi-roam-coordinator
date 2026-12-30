@@ -43,25 +43,27 @@ const WORK_CALLS = 5;
 /**
  * Run `run` of `session` of `own` as its report is to say it, and whether it `goesOn`: one that failed on a limit is
  * tried again, which is noted, and says so; nothing is reported of those tries that fail as well until there are no more.
- * A Private session is left to its people: nothing is given to it here.
+ * A Private session is left to its people: nothing is given to it here. So is one that `isTheirs` by now: it waits for an
+ * answer, which has it run, or was resolved.
  */
 export async function limited(
 	{ coordinator }: Known,
 	own: Own,
 	session: SessionId,
-	run: Run,
+	{ run, isTheirs }: { readonly run: Run; readonly isTheirs: boolean },
 	root: Root,
 ): Promise<{ readonly ran: Run; readonly goesOn: boolean }> {
 	const limits = await root.get(LimitStore, {});
 	const before = await limits.of({ session }, root);
 	// Of what went before it wasn't told yet, as someone else had it run, it needn't be any more.
-	const isLeft = before?.at === NO_TIME && (await takenBack(coordinator, session, root));
+	const isLeft = before?.at === NO_TIME && (await takenBack(before.coordinator, session, root));
 	/** Whether this run was a try, and not one that someone gave it. */
 	const isTry = before?.at === NO_TIME && !isLeft;
 	// One that got on before it reached the limit again begins anew.
 	const tries = before === null || (run.calls ?? 0) >= WORK_CALLS ? 1 : before.tries + (isTry ? 1 : 0);
 	const { text, endedAt, outcome } = run;
-	const isIt = outcome === "failed" && isLimit(text, endedAt) && (await namedAt(own, session, root)) !== undefined;
+	const passes = outcome === "failed" && !isTheirs && isLimit(text, endedAt);
+	const isIt = passes && (await namedAt(own, session, root)) !== undefined;
 	const again = isIt ? againAt(text, tries, endedAt) : undefined;
 	if (again === undefined) {
 		if (before !== null) await limits.forget({ session }, root);
@@ -84,11 +86,12 @@ async function takenBack(coordinator: CoordinatorId, session: SessionId, root: R
 	return word !== undefined;
 }
 
-/** Notes that `session` ran and nothing is known of how that ended: a try is over, or not needed any more. */
-export async function limitUnknown(coordinator: CoordinatorId, session: SessionId, root: Root): Promise<void> {
+/** Notes that `session` ran since and nothing is known of how that ended: no try is needed any more. */
+export async function limitUnknown(session: SessionId, root: Root): Promise<void> {
 	const limits = await root.get(LimitStore, {});
-	if ((await limits.of({ session }, root))?.at !== NO_TIME) return;
-	await takenBack(coordinator, session, root);
+	const row = await limits.of({ session }, root);
+	if (row === null) return;
+	if (row.at === NO_TIME) await takenBack(row.coordinator, session, root);
 	await limits.forget({ session }, root);
 }
 

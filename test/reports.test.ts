@@ -745,7 +745,8 @@ describe("what happened unseen", () => {
 		const tea = await coordinatorAnswering(world, ["Heard."]);
 		const thread = await newSession(world, tea.place, "Green tea", { model });
 		await say(world, thread, "Hello");
-		await saidIn(world, thread, (text) => text.includes("First."), "the first answer");
+		// Heard of by the server, too: of what came before that it knows nothing.
+		await notesOf(world, world.owner, tea, ([note]) => note?.line === "First.", "the first answer");
 		await switchPlugin(world, false);
 		await say(world, thread, "Do not publish");
 		await saidIn(world, thread, (text) => text.includes("Unseen."), "the unseen answer");

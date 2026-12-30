@@ -15,6 +15,7 @@ import {
 	forbidden,
 	invalid,
 	type PiRoamPrincipal,
+	PublicBase,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
@@ -23,7 +24,7 @@ import { type Address, addressIn, type Message, messageOf, triesAgainIn, written
 import { openOf } from "./asked.ts";
 import { Bell } from "./bell.ts";
 import { thisMachine } from "./cloning.ts";
-import { type AlertsShown, isOver, type SetAlerts } from "./contract.ts";
+import { type AlertsShown, isOver, isReady, type SetAlerts } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { type AlertSetting, NO_ALERTS_SET, NoticeStore, type Waiting } from "./notice-store.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -77,14 +78,15 @@ async function sendAll(known: Known, root: Root): Promise<void> {
 	const setting = await store.setting({ coordinator }, root);
 	const own = await ownOf(known, root);
 	const nameOf = await waitedFor(known, own, rows, root);
-	const names = await Promise.all(rows.map(nameOf));
+	const names = await Promise.all(rows.map((row) => (setting.events.includes(row.event) ? nameOf(row) : undefined)));
 	const told = rows.flatMap((row, at) => (names[at] === undefined ? [] : [{ ...row, name: names[at] }]));
 	const gone = rows.filter((_, at) => names[at] === undefined).map(({ id }) => id);
 	if (gone.length > 0) await store.dropped({ coordinator, ids: gone }, root);
 	if (told.length === 0) return;
+	const at = await projectOf(own, setting, root);
 	const message = messageOf(
-		told.map((one) => ({ ...one, link: one.url || linkTo(setting, one.session), isPull: one.url !== "" })),
-		await projectOf(own, setting, root),
+		told.map((one) => ({ ...one, link: one.url || at.linkTo(one.session), isPull: one.url !== "" })),
+		at,
 	);
 	const { address: tried } = setting;
 	const { trouble, isPassing } = await post(setting, message, root);
@@ -92,48 +94,53 @@ async function sendAll(known: Known, root: Root): Promise<void> {
 	const done = told.filter((one) => !again.includes(one));
 	if (done.length > 0) await store.sent({ coordinator, ids: done.map(({ id }) => id), tried, trouble }, root);
 	if (again.length > 0) {
-		const at = epochPlus(epochNow(), triesAgainIn(Math.max(...again.map(({ tries }) => tries)) + 1)!);
-		await store.later({ coordinator, ids: again.map(({ id }) => id), tried, at, trouble }, root);
+		const next = epochPlus(epochNow(), triesAgainIn(Math.max(...again.map(({ tries }) => tries)) + 1)!);
+		await store.later({ coordinator, ids: again.map(({ id }) => id), tried, at: next, trouble }, root);
 	}
 }
 
 /**
- * What the thread of one of `rows` is called; `undefined` where nobody is waited for there any more, as its question was
- * answered or someone saw to it, or where not everyone may see it.
+ * What the thread of one of `rows` is called; `undefined` where not everyone may see it, or, of one tried before, where
+ * nobody is waited for there any more: its question was answered, or someone saw to it. At once that isn't asked, as what
+ * tells it may not be written yet.
  */
 async function waitedFor(known: Known, own: Own, rows: readonly Waiting[], root: Root) {
-	const sessions = [...new Set(rows.map(({ session }) => session))];
+	const sessions = [...new Set(rows.filter(({ tries }) => tries > 0).map(({ session }) => session))];
 	const [threads, pulls, follows] = await Promise.all([
 		rowsOf(known, sessions, root),
 		pullsOf(sessions, root),
 		followsOf(sessions, root),
 	]);
-	const isSettled = async ({ event, session, requests, url }: Waiting) => {
-		if (requests.length > 0)
-			return (
-				(
-					await openOf(
-						requests.map((request) => ({ request })),
-						root,
-					)
-				).length === 0
-			);
-		// People want to hear that one is done, resolved or not.
-		if (event === "done") return false;
-		if (threads.get(session)?.resolved === true) return true;
-		const [pull, follow] = [pulls.get(session), follows.get(session)];
-		if (url === "" || pull?.url !== url) return false;
-		return isOver(pull.state) || (event === "fails" && follow?.url === url && !follow.isStuck);
+	const isSettled = async ({ event, session, requests, url, at }: Waiting) => {
+		const [thread, pull, follow] = [threads.get(session), pulls.get(session), follows.get(session)];
+		const isIts = url !== "" && pull?.url === url;
+		switch (event) {
+			case "asks": {
+				const asked = requests.map((request) => ({ request }));
+				return (await openOf(asked, root)).length === 0;
+			}
+			case "review":
+				return thread?.resolved === true || (isIts && !isReady(pull.state));
+			case "fails":
+				if (thread?.resolved === true) return true;
+				if (url === "") return thread !== undefined && thread.touchedAt > at;
+				return isIts && (isOver(pull.state) || (follow?.url === url && !follow.isStuck));
+			case "done":
+				// People want to hear of it, whatever came after.
+				return false;
+		}
 	};
-	return async (row: Waiting) => ((await isSettled(row)) ? undefined : namedAt(own, row.session, root));
+	return async (row: Waiting) =>
+		row.tries > 0 && (await isSettled(row)) ? undefined : namedAt(own, row.session, root);
 }
 
-/** The addresses of sessions and workspaces as people open them; `""` where nobody said where that is. */
-const linkTo = ({ base }: AlertSetting, workspace: string) => (base === "" ? "" : `${base}/at/w/${workspace}`);
-
-/** The project as an alert names it. */
+/** The project as an alert names it, and the addresses of its places as people open them (`""`: nobody said where that is). */
 async function projectOf({ place }: Own, setting: AlertSetting, root: Root) {
-	return { project: (await placed(place, root))?.name ?? "", link: linkTo(setting, place) };
+	const project = (await placed(place, root))?.name ?? "";
+	// The page may have been open at an address that only its computer has.
+	const base = ((await root.get(PublicBase, {})).base.value ?? setting.base).replace(/\/+$/, "");
+	const linkTo = (workspace: string) => (base === "" ? "" : `${base}/at/w/${workspace}`);
+	return { project, link: linkTo(place), linkTo };
 }
 
 /**
@@ -176,7 +183,7 @@ export function setAlerts(acting: Acting, opened: Own["place"], changes: SetAler
 			...(events === undefined ? {} : { events: [...new Set(events)] }),
 			...(address === undefined ? {} : { address: goes?.url.href ?? "", isAnywhere }),
 			...(form === undefined ? {} : { form }),
-			...(page === undefined ? {} : { base: `${page.origin}${page.pathname}`.replace(/\/+$/, "") }),
+			...(page === undefined ? {} : { base: page.origin }),
 		};
 		return store.set({ coordinator, ...set }, root);
 	};

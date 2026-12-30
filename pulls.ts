@@ -20,7 +20,7 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineHost, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import type { Bell } from "./bell.ts";
-import { type CoordinatorId, isOver } from "./contract.ts";
+import { type CoordinatorId, isOver, isReady } from "./contract.ts";
 import { followsSet, followUp, type Open } from "./following.ts";
 import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs } from "./git.ts";
 import { askFor, type Found, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
@@ -391,7 +391,7 @@ async function keptOf(
 /** Has people be told that a pull request is ready for review, once per commit and not while its thread is at work. */
 async function tellReady(coordinator: CoordinatorId, pull: Found, { row, thread }: Asked, root: Root): Promise<void> {
 	const { url, number, title, state, commit } = pull;
-	if ((state !== "open" && state !== "approved") || thread.resolved || thread.busy) return;
+	if (!isReady(state) || !pull.isKnown || !thread.here || thread.resolved || thread.busy) return;
 	const { session } = row;
 	const notices = await root.get(NoticeStore, {});
 	const seen = { at: epochNow(), changedAt: epochOf(Date.parse(pull.updatedAt)) };

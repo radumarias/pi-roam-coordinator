@@ -195,7 +195,8 @@ export const messages = coordinatorPlugin.messages({
 		alertToUse:
 			"For your phone, choose a long name nobody guesses for a topic at ntfy.sh, open it in the ntfy app and paste its address here. An incoming webhook of Slack works, too.",
 		alertAddress: "Address",
-		alertAddressUse: "Whoever knows it can send you alerts, so it isn't shown again once it is saved.",
+		alertAddressUse:
+			"Whoever knows it can send you alerts, and at ntfy read them, so it isn't shown again once it is saved.",
 		alertForm: "Sent as",
 		alertFormName: (form: AlertForm) => ({ ntfy: "ntfy", slack: "Slack message", json: "JSON" })[form],
 		alertAddressNone: "Write a whole address, beginning with https://.",
@@ -468,7 +469,8 @@ export const messages = coordinatorPlugin.messages({
 		alertToUse:
 			"Fürs Telefon: Wähle bei ntfy.sh einen langen Namen für ein Thema, den niemand errät, öffne es in der ntfy-App und füge seine Adresse hier ein. Ein eingehender Webhook von Slack geht auch.",
 		alertAddress: "Adresse",
-		alertAddressUse: "Wer sie kennt, kann dir Hinweise senden, darum wird sie nach dem Speichern nicht mehr gezeigt.",
+		alertAddressUse:
+			"Wer sie kennt, kann dir Hinweise senden und sie bei ntfy auch lesen, darum wird sie nach dem Speichern nicht mehr gezeigt.",
 		alertForm: "Gesendet als",
 		alertFormName: (form: AlertForm) => ({ ntfy: "ntfy", slack: "Slack-Nachricht", json: "JSON" })[form],
 		alertAddressNone: "Schreib eine ganze Adresse, die mit https:// beginnt.",

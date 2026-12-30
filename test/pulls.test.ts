@@ -234,6 +234,8 @@ describe("a thread's pull request", () => {
 		// Its checks may be about to begin.
 		await looked("c2", ago(0), 1);
 		await looked("c2", running, 1);
+		// GitHub doesn't know yet whether it conflicts.
+		await looked("c3", { mergeable: "UNKNOWN" }, 1);
 		await looked("c3", {}, 2);
 		// Who approved it knows.
 		await looked("c3", { reviewDecision: "APPROVED" }, 2);

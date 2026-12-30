@@ -35,12 +35,14 @@ export type Pull = Static<typeof Pull>;
 const Pull = obj(PullFacts);
 
 /**
- * One as GitHub answers it, with when it was opened and last changed, and its last commit (`""`: not told). `stands`: all that changes when
+ * One as GitHub answers it, with when it was opened and last changed, and its last commit (`""`: not told). `isKnown`: also
+ * whether it conflicts, which GitHub takes a while to find out. `stands`: all that changes when
  * something happens there, as one text.
  */
 export type Found = Pull & {
 	readonly createdAt: string;
 	readonly updatedAt: string;
+	readonly isKnown: boolean;
 	readonly commit: string;
 	readonly stands: string;
 };
@@ -244,6 +246,7 @@ function pullOf(nodes: readonly Node[]): Found | null {
 		failed,
 		createdAt,
 		updatedAt: updatedAt ?? createdAt,
+		isKnown: mergeable !== "UNKNOWN",
 		commit: headRefOid ?? "",
 		stands,
 	};

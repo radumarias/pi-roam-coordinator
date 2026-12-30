@@ -84,8 +84,7 @@ afterEach(async () => {
 });
 
 const ASK = script(`return await tools.pi__things__workspace__ask({ question: 'Oak?', choices: ['Yes', 'No'] });`);
-/** Behind another host, Pi may be at a path there. */
-const BASE = "https://relay.example/my-pi/";
+const BASE = "https://pi.example/";
 
 const set = (tea: Tea, alerts: SetAlerts, who = world.owner) =>
 	coordinating(world, who, tea, (ref, ctx) => withTicks(ref, "configure")!.setAlerts(alerts, ctx));
@@ -302,27 +301,52 @@ it("is no longer sent of a question that was answered meanwhile", async () => {
 	assert.equal(got.length, 1);
 });
 
-it("is no longer sent of a failure once its thread is resolved", async () => {
+/** "Green" once it failed while the service was away. */
+async function failing(...more: readonly string[]) {
 	answers = 503;
-	const model = await modelAnswering(world, ["All green."]);
+	const model = await modelAnswering(world, ["All green.", ...more]);
 	const tea = await coordinatorAnswering(world, ["Heard."]);
 	await set(tea, { address, form: "json" });
-	const { thread } = await coordinatingAs(world, tea, (ref, ctx) =>
+	const started = await coordinatingAs(world, tea, (ref, ctx) =>
 		ref.start({ title: "Green", brief: "Write", model }, ctx),
 	);
+	const thread = started.thread!;
 	await notesOf(world, world.owner, tea, ([note]) => note?.line === "All green.", "it done");
 	const run = { run: 99, outcome: "failed" as const, text: "No answer.", said: [], asks: [], work: true, news: true };
-	await reportingAs(world, tea, thread!, (ref, ctx) =>
+	await reportingAs(world, tea, thread, (ref, ctx) =>
 		ref.ended({ ...run, endedAt: epochNow(), before: NO_TIME }, ctx),
 	);
 	await alertsOf(tea, ({ trouble }) => trouble === "503", "what is in the way");
-	await coordinating(world, world.owner, tea, (ref, ctx) =>
-		withTicks(ref, "mark")!.setResolved({ thread: thread!, resolved: true }, ctx),
-	);
+	return { tea, thread };
+}
+
+/** Has what waits be tried again, and nothing be sent then. */
+async function sentNoMore(tea: Tea) {
 	answers = 200;
 	await dueNow(tea);
 	await eventually(async () => (await waitingOf(tea)) === 0, "nothing waiting");
 	assert.equal(got.length, 1);
+}
+
+it("is no longer sent of a failure once its thread is resolved", async () => {
+	const { tea, thread } = await failing();
+	await coordinating(world, world.owner, tea, (ref, ctx) =>
+		withTicks(ref, "mark")!.setResolved({ thread, resolved: true }, ctx),
+	);
+	await sentNoMore(tea);
+});
+
+it("is no longer sent of a failure its thread went on after", async () => {
+	const { tea, thread } = await failing("Mended.");
+	await say(world, thread, "Try again");
+	await notesOf(world, world.owner, tea, ([note]) => note?.line === "Mended.", "it mended");
+	await sentNoMore(tea);
+});
+
+it("is no longer sent once people don't want to hear of its kind", async () => {
+	const { tea } = await failing();
+	await set(tea, { events: ["asks"] });
+	await sentNoMore(tea);
 });
 
 it("is no longer sent of a thread made Private or gone meanwhile", async () => {

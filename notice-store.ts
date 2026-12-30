@@ -114,7 +114,7 @@ export const NoticeStore = coordinatorPlugin.local("notices", {
 		/** What a Coordinator's people chose. */
 		setting: method(obj(Of), AlertSetting),
 		settings: queries(AlertSetting, { one: obj(Of) }),
-		/** Changes that. With another address nothing is in its way yet; without one nothing waits. */
+		/** Changes that. Where it goes set, nothing is in the way of that yet; without one nothing waits. */
 		set: method(
 			obj({
 				...Of,
@@ -310,8 +310,9 @@ export function serveNoticeStore(host: FacetHost<PiRoamPrincipal>): void {
 			set: ({ coordinator, ...changes }, ctx) =>
 				self.tx(async (tx) => {
 					const before = (await tx.get(settings, { coordinator })) ?? unset(coordinator);
-					const isOther = changes.address !== undefined && changes.address !== before.address;
-					tx.put(settings, { ...before, ...(isOther ? { trouble: "", isAnywhere: false } : {}), ...changes });
+					const isNew = changes.address !== undefined || changes.form !== undefined;
+					const isAnywhere = changes.address === undefined && before.isAnywhere;
+					tx.put(settings, { ...before, isAnywhere, ...(isNew ? { trouble: "" } : {}), ...changes });
 					if (changes.address === "")
 						tx.updateWhere(notices, (row) => eq(row.coordinator, coordinator), { due: NO_TIME });
 					return null;

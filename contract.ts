@@ -136,6 +136,9 @@ export type PullState = Static<typeof PullState>;
 /** Whether nothing more comes of a pull request in `state`. */
 export const isOver = (state: PullState) => state === "merged" || state === "closed";
 
+/** Whether nothing but people keeps a pull request in this state back. */
+export const isReady = (state: PullState) => state === "open" || state === "approved";
+
 /** What is known of a pull request, `failed` how many of its checks did. */
 export const PullFacts = { number: int(), url: str(), title: str(), state: PullState, failed: int() };
 
@@ -396,7 +399,7 @@ export const AlertsShown = obj({ events: arr(AlertEvent), to: str(), trouble: st
 /** What people are told of, and where (see `AlertsShown`). */
 export type AlertsShown = Static<typeof AlertsShown>;
 
-/** Changes to what people are told of; `address` `""` for none, `base` the address people open Pi at, for links. */
+/** Changes to what people are told of; `address` `""` for none, `base` the address the page is open at, for links where Pi has no public one. */
 export const SetAlerts = obj({
 	events: opt(arr(AlertEvent, { max: ALERT_EVENTS.length })),
 	address: opt(str({ max: 2_000 })),

@@ -129,6 +129,12 @@ it("sends to a new address what the old one was still being tried for", async ()
 	// Nor may it lead where the old one might.
 	assert.deepEqual([trouble, isAnywhere], ["", false]);
 	assert.deepEqual((await at.waiting({ coordinator: c1, at: epochNow() }, context))[0]!.requests, ["r1"]);
+	// Who may save the same again to have it go there sees that it helped.
+	const better = { coordinator: c1, address: "https://ntfy.sh/better" };
+	await at.sent({ coordinator: c1, ids: [], tried: better.address, trouble: "inside" }, context);
+	await at.set({ ...better, isAnywhere: true }, context);
+	const now = await at.setting({ coordinator: c1 }, context);
+	assert.deepEqual([now.trouble, now.isAnywhere], ["", true]);
 });
 
 it("knows of each commit of a pull request whether people were told, for as long as its thread is there", async () => {

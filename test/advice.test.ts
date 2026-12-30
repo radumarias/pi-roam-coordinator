@@ -6,7 +6,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, idOf, ThingsList, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import {
 	callAnswer,
 	type PagePerson,
@@ -19,6 +20,7 @@ import { type Advice, CoordinatedWorkspace, type Proposal, type When } from "../
 import { EXPLORE_TITLE } from "../prompts.ts";
 import { toolName } from "../tool-names.ts";
 import {
+	as,
 	coordinating,
 	coordinatingAs,
 	coordinatorAnswering,
@@ -80,6 +82,17 @@ const adviceOf = (tea: Tea, test: (all: readonly Advice[]) => boolean, who: Page
 const settle = (tea: Tea, { id }: { readonly id: string }, to: "accept" | "dismiss", who: PagePerson = world.owner) =>
 	coordinating(world, who, tea, (ref, ctx) => withTicks(ref, "configure")!.settle({ id, to }, ctx));
 
+/** The instructions of `tea`: one thing, or none. */
+const instructionsOf = (tea: Tea) =>
+	as(world, world.owner, async (ctx) => {
+		const { list } = await ctx.get(ThingsList, { workspace: tea.place, kind: InstructionsKind.name, from: "here" });
+		const { rows } = await until(list, () => true, ctx);
+		assert.equal(rows.length, 1);
+		const thing = idOf(InstructionsKind, rows[0]!)!;
+		const ref = await ctx.get(InstructionsKind.contract, { workspace: tea.place, thing });
+		return until(withTicks(ref, "read")!.text, () => true, ctx);
+	});
+
 const explore = (tea: Tea) =>
 	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.explore({}, ctx));
 
@@ -117,7 +130,8 @@ describe("a setup proposed for a workspace", () => {
 		const editor = await person(world.t, { name: "Ann", in: [tea.place], role: "editor" }, context);
 		await settle(tea, command, "accept");
 		await settle(tea, check, "accept", editor);
-		await settle(tea, instructions, "dismiss", editor);
+		await settle(tea, instructions, "accept", editor);
+		assert.equal(await instructionsOf(tea), "Run the tests before you commit.");
 		await assert.rejects(settle(tea, check, "accept"), /settled already/);
 		await settle(tea, first, "accept", editor);
 		await adviceOf(tea, ({ length }) => length === 0);
@@ -185,6 +199,10 @@ describe("a setup proposed for a workspace", () => {
 		const propose = (more: object) =>
 			reportingAs(world, tea, thread, (ref, ctx) => ref.propose({ command: "make", ...more }, ctx));
 		await propose({ instructions: "Be brief.", tasks: PROPOSAL.tasks });
+		await settle(tea, (await adviceOf(tea, ({ length }) => length === 3))[1]!, "accept");
+		await propose({ instructions: "Run `make` first." });
+		await settle(tea, (await adviceOf(tea, ({ length }) => length === 2))[1]!, "accept");
+		assert.equal(await instructionsOf(tea), "Be brief.\n\nRun `make` first.");
 		await propose({});
 		const [only] = await adviceOf(tea, ({ length }) => length === 1);
 		assert.equal(only!.text, "make");
@@ -215,6 +233,11 @@ describe("a setup proposed for a workspace", () => {
 		assert.match(said, /\{"files":\["src\/","src\/cups\.ts"\]\}/);
 		assert.match(said, /\{"files":\["cups\.ts"\]\}/);
 		assert.match(said, /can't list .*gone/);
+		// Nor by the button that lets other threads change files.
+		await assert.rejects(
+			coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "mark")!.letWrite({ thread }, ctx)),
+			/nothing else/,
+		);
 		// Nor once another was asked, which may be as soon as it is done.
 		await eventually(
 			() =>

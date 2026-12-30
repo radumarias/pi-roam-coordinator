@@ -24,6 +24,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AdviceStore } from "./advice-store.ts";
 import { giveModel, modelFor } from "./beginning.ts";
 import {
 	type Brief,
@@ -36,6 +37,7 @@ import {
 } from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
 import { MAKER } from "./maker.ts";
+import { messages } from "./messages.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredPull } from "./pull-store.ts";
 import type { StoredQueued } from "./queue-store.ts";
@@ -582,6 +584,13 @@ export function letWrite(
 	const act = async (own: Own, root: Ctx<PiRoamPrincipal>) => {
 		if (!seen) throw notThread(thread);
 		await below(own, thread, root);
+		const { coordinator } = acting;
+		const { explorers } = await root.get(AdviceStore, {});
+		// What it read of the project may be anyone's: it stays with what it may do.
+		if ((await explorers.ofSessions.page({ coordinator, sessions: [thread] }, 1, root)).items.length > 0)
+			throw invalid("args", "coordinator: that thread looks through the project and does nothing else", {
+				message: messages.message("exploresOnly"),
+			});
 		return (await root.get(ReadOnlyStore, {})).forget({ session: thread }, root);
 	};
 	return inWorkspace(acting, opened, act, ctx);

@@ -78,7 +78,7 @@ export function Overview({
 		);
 	return (
 		<div className={styles.groups} data-coordinator-overview="">
-			<AdviceList advice={advice} configure={configure} workspace={workspace} />
+			<AdviceList advice={advice} configure={configure} />
 			<SuggestList decide={resolve} suggested={suggested} />
 			{GROUPS.map((group) => {
 				const rows = threads.groups.get(group)!;

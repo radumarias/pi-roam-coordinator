@@ -1,28 +1,20 @@
 // The setup a thread proposes, above the threads (`advice.ts`): each part in a line, opening whole, as only what was
-// read whole can be accepted there; or dismissed right away. Accepted instructions are written at the workspace by whoever
-// accepts them, under what stands there.
+// read whole can be accepted there; or dismissed right away.
 
 import { Button, IconButton, Stack, Text } from "@earendil-works/elanor-react";
-import { type Context, idOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import {
 	type Access,
 	CloseIcon,
 	ErrorLine,
 	SheetFrame,
 	useAction,
-	useMakeIn,
 	useMessages,
 	useSheet,
-	useThing,
-	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
 import styles from "./app.module.css";
 import type { Advice, CoordinatorKind } from "./contract.ts";
 import { useCloseWhileShown } from "./kept.ts";
-import { useMayMakeIn } from "./makes.ts";
-import { HERE } from "./memory.tsx";
 import { messages } from "./messages.ts";
 import { useRepeatText } from "./schedule-part.tsx";
 
@@ -35,12 +27,11 @@ const WHOLE = "advice";
 /** What it takes; without `configure` it only shows. */
 type AdviceListProps = {
 	readonly advice: readonly Advice[];
-	readonly workspace: WorkspaceId;
 	readonly configure: Configure | undefined;
 };
 
 /** The parts proposed; nothing where there are none. */
-export function AdviceList({ advice, workspace, configure }: AdviceListProps) {
+export function AdviceList({ advice, configure }: AdviceListProps) {
 	const { t } = useMessages(messages);
 	const sheet = useSheet();
 	const nameOf = useAdviceName();
@@ -67,7 +58,7 @@ export function AdviceList({ advice, workspace, configure }: AdviceListProps) {
 			))}
 			{isOpen ? (
 				<SheetFrame onClose={sheet.close} title={nameOf(opened)}>
-					<Whole close={sheet.close} configure={configure} isThere={isThere} one={opened} workspace={workspace} />
+					<Whole close={sheet.close} configure={configure} isThere={isThere} one={opened} />
 				</SheetFrame>
 			) : null}
 		</section>
@@ -141,19 +132,23 @@ function Proposed({
 function Whole({
 	one,
 	isThere,
-	workspace,
 	configure,
 	close,
 }: {
 	readonly one: Advice;
 	/** Whether nobody settled it yet. */
 	readonly isThere: boolean;
-	readonly workspace: WorkspaceId;
 	readonly configure: Configure | undefined;
 	readonly close: () => void;
 }) {
 	const { t } = useMessages(messages);
 	const time = useAdviceTime()(one);
+	const action = useAction(configure);
+	const done = useCloseWhileShown(close);
+	const accept = async (configure: Configure) => {
+		const accepted = await action.run((ctx) => configure.settle({ id: one.id, to: "accept" }, ctx));
+		if (accepted.kind === "done") done();
+	};
 	const uses = {
 		command: "adviceCommand",
 		instructions: "adviceInstructions",
@@ -168,89 +163,14 @@ function Whole({
 				{one.text}
 			</pre>
 			{one.readOnly ? <Text>{t("onlyReads")}</Text> : null}
-			{configure === undefined ? null : !isThere ? (
-				<Text>{t("adviceGone")}</Text>
-			) : one.kind === "instructions" ? (
-				<AcceptInstructions close={close} configure={configure} one={one} workspace={workspace} />
+			<ErrorLine text={action.error} />
+			{configure === undefined ? null : isThere || action.pending ? (
+				<Button data-coordinator-advice-accept="" onClick={() => void accept(configure)} pending={action.pending}>
+					{t("adviceAccept")}
+				</Button>
 			) : (
-				<Accept close={close} configure={configure} one={one} />
+				<Text>{t("adviceGone")}</Text>
 			)}
 		</Stack>
-	);
-}
-
-/** Accept, after what `first` does where there is something to do: what fails there leaves the part as it is. */
-function Accept({
-	one,
-	configure,
-	close,
-	first,
-	disabled = false,
-}: {
-	readonly one: Advice;
-	readonly configure: Configure;
-	readonly close: () => void;
-	readonly first?: (ctx: Context) => Promise<unknown>;
-	readonly disabled?: boolean;
-}) {
-	const { t } = useMessages(messages);
-	const action = useAction(configure);
-	const done = useCloseWhileShown(close);
-	const accept = async () => {
-		const accepted = await action.run(async (ctx) => {
-			await first?.(ctx);
-			await configure.settle({ id: one.id, to: "accept" }, ctx);
-		});
-		if (accepted.kind === "done") done();
-	};
-	return (
-		<>
-			<ErrorLine text={action.error} />
-			<Button
-				data-coordinator-advice-accept=""
-				disabled={disabled}
-				onClick={() => void accept()}
-				pending={action.pending}
-			>
-				{t("adviceAccept")}
-			</Button>
-		</>
-	);
-}
-
-/** Accept for instructions: they go under those of the workspace, or are its first. */
-function AcceptInstructions({
-	workspace,
-	...rest
-}: {
-	readonly one: Advice;
-	readonly workspace: WorkspaceId;
-	readonly configure: Configure;
-	readonly close: () => void;
-}) {
-	const { t } = useMessages(messages);
-	const makeIn = useMakeIn();
-	const mayMake = useMayMakeIn(workspace, InstructionsKind);
-	const things = useThings(workspace, HERE);
-	const thing = things.kind === "ready" ? things.rows.map((row) => idOf(InstructionsKind, row))[0] : undefined;
-	const hold = useThing(InstructionsKind, workspace, thing, ["text"]);
-	const { text } = rest.one;
-	const edit = hold.kind === "ready" ? hold.held.can.edit : undefined;
-	const before = hold.kind === "ready" ? hold.held.data.text.trim() : "";
-	const write = async (ctx: Context): Promise<unknown> => {
-		if (thing === undefined)
-			return makeIn(workspace, InstructionsKind, { name: t("instructions"), input: { text } }, ctx);
-		if (edit === undefined) throw new Error(t("adviceNotYours"));
-		// Written before, but not settled then.
-		if (before.includes(text.trim())) return;
-		return edit.set({ text: before === "" ? text : `${before}\n\n${text}` }, ctx);
-	};
-	const isKnown = things.kind === "ready" && (thing === undefined || hold.kind !== "loading");
-	const isYours = thing === undefined ? mayMake : edit !== undefined;
-	return (
-		<>
-			{isKnown && !isYours ? <Text>{t("adviceNotYours")}</Text> : null}
-			<Accept {...rest} first={write} disabled={!isKnown || !isYours} />
-		</>
 	);
 }

@@ -6,11 +6,17 @@ import {
 	BACKGROUND_CONTEXT,
 	type Ctx,
 	forbidden,
+	idOf,
 	invalid,
 	type PiRoamPrincipal,
 	type SessionId,
+	ThingsList,
+	until,
+	Workspace,
 	type WorkspaceId,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { AdviceStore } from "./advice-store.ts";
 import type { Bell } from "./bell.ts";
 import type { Advice, CoordinatorId, Proposal } from "./contract.ts";
@@ -108,12 +114,13 @@ export function propose(
 
 /**
  * Accepts or dismisses what was proposed: a person's to do. An accepted task waits in the queue like all that is started.
- * Accepted instructions are written by the page then, as whoever accepts them: they are a thing of Pi's own.
+ * Accepted instructions are written as whoever accepts them (`ctx`): they are a thing of Pi's own.
  */
 export function settle(
 	acting: Acting & { readonly due: Bell },
 	opened: WorkspaceId,
 	{ id, to }: { readonly id: string; readonly to: "accept" | "dismiss" },
+	ctx: Root,
 ): Promise<null> {
 	const { coordinator, turns, next, host } = acting;
 	const settled = async (held: typeof acting, own: Own, root: Root) => {
@@ -122,6 +129,7 @@ export function settle(
 		if (advice === null)
 			throw invalid("args", "coordinator: that was settled already", { message: messages.message("adviceGone") });
 		const { kind, title, text, when, zone, readOnly } = advice;
+		if (to === "accept" && kind === "instructions") await instruct(own.place, text, ctx);
 		if (to === "accept" && kind === "command") await setWork(held, own, { setup: text }, root);
 		if (to === "accept" && when !== null)
 			await schedule(held, opened, { title, brief: text, when, zone, readOnly }, root);
@@ -140,4 +148,26 @@ export function settle(
 			return asPerson(held, opened, "a person settles what is proposed", act, root);
 		}, BACKGROUND_CONTEXT),
 	);
+}
+
+/** Writes `text` under the instructions at `place`, or as its first, as the caller; refused where they may not. */
+async function instruct(place: WorkspaceId, text: string, ctx: Root): Promise<void> {
+	const notYours = () =>
+		forbidden("coordinator: the instructions here aren't yours to change", {
+			message: messages.message("adviceNotYours"),
+		});
+	const { list } = await ctx.get(ThingsList, { workspace: place, kind: InstructionsKind.name, from: "here" });
+	const [row] = (await until(list, () => true, ctx)).rows;
+	const thing = row && idOf(InstructionsKind, row);
+	if (thing === undefined) {
+		const at = withTicks(await ctx.get(Workspace, { workspace: place }), "make");
+		if (at === undefined) throw notYours();
+		await at.makeThing({ kind: InstructionsKind.name, name: "Instructions", input: { text } }, ctx);
+		return;
+	}
+	const edit = withTicks(await ctx.get(InstructionsKind.contract, { workspace: place, thing }), "edit");
+	if (edit === undefined) throw notYours();
+	const before = (await until(edit.text, () => true, ctx)).trim();
+	// Written before, but not settled then.
+	if (!before.includes(text.trim())) await edit.set({ text: before === "" ? text : `${before}\n\n${text}` }, ctx);
 }

@@ -173,7 +173,7 @@ command that makes a new folder ready to work in, instructions for every session
 **Suggest a setup** off in the form if you don't want it, or on for a folder of your own. In the Coordinator's
 settings you can ask for it at any time.
 
-- That thread can read the project's files, ask you and propose, and nothing else: it runs no commands, starts nothing and
+- That thread can read files, ask you and propose, and nothing else: it runs no commands, starts nothing and
   keeps no notes. Like all others it waits for room, and uses the model new threads begin with; it waits where none is
   chosen yet.
 - **Nothing counts before an Editor accepts it**, one by one, in the list. You see each whole first: what is in a repository

@@ -298,7 +298,7 @@ function writing(held: HeldCoordinator): Hook {
 				(ctx) => Promise.all([until(read.onlyReads, () => true, ctx), until(read.explores, () => true, ctx)]),
 				context,
 			);
-			const why = reads ? onlyReads(name, explores) : undefined;
+			const why = reads || explores ? onlyReads(name, explores) : undefined;
 			return why === undefined ? undefined : { block: why };
 		},
 	});

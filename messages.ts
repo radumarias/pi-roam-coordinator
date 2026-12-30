@@ -179,6 +179,7 @@ export const messages = coordinatorPlugin.messages({
 		exploreAsked:
 			"A thread looks through the project as soon as there is room. What it proposes stands above the threads.",
 		exploring: "A thread is looking through the project already.",
+		exploresOnly: "This thread only looks through the project. Start another one for the work.",
 		advice: "Suggested setup",
 		adviceOpen: "View",
 		adviceAccept: "Accept",
@@ -489,6 +490,7 @@ export const messages = coordinatorPlugin.messages({
 			"Ein Thread liest zuerst das Projekt, ändert nichts und schlägt einen Einrichtungsbefehl, Anweisungen, Zeitpläne und erste Aufgaben vor. Du nimmst jedes einzeln an.",
 		exploreAsked: "Ein Thread sieht das Projekt durch, sobald Platz ist. Seine Vorschläge stehen über den Threads.",
 		exploring: "Ein Thread sieht das Projekt schon durch.",
+		exploresOnly: "Dieser Thread sieht nur das Projekt durch. Beginne für die Arbeit einen anderen.",
 		advice: "Vorgeschlagene Einrichtung",
 		adviceOpen: "Ansehen",
 		adviceAccept: "Annehmen",

@@ -1004,6 +1004,25 @@ describe("the app", () => {
 		);
 	});
 
+	it("shows when a thread goes on after its model's usage limit", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const green = await newSession(world, tea.place, "Green tea");
+		const text = "model_error: You have hit your ChatGPT usage limit (plus plan). Try again in ~4320 min.";
+		const run = { run: 9, outcome: "failed" as const, text, said: [], asks: [], work: false, news: true };
+		await reportingAs(world, tea, green, (ref, ctx) =>
+			ref.ended({ ...run, endedAt: epochNow(), before: NO_TIME }, ctx),
+		);
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		const row = `[data-coordinator-thread-row="${green}"]`;
+		await b.wait(shown(`${row} [data-coordinator-goes-on]`));
+		const words = await b.evaluate(`document.querySelector('${row} [data-coordinator-goes-on]').textContent`);
+		assert.match(String(words), /^Goes on \w+, .*\d\d:\d\d$/);
+		await b.settled(row);
+		await shot(b, "99-usage-limit");
+	});
+
 	it("shows what the workspace spent, by thread", BROWSER, async () => {
 		const world = await opened(DESKTOP);
 		const tea = await coordinatorAnswering(world, ["Hi."]);

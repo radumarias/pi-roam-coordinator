@@ -6,9 +6,11 @@ import { access, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
+	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	epochNow,
 	epochOf,
+	type PiRoamPrincipal,
 	Request,
 	type SessionId,
 	until,
@@ -132,6 +134,30 @@ const dueNow = (branch: string) =>
 		const session = row.session as SessionId;
 		await (await ctx.get(PullStore, {})).ask({ id, coordinator, session, at: epochNow(), opened: false }, ctx);
 	}, context);
+
+/**
+ * Has the thread's person say `text`, and its pull requests asked about after that run: GitHub's next answer is then for
+ * the next one alone.
+ */
+async function toldOnce({ tea: { coordinator }, thread }: Awaited<ReturnType<typeof oneThread>>, text: string) {
+	const looked = <T>(look: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => world.t.host.root(look, context);
+	const heard = () =>
+		looked(async (ctx) => {
+			const { threads } = await ctx.get(CoordinatorStore, {});
+			return (await threads.of.page({ coordinator, sessions: [thread] }, 1, ctx)).items[0]!.touchedAt;
+		});
+	const before = await heard();
+	await say(world, thread, text);
+	await eventually(async () => (await heard()) > before, "its run heard of");
+	// That is asked for right after.
+	await new Promise((done) => setTimeout(done, 1_000));
+	const isDue = () =>
+		looked(async (ctx) => {
+			const { items } = await (await ctx.get(PullStore, {})).pulls.due.page({}, 9, ctx);
+			return items.some(({ session, next }) => session === thread && next <= epochNow());
+		});
+	await eventually(async () => !(await isDue()), "it asked about");
+}
 
 /** What was asked of branches' pull requests, not of one in detail, which comes after. */
 const askedOfBranches = () => ghAsked().filter((line) => line.includes(`"b0=`));
@@ -439,6 +465,26 @@ describe("a thread's pull request", () => {
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
 	});
 
+	it("closed as merged, goes on when a person writes in it, and is closed again once that is merged, too", async () => {
+		const more =
+			"echo more > more.md && git add -A && git -c user.name=T -c user.email=t@example.com commit -qm more";
+		const one = await oneThread([WRITE], ["Opened.", bash(more), bash(more), "On."]);
+		const { tea, thread, folder } = one;
+		const headRefOid = await git(folder.folder, "rev-parse", "HEAD");
+		await seen(one, pullNode("merged", 12, { headRefOid }), "merged");
+		const resolved = (is: boolean) =>
+			notesOf(world, world.owner, tea, ([note]) => note?.resolved === is, `resolved: ${is}`);
+		await resolved(true);
+		await say(world, thread, "The footer, too");
+		await saidIn(world, thread, (text) => text.includes("On."), "more");
+		await resolved(false);
+		const last = await git(repo.root, "rev-parse", folder.branch);
+		assert.notEqual(last, headRefOid);
+		ghAnswers({ [folder.branch]: [pullNode("merged", 15, { headRefOid: last })] });
+		await dueNow(folder.branch);
+		await resolved(true);
+	});
+
 	it("merged, closes its thread by its own branch, not by the one it looks at or went on to", async () => {
 		await git(repo.root, "checkout", "-q", "-b", "theirs");
 		await commit(repo.root, "theirs.md", "Theirs\n");
@@ -453,9 +499,11 @@ describe("a thread's pull request", () => {
 		);
 		const { tea, thread, folder } = one;
 		const headRefOid = await git(folder.folder, "rev-parse", "HEAD");
-		await seen(one, pullNode("open", 12, { headRefOid }), "open");
+		ghAnswers({ [folder.branch]: [pullNode("open", 12, { headRefOid })] });
+		await toldOnce(one, "Go on");
+		await stateOf(tea, "open");
 		ghAnswers({ [folder.branch]: [pullNode("merged", 12, { headRefOid })] });
-		await say(world, thread, "The footer, too");
+		await toldOnce(one, "The footer, too");
 		await stateOf(tea, "merged");
 		await new Promise((done) => setTimeout(done, 1_000));
 		assert.equal((await notesOf(world, world.owner, tea, () => true, "the note"))[0]!.resolved, false);

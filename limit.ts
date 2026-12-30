@@ -12,6 +12,9 @@ const LIMIT =
 const NEVER =
 	/insufficient_quota|too (?:large|long)|model token limit|token limit exceeded|exceeds the limit of|(?<!\w)413(?!\w)|(?:size|image|file|context).{0,8}limit|context.{0,3}(?:length|window)|not available on|not.included|extra usage is required/i;
 
+/** A limit on how much in a time, which passes. */
+const RATE = /rate.?limit|per.?(?:day|minute)|too many requests|throttl/i;
+
 /** What only people change, such as money; many a provider also names it as advice at a limit that passes. */
 const PEOPLE = /billing|credit|payment|out of budget|available balance|workplace_individual/i;
 
@@ -20,7 +23,7 @@ export function isLimit(text: string, now: EpochMs): boolean {
 	// A page to read more on says nothing of what happened.
 	const words = text.replace(/https?:\/\/\S+/g, "");
 	if (!words.startsWith("model_error: ") || !LIMIT.test(words) || NEVER.test(words)) return false;
-	return !PEOPLE.test(words) || words.includes("rate_limit_error") || waitsIn(words, now).length > 0;
+	return !PEOPLE.test(words) || RATE.test(words) || waitsIn(words, now).length > 0;
 }
 
 const SECOND = 1_000;
@@ -60,7 +63,7 @@ const SAYS: readonly ((text: string, now: number) => readonly number[])[] = [
 			(seconds) => Number(seconds) * SECOND,
 		),
 	(text, now) =>
-		found(text, /"resets?_?at"\s*:\s*"?(\d{10,13})\b/gi).map(
+		found(text, /"(?:resets?_?at|x-ratelimit-reset)"\s*:\s*"?(\d{10,13})\b/gi).map(
 			(at) => Number(at) * (at.length > 11 ? 1 : SECOND) - now,
 		),
 	(text, now) =>

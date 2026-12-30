@@ -23,7 +23,7 @@ import { AtWork } from "./own.ts";
 import { PauseStore } from "./pause-store.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore } from "./queue-store.ts";
-import { enqueue, enqueueFirst, giving, QUEUE_MAX, toHear } from "./room.ts";
+import { enqueue, enqueueFirst, giving, toHear, waitsWith } from "./room.ts";
 import { scoped } from "./scope.ts";
 import { isBusy, isHome, isPaused, type Own, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
@@ -174,13 +174,8 @@ function stopAll(acting: Pausing, root: Root): Promise<void> {
 }
 
 /** Whether a thread is still to hear that it goes on: not once people took that out, stopped or resolved it. */
-async function isToGoOn({ queue, coordinator }: Pausing, thread: SessionId, root: Root): Promise<boolean> {
-	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
-	// One that was sent, as before a restart, isn't told again.
-	const its = items.filter((one) => one.thread === thread && !one.sent);
-	const texts = await Promise.all(its.map(({ id }) => queue.text({ id }, root)));
-	return texts.some((text) => text.includes(GO_ON));
-}
+const isToGoOn = async (acting: Pausing, thread: SessionId, root: Root): Promise<boolean> =>
+	(await waitsWith(acting, thread, GO_ON, root)) !== undefined;
 
 /**
  * Stops all a thread does, its subagents too, until it is quiet, as the end of one may wake another, or work goes on.

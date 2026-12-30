@@ -28,7 +28,7 @@ import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
 import { LimitStore } from "./limit-store.ts";
-import { limited } from "./limits.ts";
+import { limited, limitsMoved } from "./limits.ts";
 import { madeIn } from "./made.ts";
 import { authorNamed } from "./maker.ts";
 import { notifyMissed, notifyRun } from "./notify.ts";
@@ -121,6 +121,11 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 		root,
 	);
 	const { store, coordinator } = known;
+	await limitsMoved(
+		coordinator,
+		live.map(({ session }) => session),
+		root,
+	);
 	for (const one of live) {
 		const row = rows.get(one.session);
 		// Never heard of: its first run makes it known. (`look` lists it.)

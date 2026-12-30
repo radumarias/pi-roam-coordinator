@@ -8,6 +8,7 @@ import {
 	eq,
 	type FacetHost,
 	gt,
+	inArray,
 	int,
 	method,
 	NO_TIME,
@@ -17,6 +18,7 @@ import {
 	queries,
 	query,
 	SessionId,
+	str,
 	union,
 } from "@earendil-works/pi-roam/v1";
 import { CoordinatorId, Limited } from "./contract.ts";
@@ -25,11 +27,8 @@ import { coordinatorPlugin } from "./plugin.ts";
 const Of = { coordinator: CoordinatorId };
 const One = { session: SessionId };
 
-/**
- * How often in a row it was tried or is to be, when next (`NO_TIME`: it was told to go on), and the run that failed, by
- * its last entry.
- */
-const Tried = { tries: int(), at: EpochMs, run: int() };
+/** How often in a row it was tried or is to be, and when next; `NO_TIME`: it was told to go on. */
+const Tried = { tries: int(), at: EpochMs };
 
 export const LimitStore = coordinatorPlugin.local("limit", {
 	version: 1,
@@ -38,6 +37,8 @@ export const LimitStore = coordinatorPlugin.local("limit", {
 		/** Those of a Coordinator that go on by themselves, the ones told to first, then the next. */
 		limits: queries(Limited, { of: obj(Of) }),
 		of: method(obj(One), union([obj(Tried), nul()])),
+		/** Those among some sessions, whosever they are. */
+		rows: queries(obj({ ...One, ...Of, ...Tried }), { ofSessions: obj({ sessions: arr(str()) }) }),
 		/** A session's run failed on a limit: it is tried again `at` then. */
 		put: method(obj({ ...Of, ...One, ...Tried }), nul()),
 		/** Those that are due, and when the next after them is (`NO_TIME`: there is none). */
@@ -72,9 +73,18 @@ export function serveLimitStore(host: FacetHost<PiRoamPrincipal>): void {
 							.orderBy((row) => row.at),
 				},
 			),
+			rows: self.queries(
+				limits,
+				{ map: (row) => row },
+				{
+					// The key. Cast: ids compared as the text they are.
+					ofSessions: ({ sessions }: { sessions: string[] }) =>
+						query(Limits).where((row) => inArray(row.session, sessions as SessionId[])),
+				},
+			),
 			of: async (key, ctx) => {
 				const row = await limits.get(key, ctx);
-				return row === undefined ? null : { tries: row.tries, at: row.at, run: row.run };
+				return row === undefined ? null : { tries: row.tries, at: row.at };
 			},
 			put: (row, ctx) =>
 				self.tx(async (tx) => {

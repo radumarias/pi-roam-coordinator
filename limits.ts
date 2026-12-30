@@ -24,10 +24,10 @@ import { authorNamed } from "./maker.ts";
 import { AtWork } from "./own.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore } from "./queue-store.ts";
-import { enqueueFirst, giving, type Queueing, takenBack } from "./room.ts";
+import { enqueueFirst, giving, type Queueing, waitsWith } from "./room.ts";
 import type { Run } from "./run.ts";
 import { whenDue } from "./scope.ts";
-import { type Known, namedAt, type Own, ownOf, placed, standing } from "./standing.ts";
+import { coordinatorAt, type Known, limitsOf, namedAt, type Own, ownOf, placed, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { LIMIT_GO_ON, limitedText } from "./words.ts";
@@ -36,9 +36,6 @@ type Root = Ctx<PiRoamPrincipal>;
 
 /** How long until one that does something else once it is time is looked at again. */
 const BUSY_MS = 60_000;
-
-/** How many entries a try leaves at least that did some work: more than what it heard and its failure. */
-const WORK_ENTRIES = 6;
 
 /**
  * Run `run` of `session` of `own` as its report is to say it, and whether it `goesOn`: one that failed on a limit is
@@ -55,12 +52,11 @@ export async function limited(
 	const limits = await root.get(LimitStore, {});
 	const before = await limits.of({ session }, root);
 	// Of what went before it wasn't told yet, as someone else had it run, it needn't be any more.
-	const isLeft =
-		before?.at === NO_TIME && (await takenBack(await queued(coordinator, root), session, LIMIT_GO_ON, root));
+	const isLeft = before?.at === NO_TIME && (await takenBack(coordinator, session, root));
 	/** Whether this run was a try, and not one that someone gave it. */
 	const isTry = before?.at === NO_TIME && !isLeft;
-	const hasWorked = before !== null && run.run - before.run > WORK_ENTRIES;
-	const tries = before === null || hasWorked ? 1 : before.tries + (isTry ? 1 : 0);
+	// One that did some work before it reached the limit again begins anew.
+	const tries = before === null || run.acted === true ? 1 : before.tries + (isTry ? 1 : 0);
 	const { text, endedAt, outcome } = run;
 	const isIt = outcome === "failed" && isLimit(text, endedAt) && (await namedAt(own, session, root)) !== undefined;
 	const again = isIt ? againAt(text, tries, endedAt) : undefined;
@@ -68,7 +64,7 @@ export async function limited(
 		if (before !== null) await limits.forget({ session }, root);
 		return { ran: run, goesOn: false };
 	}
-	await limits.put({ coordinator, session, tries, at: again.at, run: run.run }, root);
+	await limits.put({ coordinator, session, tries, at: again.at }, root);
 	return {
 		ran: { ...run, text: limitedText({ ...again, why: text }), work: run.work && !isTry },
 		// People see in the list when a thread goes on; that the coordinator does nothing until then they are told, once.
@@ -76,11 +72,29 @@ export async function limited(
 	};
 }
 
-/** The queue of `coordinator`. */
-const queued = async (coordinator: CoordinatorId, root: Root) => ({
-	queue: await root.get(QueueStore, {}),
-	coordinator,
-});
+/** Takes back that `session` is to go on, where that still waits; whether it did. */
+async function takenBack(coordinator: CoordinatorId, session: SessionId, root: Root): Promise<boolean> {
+	const queue = await root.get(QueueStore, {});
+	const word = await waitsWith({ queue, coordinator }, session, LIMIT_GO_ON, root);
+	// With more to it that stays: it is work of its own.
+	if (word?.text === LIMIT_GO_ON) await queue.remove({ id: word.id, coordinator }, root);
+	return word !== undefined;
+}
+
+/** Has those of `sessions`, threads of `coordinator` now, go on there that were moved from another project meanwhile. */
+export async function limitsMoved(
+	coordinator: CoordinatorId,
+	sessions: readonly SessionId[],
+	root: Root,
+): Promise<void> {
+	const limits = await root.get(LimitStore, {});
+	for (const row of (await limitsOf(sessions, root)).values()) {
+		if (row.coordinator === coordinator) continue;
+		// The word it waited for is in the other's queue.
+		const isLeft = row.at === NO_TIME && (await takenBack(row.coordinator, row.session, root));
+		await limits.put({ ...row, coordinator, at: isLeft ? epochNow() : row.at }, root);
+	}
+}
 
 /** Has sessions go on once it is time, for as long as the plugin runs (see the file's head). */
 export function serveLimits(
@@ -100,9 +114,11 @@ export function serveLimits(
 					},
 					act: async (coordinator, rows, root) => {
 						const store = await root.get(CoordinatorStore, {});
-						const known = { ...(await queued(coordinator, root)), store, turns };
+						const known = { store, coordinator, turns, resets, queue: await root.get(QueueStore, {}) };
 						const sessions = rows.map(({ session }) => session);
 						const own = await ownOf(known, root);
+						// Archived with its workspace, they go on once that is back.
+						if ((await placed(own.place, root)) === undefined) return;
 						// In turn with what is given, stopped and resolved.
 						await giving(known, () => threadsGoOn(known, own, sessions, root));
 						next.ring();
@@ -117,12 +133,15 @@ export function serveLimits(
 	});
 }
 
+/** A Coordinator, and what has the loop look again. */
+type Resuming = Known & Pick<Queueing, "queue"> & { readonly resets: Bell };
+
 /**
  * Has `session` go on by `tell`, unless it was called off or ran again meanwhile: after what it does now (`isBusy`). One
  * that isn't here for everyone any more (`isHere`) is left to its people, or to the coordinator it was moved to.
  */
 async function goOn(
-	store: Known["store"],
+	known: Resuming,
 	session: SessionId,
 	{ isHere, isBusy }: { readonly isHere: boolean; readonly isBusy: () => boolean | Promise<boolean> },
 	tell: (at: EpochMs) => Promise<unknown>,
@@ -133,11 +152,13 @@ async function goOn(
 	if (row === null || row.at === NO_TIME || row.at > epochNow()) return;
 	if (!isHere) {
 		const at = await placed(session, root);
-		const all = at === undefined || at.private ? [] : (await store.coordinators.all.page({}, 1_000, root)).items;
-		const now = all.find(({ place }) => place === at?.parent);
-		if (now === undefined) await limits.forget({ session }, root);
-		// Its loop looks at once: this one is due.
-		else await limits.put({ ...row, session, coordinator: now.coordinator }, root);
+		const now = at === undefined || at.private ? undefined : await coordinatorAt(known, at.parent, root);
+		if (now === undefined) {
+			await limits.forget({ session }, root);
+			return;
+		}
+		await limitsMoved(now.coordinator, [session], root);
+		known.resets.ring();
 		return;
 	}
 	if (await isBusy()) {
@@ -149,24 +170,19 @@ async function goOn(
 }
 
 /** Has those of `sessions` go on that are threads, through the queue. */
-async function threadsGoOn(
-	known: Known & Pick<Queueing, "queue">,
-	own: Own,
-	sessions: readonly SessionId[],
-	root: Root,
-): Promise<void> {
+async function threadsGoOn(known: Resuming, own: Own, sessions: readonly SessionId[], root: Root): Promise<void> {
 	const { threads, working } = await standing(known, own, root);
 	const here = new Set(threads.map(({ session }) => session));
 	// The last first, as each goes before the others.
 	for (const session of sessions.toReversed()) {
 		if (session === own.session) continue;
 		const stands = { isHere: here.has(session), isBusy: () => working.has(session) };
-		await goOn(known.store, session, stands, () => enqueueFirst(known, session, LIMIT_GO_ON, root), root);
+		await goOn(known, session, stands, () => enqueueFirst(known, session, LIMIT_GO_ON, root), root);
 	}
 }
 
 /** Has the coordinator go on in its own chat. */
-async function ownGoesOn({ store }: Known, own: Own, root: Root): Promise<void> {
+async function ownGoesOn(known: Resuming, own: Own, root: Root): Promise<void> {
 	const { session } = own;
 	const name = await namedAt(own, session, root);
 	const isBusy = async () =>
@@ -177,5 +193,5 @@ async function ownGoesOn({ store }: Known, own: Own, root: Root): Promise<void> 
 		const author = authorNamed(name ?? "");
 		await control.send({ text: LIMIT_GO_ON, author, requestId, whenBusy: "followUp" }, root);
 	};
-	await goOn(store, session, { isHere: name !== undefined, isBusy }, tell, root);
+	await goOn(known, session, { isHere: name !== undefined, isBusy }, tell, root);
 }

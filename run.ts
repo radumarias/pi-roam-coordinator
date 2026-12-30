@@ -43,7 +43,7 @@ export type Said = Static<typeof Said>;
  * what people did in it, the questions it asked, whether anyone but people gave it something to do (`work`), whether
  * anything did at all but a question's end (`news`). Times are the worker's clock, as the session's own: `endedAt`, and
  * `before`, when the conversation last did something before this run (`NO_TIME`: never). `quiet`: the thread said that
- * nothing is needed of the coordinator.
+ * nothing is needed of the coordinator; `acted`: its agent called a tool.
  */
 export const Run = obj({
 	run: int(),
@@ -56,6 +56,7 @@ export const Run = obj({
 	endedAt: EpochMs,
 	before: EpochMs,
 	quiet: opt(bool()),
+	acted: opt(bool()),
 });
 
 /** A run of a thread (see `Run`). */

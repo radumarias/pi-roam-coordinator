@@ -75,6 +75,7 @@ import { coordinatorPlugin } from "./plugin.ts";
 import { NO_PULLS_SET, PullStore, type StoredPull } from "./pull-store.ts";
 import { mustKnow, RepositoryStore } from "./repository-store.ts";
 import {
+	coordinatorAt,
 	coordinatorRow,
 	isBusy,
 	isPaused,
@@ -862,9 +863,8 @@ export async function hostOf(at: MachineHost, { host, ssh }: Repository, ctx: Ro
 }
 
 /** Notes where a thread was moved, its folder with it: in another coordinated workspace that Coordinator's from now on. */
-async function followed({ store }: Known, work: Store, row: StoredFolder, place: WorkspaceId, ctx: Root) {
-	const { items } = await store.coordinators.all.page({}, 1_000, ctx);
-	const next = items.find((one) => one.place === place);
+async function followed(known: Known, work: Store, row: StoredFolder, place: WorkspaceId, ctx: Root) {
+	const next = await coordinatorAt(known, place, ctx);
 	const { coordinator } = next ?? row;
 	await work.change({ id: row.id, place, coordinator }, ctx);
 	// Its pull request is that one's to show, too.

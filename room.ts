@@ -90,21 +90,18 @@ export async function enqueueFirst(
 	return id;
 }
 
-/** Takes back that `thread` is to hear `text`, where that waits by itself; whether it still waited, with more to it or not. */
-export async function takenBack(
+/** What still waits for `thread` that has `text` in it: by itself, or with more. */
+export async function waitsWith(
 	{ queue, coordinator }: Pick<Known, "queue" | "coordinator">,
 	thread: SessionId,
 	text: string,
 	root: Root,
-): Promise<boolean> {
+): Promise<{ readonly id: string; readonly text: string } | undefined> {
 	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
-	// One that was sent is heard by now.
-	for (const { id } of items.filter((item) => item.thread === thread && !item.sent)) {
-		const all = await queue.text({ id }, root);
-		if (all === text) await queue.remove({ id, coordinator }, root);
-		if (all.includes(text)) return true;
-	}
-	return false;
+	// One that was sent, as before a restart, isn't told again.
+	const its = items.filter((item) => item.thread === thread && !item.sent);
+	const all = await Promise.all(its.map(async ({ id }) => ({ id, text: await queue.text({ id }, root) })));
+	return all.find((one) => one.text.includes(text));
 }
 
 /** Has `task` wait for room behind what waits already, for a new thread (`""`) or with what waits for `thread`. */

@@ -20,7 +20,9 @@ import { TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam
 import type { Limited, QueuedWork } from "../contract.ts";
 import { TRIES_MAX } from "../limit.ts";
 import { LimitStore } from "../limit-store.ts";
+import { sweep } from "../reports.ts";
 import type { Run } from "../run.ts";
+import { Turns } from "../turns.ts";
 import {
 	coordinating,
 	coordinatingAs,
@@ -79,7 +81,7 @@ const kept = (session: SessionId) => inStore(async (ctx) => (await ctx.get(Limit
 
 /** Has it be time for `session` now, after `tries`, which the end of a run of `by` has the loop see. */
 async function isTime(tea: Tea, session: SessionId, by: SessionId, tries = 1) {
-	await limitedUntil(world, tea, session, epochOf(epochNow() - 1), { tries });
+	await limitedUntil(world, tea, session, epochOf(epochNow() - 1), tries);
 	await ends(tea, by, { outcome: "answered", text: "", news: false, work: false });
 }
 
@@ -137,7 +139,7 @@ describe("a run that ends at its model's usage limit", () => {
 		const thread = await green(tea);
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
 		await saidIn(world, tea.session, (text) => text.includes("Heard of the limit."), "the report");
-		const tried = (tries: number) => limitedUntil(world, tea, thread, NO_TIME, { tries });
+		const tried = (tries: number) => limitedUntil(world, tea, thread, NO_TIME, tries);
 		await tried(1);
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
 		const second = await kept(thread);
@@ -150,8 +152,8 @@ describe("a run that ends at its model's usage limit", () => {
 		await saidIn(world, tea.session, (text) => text.includes("Heard again."), "that it waits");
 
 		// One that did some work before it reached the limit again begins anew.
-		await limitedUntil(world, tea, thread, NO_TIME, { tries: 5, run: runs - 20 });
-		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
+		await limitedUntil(world, tea, thread, NO_TIME, 5);
+		await ends(tea, thread, { text: "model_error: 429 Too Many Requests", acted: true });
 		assert.equal((await kept(thread))?.tries, 1);
 
 		await tried(TRIES_MAX);
@@ -253,6 +255,22 @@ describe("a run that ends at its model's usage limit", () => {
 		await limitedUntil(world, tea, thread, epochOf(epochNow() + 3_600_000));
 		await moving(world, tea.place, (at, ctx) => at.moveWorkspace({ workspace: thread, to: other.place }, ctx));
 		await isTime(tea, thread, tea.session);
+		await saidIn(world, thread, (text) => text.includes("All done."), "it done there");
+	});
+
+	it("goes on in the project it was moved to while its word waited in the queue", async () => {
+		const [tea, other] = [
+			await coordinatorAnswering(world, ["Heard one."]),
+			await coordinatorAnswering(world, ["Hi."]),
+		];
+		const thread = await green(tea, "All done.");
+		await pauseAll(world, tea, true);
+		await isTime(tea, thread, tea.session);
+		await queueOf(world, world.owner, tea, ({ length }) => length === 1, "its word");
+		await moving(world, tea.place, (at, ctx) => at.moveWorkspace({ workspace: thread, to: other.place }, ctx));
+		const looks = { workers: () => world.t.workers(context), started: new Map(), arrivesMs: 30_000 };
+		await world.t.host.root((ctx) => sweep(world.t.host, new Turns(), looks, ctx), context);
+		await ends(other, other.session, { outcome: "answered", text: "", news: false, work: false });
 		await saidIn(world, thread, (text) => text.includes("All done."), "it done there");
 	});
 

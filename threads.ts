@@ -9,7 +9,6 @@ import {
 	BACKGROUND_CONTEXT,
 	type Caller,
 	type Ctx,
-	type EpochMs,
 	epochNow,
 	forbidden,
 	type Host,
@@ -29,7 +28,6 @@ import { giveModel, modelFor } from "./beginning.ts";
 import {
 	type Brief,
 	LETTERS_MAX,
-	LIMITED_MAX,
 	type Looking,
 	OWN_REPOSITORY,
 	SCHEDULES_MAX,
@@ -520,7 +518,7 @@ export function look(
 			const found = await standing(acting, own, root);
 			const { threads, rows, folders, working } = found;
 			const sessions = threads.map(({ session }) => session);
-			const [pulls, follows, readOnly, suggested, schedules, letters, spent, limits] = await Promise.all([
+			const [pulls, follows, readOnly, suggested, schedules, letters, spent] = await Promise.all([
 				pullsOf(sessions, root),
 				followsOf(sessions, root),
 				readOnlyOf(acting.coordinator, sessions, root),
@@ -528,10 +526,11 @@ export function look(
 				schedulesOf(acting, root),
 				lettersOf(acting, root),
 				withUsage === true ? usageOf(acting.coordinator, { threads: sessions, own: own.session }, root) : undefined,
-				limitsOf(acting, root),
 			]);
 			const looks = threads.map(({ session, name, summary, touchedAt }): ThreadLook => {
 				const row = rows.get(session);
+				// Told already, it is in the queue.
+				const goesOnAt = found.goesOn.get(session) ?? NO_TIME;
 				const all = folders.get(session) ?? [];
 				const folder = firstOf(all);
 				const cost = spent?.by.get(session);
@@ -545,7 +544,7 @@ export function look(
 					state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
 					line: row?.line ?? "",
 					...(folder === undefined ? {} : { branch: folder.on }),
-					...(limits.has(session) ? { goesOnAt: limits.get(session)! } : {}),
+					...(goesOnAt === NO_TIME ? {} : { goesOnAt }),
 					...(readOnly.has(session) ? { readOnly: true } : {}),
 					...(all.length > 1 ? { repositories: all.map(({ called }) => called || OWN_REPOSITORY) } : {}),
 					...(its === undefined ? {} : { pulls: its }),
@@ -563,14 +562,6 @@ export function look(
 		},
 		ctx,
 	);
-}
-
-/** When its sessions that wait for a usage limit go on. */
-async function limitsOf({ coordinator }: Acting, root: Ctx<PiRoamPrincipal>): Promise<ReadonlyMap<SessionId, EpochMs>> {
-	const { limits } = await root.get(LimitStore, {});
-	const { items } = await limits.of.page({ coordinator }, LIMITED_MAX, root);
-	// The others wait in the queue by now, which is told of, too.
-	return new Map(items.flatMap(({ session, at }) => (at === NO_TIME ? [] : [[session, at] as const])));
 }
 
 /** What a Coordinator suggested that nobody decided on yet, where there is any. */

@@ -65,7 +65,23 @@ beforeEach(async () => {
 	await git(repo.root, "config", `url.${repo.origin}.insteadOf`, "https://github.com/ann/tea.git");
 });
 
-afterEach(async () => {
+/** Says how all stands where a test failed: what was asked, what is kept, and what each thread did. */
+async function sayStanding(): Promise<void> {
+	const { pulls, folders } = await world.t.host.root(async (ctx) => {
+		const due = await (await ctx.get(PullStore, {})).pulls.due.page({}, 9, ctx);
+		return {
+			pulls: due.items,
+			folders: (await (await ctx.get(WorkStore, {})).folders.standing.page({}, 9, ctx)).items,
+		};
+	}, context);
+	console.error("asked:", ghAsked().slice(-6), "\npulls:", pulls, "\nfolders:", folders);
+	for (const { session } of folders)
+		if (session !== "")
+			console.error(`${session}:\n${await saidIn(world, session as SessionId, () => true, "all of it")}`);
+}
+
+afterEach(async (test) => {
+	if ("passed" in test && !test.passed) await sayStanding().catch((error) => console.error("how it stands:", error));
 	const { errors } = world.t;
 	await world.t.close(context);
 	await rm(plugin, { recursive: true, force: true });

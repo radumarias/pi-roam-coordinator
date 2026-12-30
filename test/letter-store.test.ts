@@ -62,12 +62,13 @@ it("keeps what waits in the order it was written, until it is sent or dropped, a
 it("keeps what one says until it arrived, and where it went", async () => {
 	const { store, close, put, waiting } = await opened();
 	const id = (await put("# One\nmore"))!;
-	const kept = { id, coordinator: tea, project: "Shop", text: "# One\nmore", line: "One", to: shop };
+	const kept = { id, coordinator: tea, project: "Shop", text: "# One\nmore", line: "One", to: shop, tried: shop };
 	assert.deepEqual(await store.onTheirWay({}, context), []);
 	await store.goes({ id, to: shop }, context);
 	assert.deepEqual(await store.onTheirWay({}, context), [kept]);
 	// It couldn't go: it waits as before.
-	await store.goes({ id, to: "" }, context);
+	await store.waits({ id }, context);
+	assert.equal((await store.one({ id }, context))?.tried, shop);
 	assert.deepEqual(await waiting(), [{ id, project: "Shop", text: "# One\nmore" }]);
 	await store.goes({ id, to: shop }, context);
 	await store.arrived({ id }, context);

@@ -42,6 +42,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { type Advice, type AlertsShown, CoordinatedWorkspace, CoordinatorApp, type Proposal } from "../contract.ts";
 import { FollowStore } from "../follow-store.ts";
+import { LetterStore } from "../letter-store.ts";
 import { coordinatorPlugin } from "../plugin.ts";
 import { PullStore } from "../pull-store.ts";
 import { ghAnswers } from "./gh.ts";
@@ -910,6 +911,20 @@ describe("the app", () => {
 		// Nobody picked for people.
 		await b.wait(`document.querySelector("[data-coordinator-letter-once]").disabled`);
 		await shot(b, "102-letter-unknown");
+		// The sheet of the last thing there is stays while its letter is on its way.
+		const change = (act: "goes" | "waits") =>
+			world.t.host.root(async (ctx) => {
+				const store = await ctx.get(LetterStore, {});
+				const { items } = await store.letters.waiting.page({ coordinator: tea.coordinator }, 1, ctx);
+				office ??= items[0]!.id;
+				await (act === "goes" ? store.goes({ id: office, to: "far" }, ctx) : store.waits({ id: office }, ctx));
+			}, context);
+		let office: string | undefined;
+		await change("goes");
+		await b.wait(`document.querySelector("[data-coordinator-no-threads]") !== null`);
+		await b.wait(`document.querySelector("[data-coordinator-letter-text]") !== null`);
+		await change("waits");
+		await left(1);
 		await b.click("[data-coordinator-letter-to] button");
 		await b.wait(`document.querySelector('[data-pick-option="${inner}"]').textContent === "Office (Shop)"`);
 		await b.wait(

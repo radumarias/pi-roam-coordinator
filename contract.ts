@@ -338,8 +338,13 @@ export const Letter = obj(LetterFacts);
 /** A message that waits for people to let it go (see `Letter`). */
 export type Letter = Static<typeof Letter>;
 
-/** What becomes of such a message, and in which workspace it is heard. */
-export const DecideLetter = obj({ id: str(), to: oneOf("once", "always", "deny"), place: opt(str<WorkspaceId>()) });
+/** What becomes of such a message, and in which workspace it is heard, by the name people saw. */
+export const DecideLetter = obj({
+	id: str(),
+	to: oneOf("once", "always", "deny"),
+	place: opt(str<WorkspaceId>()),
+	name: opt(str()),
+});
 
 /** What becomes of such a message (see `DecideLetter`). */
 export type DecideLetter = Static<typeof DecideLetter>;

@@ -138,7 +138,7 @@ function Decision({
 	};
 	if (!isThere && !action.pending) return <Text>{t("adviceGone")}</Text>;
 	const decide = async (to: DecideLetter["to"]) => {
-		const goes = to === "deny" || place === undefined ? {} : { place: place.workspace };
+		const goes = to === "deny" || place === undefined ? {} : { place: place.workspace, name: place.name };
 		if ((await action.run((ctx) => configure.decideLetter({ id, to, ...goes }, ctx))).kind === "done") done();
 	};
 	return (

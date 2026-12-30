@@ -225,9 +225,10 @@ ${words}
 ${then}`;
 }
 
-/** What the coordinator hears when people turned down what it wrote to `project`. */
-export function deniedText(project: string, line: string): string {
-	return `People turned down your message to "${project}" ("${line}"): it was not sent. Don't write it again, in other words
+/** What the coordinator hears when people turned down what it wrote to `project`; `isMaybeThere`: it was tried to be sent before. */
+export function deniedText(project: string, line: string, isMaybeThere: boolean): string {
+	const where = isMaybeThere ? "it may have arrived there all the same, when it was tried before" : "it was not sent";
+	return `People turned down your message to "${project}" ("${line}"): ${where}. Don't write it again, in other words
 either, unless a person asks you to.`;
 }
 

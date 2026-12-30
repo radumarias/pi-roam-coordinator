@@ -150,6 +150,7 @@ it("says in one message what could not start, a new thread by its title and a to
 
 it("lets people's own scripts and emoji by, not what they can't see", () => {
 	for (const text of [
+		"Status:\n\u2705\n\u2705\n\u2705\n\u2705\nDone",
 		"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
 		"\u0915\u094d\u200d\u0937",
 		"1\ufe0f\u20e3 #\ufe0f\u20e3",

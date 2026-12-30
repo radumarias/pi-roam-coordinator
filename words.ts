@@ -42,7 +42,7 @@ const JOINERS = new RegExp(`(?<=[${JOINED}])[\\u200c\\u200d](?=[${JOINED}])`, "g
 const UNSEEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|\n(?:[^\S\n]*\n){4}|[^\S\n]{100}/u;
 
 /** Whether someone who reads `text` sees all of it. */
-const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(EMOJI, "").replaceAll(JOINERS, ""));
+const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(EMOJI, "x").replaceAll(JOINERS, ""));
 
 /** Refuses `texts` that people are to read whole before they agree, where they can't see all of them. */
 export function mustBeSeen(...texts: readonly string[]): void {

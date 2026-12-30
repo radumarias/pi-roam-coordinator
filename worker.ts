@@ -140,8 +140,8 @@ function partOf(
 	ending: Hook,
 ): HarnessPart {
 	const read = withTicks(held.ref, "read");
-	// Not read yet, or taken away: nothing until the grant gives it.
-	if (read === undefined) return {};
+	// Not read yet, or taken away: nothing until the grant gives it, but what keeps it within the project.
+	if (read === undefined) return { hooks: [staying(held, objects)] };
 	const { session, explores } = read;
 	const role = roleOf(held, objects);
 	// The role follows whose session is the coordinator's, known once it is made, and whether this one is Private.

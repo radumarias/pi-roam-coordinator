@@ -69,21 +69,22 @@ export function Overview({
 	const { t } = useMessages(messages);
 	if (threads.kind !== "ready") return <HoldState hold={threads} />;
 	const nothing = threads.count + queue.length + suggested.length + advice.length + letters.length === 0;
-	if (nothing && !folders.some(({ state }) => state === "kept"))
-		return (
-			<EmptyState.Root data-coordinator-no-threads="">
-				<EmptyState.Body>
-					<EmptyState.Copy>
-						<EmptyState.Title level={3}>{t("noThreads")}</EmptyState.Title>
-						<EmptyState.Description>{t("noThreadsText")}</EmptyState.Description>
-					</EmptyState.Copy>
-				</EmptyState.Body>
-			</EmptyState.Root>
-		);
+	const isEmpty = nothing && !folders.some(({ state }) => state === "kept");
 	return (
 		<div className={styles.groups} data-coordinator-overview="">
+			{/* Also without any: the sheet of one just settled is still open. */}
 			<LetterList configure={configure} letters={letters} workspace={workspace} />
 			<AdviceList advice={advice} configure={configure} />
+			{isEmpty ? (
+				<EmptyState.Root data-coordinator-no-threads="">
+					<EmptyState.Body>
+						<EmptyState.Copy>
+							<EmptyState.Title level={3}>{t("noThreads")}</EmptyState.Title>
+							<EmptyState.Description>{t("noThreadsText")}</EmptyState.Description>
+						</EmptyState.Copy>
+					</EmptyState.Body>
+				</EmptyState.Root>
+			) : null}
 			<SuggestList decide={resolve} suggested={suggested} />
 			{GROUPS.map((group) => {
 				const rows = threads.groups.get(group)!;

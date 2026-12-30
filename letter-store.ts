@@ -36,8 +36,8 @@ const Pair = { coordinator: CoordinatorId, to: CoordinatorId };
 /** What is kept of a letter: whose, and `to` whom it goes or went (`""`: it waits); its text only until it arrived. */
 const KeptFacts = { ...LetterFacts, coordinator: CoordinatorId, to: str() };
 
-/** A letter as the server knows it, with its first `line`. */
-const Kept = obj({ ...KeptFacts, line: str() });
+/** A letter as the server knows it: with its first `line`, and to whom it was `tried` to be sent last, as it may be there though it waits. */
+const Kept = obj({ ...KeptFacts, line: str(), tried: str() });
 
 /** A letter as the server knows it (see `Kept`). */
 export type Kept = Static<typeof Kept>;
@@ -63,8 +63,9 @@ export const LetterStore = coordinatorPlugin.local("letters", {
 		onTheirWay: method(obj({}), arr(Kept)),
 		/** Keeps one, `to` whom it goes or `""` to wait; `false` where too many wait. */
 		put: method(obj(KeptFacts), bool()),
-		/** One goes `to` another's; `""`: it waits again. */
 		goes: method(obj({ id: str(), to: str() }), nul()),
+		/** One waits again. */
+		waits: method(One, nul()),
 		/** One is there: its text is no longer kept. */
 		arrived: method(One, nul()),
 		/** Drops one; `false` where it is gone. */
@@ -90,6 +91,7 @@ const Letters = coordinatorPlugin.table("project-letter", {
 		text: str(),
 		line: str(),
 		to: str(),
+		tried: str(),
 		at: EpochMs,
 	},
 	key: ["id"],
@@ -129,7 +131,7 @@ export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
 		const onTheirWay = query(Letters).where((row) => and(ne(row.to, ""), ne(row.text, "")));
 		const change = (
 			id: string,
-			to: { readonly to?: string; readonly text?: string; readonly at?: EpochMs },
+			to: { readonly to?: string; readonly tried?: string; readonly text?: string; readonly at?: EpochMs },
 			ctx: Ctx<PiRoamPrincipal>,
 		) =>
 			self.tx(async (tx) => {
@@ -161,10 +163,11 @@ export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
 						const { items } = await tx.page(letters, waiting({ coordinator }), LETTERS_MAX);
 						if (items.length >= LETTERS_MAX) return false;
 					}
-					tx.put(letters, { ...letter, line: lineOf(letter.text), at });
+					tx.put(letters, { ...letter, line: lineOf(letter.text), tried: to, at });
 					return true;
 				}, ctx),
-			goes: ({ id, to }, ctx) => change(id, { to, at: epochNow() }, ctx),
+			goes: ({ id, to }, ctx) => change(id, { to, tried: to, at: epochNow() }, ctx),
+			waits: ({ id }, ctx) => change(id, { to: "" }, ctx),
 			arrived: ({ id }, ctx) => change(id, { text: "" }, ctx),
 			drop: ({ coordinator, id }, ctx) =>
 				self.tx(async (tx) => {

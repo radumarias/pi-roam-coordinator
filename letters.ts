@@ -39,7 +39,7 @@ import {
 } from "./contract.ts";
 import { type Kept, LetterStore } from "./letter-store.ts";
 import { messages } from "./messages.ts";
-import { notify } from "./notify.ts";
+import { letterKey, notify } from "./notify.ts";
 import { toItsEnd } from "./pausing.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { deniedText, letterText } from "./prompts.ts";
@@ -77,14 +77,16 @@ export function write(asked: Acting, { project, answers, message }: Write): Prom
 		const letter = { id: uuidv7(), coordinator, project: inOneLine(project), text: message };
 		const there = await allowed(acting, own, letter.project, root);
 		if (there !== undefined) {
+			await mustHear(there, root);
 			await letters.put({ ...letter, to: there.coordinator }, root);
 			try {
 				await send(own, there, letter, root);
+				return { as: "sent" };
 			} catch (error) {
-				await letters.drop({ coordinator, id: letter.id }, root);
-				throw error;
+				reportError("coordinator: sending a message to another project", error, root);
+				await tellPeople(own, letter, root);
+				return { as: "waits" };
 			}
-			return { as: "sent" };
 		}
 		if (!(await letters.put({ ...letter, to: "" }, root)))
 			throw invalid(
@@ -97,13 +99,13 @@ export function write(asked: Acting, { project, answers, message }: Write): Prom
 	return inTurn(asked, (acting, root) => asCoordinator(acting, (own, root) => act(acting, own, root), root));
 }
 
-/** Has people be told that a letter waits for them; it does, whether or not they are. */
+/** Has people be told, each time anew, that a letter waits for them; it does, whether or not they are. */
 async function tellPeople({ coordinator, session }: Own, { id, project, text }: Letter, root: Root): Promise<void> {
 	try {
 		const news = {
 			event: "asks",
 			session,
-			key: id,
+			key: letterKey(id),
 			text: `Wants to write to "${project}": ${lineOf(text)}`,
 		} as const;
 		await notify(coordinator, news, root);
@@ -166,13 +168,15 @@ async function may(
 async function answer(acting: Acting, own: Own, id: string, text: string, root: Root): Promise<void> {
 	const letters = await root.get(LetterStore, {});
 	const letter = await letters.one({ id }, root);
-	if (letter?.to !== acting.coordinator)
+	if (letter?.tried !== acting.coordinator)
 		throw invalid(
 			"args",
 			`coordinator: message "${id}" can't be answered: it was, or never came here. Write to its project.`,
 		);
 	const { coordinator } = letter;
-	await deliver(own, await ownOf({ ...acting, coordinator }, root), { id, text, answers: letter.line }, root);
+	const there = await ownOf({ ...acting, coordinator }, root);
+	await mustHear(there, root);
+	await deliver(own, there, { id, text, answers: letter.line }, root);
 	await letters.drop({ coordinator, id }, root);
 }
 
@@ -194,12 +198,19 @@ async function deliver(
 	letter: Pick<Letter, "id" | "text"> & { readonly answers?: string },
 	root: Root,
 ): Promise<void> {
-	await mustHear(there, root);
 	const { id, answers } = letter;
 	const from = await nameOf(own.place, root);
 	const said = { text: letterText({ ...letter, from }), author: authorNamed(from) };
 	const requestId = `coordinator:${answers === undefined ? "letter" : "answer"}:${id}`;
-	const control = await root.get(SessionControl, { session: there.session });
+	await say(there.session, { ...said, requestId }, root);
+}
+
+/** What a session hears, once for one `requestId`. */
+type Heard = { readonly text: string; readonly author: ReturnType<typeof authorNamed>; readonly requestId: string };
+
+/** Has `session` hear something once its run has ended; refused where it takes too long, though it may hear it still. */
+async function say(session: SessionId, said: Heard, root: Root): Promise<void> {
+	const control = await root.get(SessionControl, { session });
 	const over = new AbortController();
 	const ctx = withAbortSignal(over.signal, root);
 	const late = sleep(ARRIVES_MS, ctx).then(() => {
@@ -208,7 +219,7 @@ async function deliver(
 		});
 	});
 	try {
-		await Promise.race([control.send({ ...said, requestId, whenBusy: "followUp" }, ctx), late]);
+		await Promise.race([control.send({ ...said, whenBusy: "followUp" }, ctx), late]);
 	} finally {
 		// What still waits ends.
 		late.catch(() => undefined);
@@ -217,16 +228,17 @@ async function deliver(
 }
 
 /**
- * Has a letter arrive at the coordinator in `there`; it waits for people where that fails. Known before it goes: what is
- * there can't be turned down, nor go elsewhere, though the server ends between.
+ * Has a letter arrive at the coordinator in `there`; it waits for people where that fails, as one that may be there. Known
+ * before it goes, as the server may end between.
  */
 async function send(own: Own, there: Own, { id, text }: Pick<Letter, "id" | "text">, root: Root): Promise<void> {
 	const letters = await root.get(LetterStore, {});
+	await mustHear(there, root);
+	await letters.goes({ id, to: there.coordinator }, root);
 	try {
-		await letters.goes({ id, to: there.coordinator }, root);
 		await deliver(own, there, { id, text }, root);
 	} catch (error) {
-		await letters.goes({ id, to: "" }, root);
+		await letters.waits({ id }, root);
 		throw error;
 	}
 	await letters.arrived({ id }, root);
@@ -244,14 +256,18 @@ export function serveLetters(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 					// One written since is on its way itself, or there by now.
 					const letter = await letters.one({ id }, root);
 					if (letter === null || letter.to === "" || letter.text === "") return;
-					const own = await ownOf({ store, turns, coordinator: letter.coordinator }, root);
+					const { coordinator } = letter;
+					// Written while its project was being deleted.
+					const isGone = (await store.coordinators.one.page({ coordinator }, 1, root)).items.length === 0;
+					if (isGone) return void (await letters.drop({ coordinator, id }, root));
+					const own = await ownOf({ store, turns, coordinator }, root);
 					try {
 						// Cast: any text finds one or none.
 						const there = await ownOf({ store, turns, coordinator: letter.to as CoordinatorId }, root);
 						await send(own, there, letter, root);
 					} catch (error) {
 						root.abortSignal?.throwIfAborted();
-						await letters.goes({ id, to: "" }, root);
+						await letters.waits({ id }, root);
 						await tellPeople(own, letter, root);
 						reportError("coordinator: a message to another project didn't arrive", error, root);
 					}
@@ -266,7 +282,7 @@ export function serveLetters(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 }
 
 /** Lets a letter go to the coordinator of the workspace `place`, or turns it down (see `CoordinatorKind.decideLetter`). */
-export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place }: DecideLetter): Promise<null> {
+export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place, name }: DecideLetter): Promise<null> {
 	const { coordinator, caller } = asked;
 	const act = async (acting: Acting, own: Own, root: Root) => {
 		const letters = await root.get(LetterStore, {});
@@ -277,7 +293,7 @@ export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place
 			});
 		if (to === "deny") {
 			await letters.drop({ coordinator, id }, root);
-			return tellDenied(own, letter, root);
+			return tellDenied(own, letter, letter.tried !== "", root);
 		}
 		if (place === undefined) throw invalid("args", "coordinator: say to which project it goes");
 		if (place === own.place) throw invalid("args", "coordinator: that is this project: name another");
@@ -286,6 +302,12 @@ export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place
 		// Refused for an agent before.
 		if (there === undefined || caller.kind !== "person" || !(await may(caller.person, "mark", there, root)))
 			throw forbidden("coordinator: you can't write there", { message: messages.message("letterNoPlace") });
+		// What was picked is what people saw: by now it may be called as another that is meant.
+		const called = await nameOf(place, root);
+		if (name !== undefined && inOneLine(name) !== called)
+			throw invalid("args", "coordinator: that project has another name by now", {
+				message: messages.message("letterRenamed"),
+			});
 		if (to === "always") {
 			// Before it goes, but kept after: what didn't arrive allows nothing.
 			const links = (await letters.links.of.page({ coordinator }, LINKS_MAX, root)).items;
@@ -295,23 +317,20 @@ export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place
 				});
 		}
 		await send(own, there, letter, root);
-		if (to === "always") {
-			const name = await nameOf(place, root);
-			await letters.link({ coordinator, to: there.coordinator, name, by: caller.person }, root);
-		}
+		if (to === "always")
+			await letters.link({ coordinator, to: there.coordinator, name: called, by: caller.person }, root);
 	};
 	return inTurn(asked, (acting, root) =>
 		asPerson(acting, opened, ONLY_PEOPLE, (own, root) => act(acting, own, root), root),
 	);
 }
 
-/** Has the coordinator in `own` hear that people turned its `letter` down. That is decided, whether or not it hears it. */
-async function tellDenied(own: Own, { id, project, text }: Letter, root: Root): Promise<void> {
+/** Has the coordinator in `own` hear that people turned down a letter, one that `isMaybeThere`. That is decided, whether or not it hears it. */
+async function tellDenied(own: Own, { id, project, text }: Letter, isMaybeThere: boolean, root: Root): Promise<void> {
 	try {
 		if (!(await isHome(own, root))) return;
-		const said = { text: deniedText(project, lineOf(text)), author: authorNamed("Coordinator") };
-		const control = await root.get(SessionControl, { session: own.session });
-		await control.send({ ...said, requestId: `coordinator:denied:${id}`, whenBusy: "followUp" }, root);
+		const said = { text: deniedText(project, lineOf(text), isMaybeThere), author: authorNamed("Coordinator") };
+		await say(own.session, { ...said, requestId: `coordinator:denied:${id}` }, root);
 	} catch (error) {
 		root.abortSignal?.throwIfAborted();
 		reportError("coordinator: telling that a message was turned down", error, root);

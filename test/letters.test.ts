@@ -85,9 +85,12 @@ const linksOf = (tea: Tea, count: number): Promise<readonly Link[]> =>
 
 type To = "once" | "always" | "deny";
 
-const decide = (tea: Tea, { id }: Letter, to: To, place?: WorkspaceId, who: PagePerson = world.owner) =>
+const decide = (tea: Tea, { id }: Letter, to: To, place?: WorkspaceId, who: PagePerson = world.owner, name?: string) =>
 	coordinating(world, who, tea, (ref, ctx) =>
-		withTicks(ref, "configure")!.decideLetter({ id, to, ...(place === undefined ? {} : { place }) }, ctx),
+		withTicks(ref, "configure")!.decideLetter(
+			{ id, to, ...(place === undefined ? {} : { place }), ...(name === undefined ? {} : { name }) },
+			ctx,
+		),
 	);
 
 const write = (tea: Tea, letter: { project?: string; answers?: string; message: string }) =>
@@ -170,7 +173,10 @@ describe("what a coordinator writes to another project", () => {
 				await withTicks(await ctx.get(Workspace, { workspace: tea.place }), "rename")!.setName({ name }, ctx);
 			});
 		await write(tea, { project: "Shop", message: "One" });
-		await decide(tea, (await lettersOf(tea, 1))[0]!, "always", shop.place);
+		const [first] = await lettersOf(tea, 1);
+		// Called so where they decided, not any more.
+		await assert.rejects(decide(tea, first!, "always", shop.place, world.owner, "Shed"), /another name/);
+		await decide(tea, first!, "always", shop.place, world.owner, "Shop");
 		// Another one of that name: which was meant is for people to say.
 		const other = await project("shop");
 		assert.deepEqual(await write(tea, { project: "Shop", message: "To whom?" }), { as: "waits" });
@@ -201,16 +207,30 @@ describe("what a coordinator writes to another project", () => {
 		const tea = await coordinatorAnswering(world, HEARD);
 		await write(tea, { project: "Shop", message: "Cut off" });
 		await write(tea, { project: "Nowhere", message: "Lost" });
-		const [one, two] = await lettersOf(tea, 2);
+		const bar = await project("Bar");
+		await write(tea, { project: "Bar", message: "Maybe there" });
+		const [one, two, three] = await lettersOf(tea, 3);
+		const asksOf = (count: number) =>
+			noticesFor(world, world.owner, tea, ({ length }) => length === count, `${count} notices`);
+		await asksOf(3);
+		await setPrivate(world, bar.session, true);
 		await world.t.host.root(async (ctx) => {
 			const store = await ctx.get(LetterStore, {});
 			await store.goes({ id: one!.id, to: shop.coordinator }, ctx);
 			await store.goes({ id: two!.id, to: "gone" }, ctx);
+			await store.goes({ id: three!.id, to: bar.coordinator }, ctx);
 		}, context);
 		world = { ...world, t: await world.t.restart(context) };
 		const id = await heardIn(shop, "Cut off");
-		// What can't arrive waits for people again.
-		assert.deepEqual(await lettersOf(tea, 1), [two]);
+		// What can't arrive waits for people again, who are told.
+		assert.deepEqual(await lettersOf(tea, 2), [two, three]);
+		await asksOf(5);
+		// It may have before: then it is answered all the same.
+		assert.deepEqual(await write(bar, { answers: three!.id, message: "It was." }), { as: "sent" });
+		await saidIn(world, tea.session, (all) => all.includes("It was."), "the answer");
+		await decide(tea, two!, "deny");
+		await saidIn(world, tea.session, (all) => all.includes("may have arrived"), "that nobody knows");
+		await lettersOf(tea, 0);
 		assert.deepEqual(await write(shop, { answers: id, message: "Whole." }), { as: "sent" });
 		assert.match(
 			await saidIn(world, tea.session, (all) => all.includes("Whole."), "it"),

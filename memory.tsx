@@ -11,7 +11,6 @@ import {
 	AddIcon,
 	ConfirmPopover,
 	ErrorLine,
-	RowHeading,
 	RowList,
 	RowNote,
 	SheetFrame,
@@ -25,11 +24,12 @@ import {
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import styles from "./app.module.css";
 import { type CoordinatorKind, MEMORY_LONGEST, type MemoryHead, type MemoryNote } from "./contract.ts";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
+import { Part } from "./part.tsx";
 
 /** A Coordinator as Read and as Configure give it. */
 type Read = Access<typeof CoordinatorKind.contract, "read">;
@@ -58,15 +58,16 @@ export function InstructionsPart({ workspace }: { readonly workspace: WorkspaceI
 	};
 	return (
 		<Part title={t("instructions")} use={t("instructionsUse")}>
-			<RowList>
-				{things.rows.map((row) => {
-					const thing = idOf(InstructionsKind, row);
-					return thing === undefined ? null : (
-						<Written key={thing} open={() => open(thing)} thing={thing} workspace={workspace} />
-					);
-				})}
-			</RowList>
-			{things.rows.length > 0 ? null : (
+			{things.rows.length > 0 ? (
+				<RowList>
+					{things.rows.map((row) => {
+						const thing = idOf(InstructionsKind, row);
+						return thing === undefined ? null : (
+							<Written key={thing} open={() => open(thing)} thing={thing} workspace={workspace} />
+						);
+					})}
+				</RowList>
+			) : (
 				<Button
 					data-coordinator-instructions-write=""
 					hierarchy="secondary"
@@ -292,24 +293,5 @@ function NoteForm({
 				</Button>
 			</div>
 		</Stack>
-	);
-}
-
-/** A titled part of the settings with what it is for. */
-function Part({
-	title,
-	use,
-	children,
-}: {
-	readonly title: string;
-	readonly use: string;
-	readonly children: ReactNode;
-}) {
-	return (
-		<section>
-			<RowHeading>{title}</RowHeading>
-			<RowNote>{use}</RowNote>
-			{children}
-		</section>
 	);
 }

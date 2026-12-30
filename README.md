@@ -79,6 +79,8 @@ threads.
   a text. Every session but a Private one gets the list of names and lines and opens a note when it needs it. The coordinator and the
   threads add, correct and drop notes by themselves; an Editor does under the settings, where everyone here can read
   them. There are at most 50, so the list stays short. They are no place for secrets: all sessions here read them.
+- **Two models:** the settings have the coordinator's model, the one under its chat, and the one new threads begin with.
+  A strong one to plan and a smaller one for the work saves credit. A task may still name another when you ask for one.
 - **A branch and folder per thread:** where the place's folder is in a git repository, each thread the coordinator starts
   works on a branch of its own, in a folder of its own. See [Threads that change code](#threads-that-change-code).
 - **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own. With a plugin
@@ -176,7 +178,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 - It sends no notifications.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to. Only the
   coordinator's own commands and changes to files are refused. Choose a capable one below the chat's message box: its
-  threads use that too, unless the place has one set.
+  threads use that too, unless one is set for them.
 - Only a run whose end the plugin saw is reported. What a thread did while the plugin was off, or in another place, isn't
   pieced together: within about a minute the coordinator gets one line saying when it missed something, and is told to
   read the thread before acting on it. A thread it never heard of gets no such line; `look` lists it.

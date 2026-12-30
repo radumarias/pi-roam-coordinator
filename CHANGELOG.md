@@ -18,6 +18,7 @@
   reads it with what comes next instead of taking a turn for it alone.
 - **Notes** the coordinator and the threads keep for each other, in the Coordinator's settings: every thread gets their
   list and reads one when it needs it. The place's **Instructions** can be written there, too.
+- **The coordinator's model** and **New threads' model** in the settings.
 
 ### Fixed
 

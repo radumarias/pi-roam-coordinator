@@ -20,9 +20,10 @@ import styles from "./app.module.css";
 import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, SETUP_MAX, type WorkShown } from "./contract.ts";
 import { InstructionsPart, MemoryPart } from "./memory.tsx";
 import { messages } from "./messages.ts";
+import { ModelsPart } from "./models.tsx";
 
 /** What the part reads. */
-export const SETTINGS_READ = ["goal", "limit", "work", "gh", "memory"] as const;
+export const SETTINGS_READ = ["goal", "limit", "work", "gh", "memory", "session"] as const;
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -69,6 +70,7 @@ export function CoordinatorSettings({
 		<Stack align="stretch" data-coordinator-settings="" gap="medium">
 			<GoalField configure={configure} goal={goal} />
 			{told}
+			<ModelsPart session={held.data.session} workspace={workspace} />
 			<LimitPick configure={configure} limit={limit} />
 			<WorkFields configure={configure} work={work} />
 			<PullFields configure={configure} gh={gh} work={work} />

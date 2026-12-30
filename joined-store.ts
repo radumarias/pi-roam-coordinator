@@ -11,8 +11,9 @@ export const JoinedStore = coordinatorPlugin.local("joined", {
 	version: 1,
 	params: {},
 	members: {
-		/** From now on one hears it; `false` where it did already. */
-		begin: method(Of, bool()),
+		hears: method(Of, bool()),
+		/** From now on one hears it. */
+		begin: method(Of, nul()),
 		clear: method(Of, nul()),
 	},
 });
@@ -28,11 +29,11 @@ export function serveJoinedStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(JoinedStore, (_params, self) => {
 		const hearing = self.table(Hearing);
 		return {
+			hears: async (key, ctx) => (await hearing.get(key, ctx)) !== undefined,
 			begin: ({ coordinator }, ctx) =>
 				self.tx(async (tx) => {
-					if ((await tx.get(hearing, { coordinator })) !== undefined) return false;
 					tx.put(hearing, { coordinator });
-					return true;
+					return null;
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>
 				self.tx(async (tx) => {

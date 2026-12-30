@@ -72,6 +72,12 @@ describe("what was done before", () => {
 		assert.equal(await readPast(history({ kind: "x" })), null);
 	});
 
+	it("begins with what came without words, too, such as an image", async () => {
+		const past = await readPast(history(mario(""), says("A teapot.")));
+		assert.match(past!.began.text, /^\(without words/);
+		assert.deepEqual([past?.began.by, past?.answer?.text], ["person Mario", "A teapot."]);
+	});
+
 	it("ends before the entry given: what follows is told by itself", async () => {
 		const all = history(mario("One"), says("First."), mario("Two"), says("Second."));
 		const past = await readPast(all, 3);

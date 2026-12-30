@@ -27,8 +27,7 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
-import { type First, firstReport, isNew, keepFirst } from "./joined.ts";
-import { JoinedStore } from "./joined-store.ts";
+import { type First, firstReport, isNew, keepFirst, passOver } from "./joined.ts";
 import { limited, limitsMoved, limitUnknown } from "./limits.ts";
 import { madeIn } from "./made.ts";
 import { authorNamed } from "./maker.ts";
@@ -69,6 +68,9 @@ const SWEEP_MS = 60_000;
 /** `Looks.arrivesMs` of its sweeps. */
 const ARRIVES_MS = 30_000;
 
+/** `Looks.longPastMs` of its sweeps. */
+const LONG_PAST_MS = 7 * 24 * 3_600_000;
+
 /** Sweeps at the plugin's start and once a minute from then on. */
 export function serveReports(host: FacetHost<PiRoamPrincipal>, turns: Turns): void {
 	contribute(host, coordinatorPlugin.id("reports"), (self) => {
@@ -77,6 +79,7 @@ export function serveReports(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 			workers: async () => (await runtime.value.runner(BACKGROUND_CONTEXT))?.state() ?? {},
 			started: new Map(),
 			arrivesMs: ARRIVES_MS,
+			longPastMs: LONG_PAST_MS,
 		};
 		self.onLive(async (ctx) => {
 			for (;;) {
@@ -120,24 +123,18 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 	const own = await ownOf(known, root);
 	const live = await sessionsAt(own, root);
 	const sessions = live.map(({ session }) => session);
+	await passOver(known, live, epochNow() - looks.longPastMs, root);
 	const rows = await rowsOf(known, sessions, root);
 	const { store, coordinator } = known;
 	await limitsMoved(coordinator, sessions, root);
-	// Those that rested here long before a version came that tells of them stay as they are.
-	const isFirst = await (await root.get(JoinedStore, {})).begin({ coordinator }, root);
-	const longPast = epochNow() - (looks.longPastMs ?? LONG_PAST_MS);
 	let firsts = 0;
 	for (const one of live) {
 		const row = rows.get(one.session);
-		if (isFirst && row === undefined && one.touchedAt < longPast) {
-			await store.setThread({ coordinator, session: one.session, touchedAt: one.touchedAt }, root);
-			continue;
-		}
 		if (row?.here === false) await store.setThread({ coordinator, session: one.session, here: true }, root);
 		if (isBusy(one)) await refreshed(one, looks, root);
 		else if (!unseen(one.touchedAt, row?.touchedAt ?? NO_TIME, looks)) continue;
 		// `line`: known to a version that didn't note what it saw.
-		else if (row === undefined || (isNew(row) && row.line === "")) {
+		else if (row === undefined || (isNew(row) && !row.line)) {
 			if (firsts < FIRSTS_MAX && (await keepFirst(known, one, root))) firsts += 1;
 		} else await missed(known, one, looks, root);
 	}
@@ -152,8 +149,8 @@ export type Looks = {
 	readonly started: Map<SessionId, EpochMs>;
 	/** How long a run's end may take to get here before it counts as missed. */
 	readonly arrivesMs: number;
-	/** How far back a thread of before is worth a word (`LONG_PAST_MS`). */
-	readonly longPastMs?: number;
+	/** How far back a thread of before is worth a word. */
+	readonly longPastMs: number;
 };
 
 /**
@@ -170,9 +167,6 @@ async function refreshed({ session, touchedAt }: Live, looks: Looks, root: Ctx<P
 		reportError("coordinator: starting a session that seems busy", error, root);
 	}
 }
-
-/** How far back a thread of before is worth a word. */
-const LONG_PAST_MS = 7 * 24 * 3_600_000;
 
 /** Whether something was said at `touchedAt` that wasn't seen, when all was up to `seen`. */
 function unseen(touchedAt: EpochMs, seen: EpochMs, { arrivesMs }: Looks): boolean {
@@ -194,7 +188,7 @@ async function missed(
 		const seen = { coordinator, session, touchedAt, asking, givenAt: NO_TIME };
 		// A row of a version that didn't note what it saw: whether something was missed isn't known, so it is said once,
 		// unless that is long past.
-		if (row.touchedAt === NO_TIME && touchedAt < epochNow() - LONG_PAST_MS) return store.setThread(seen, root);
+		if (row.touchedAt === NO_TIME && touchedAt < epochNow() - looks.longPastMs) return store.setThread(seen, root);
 		const explored = (await exploredBy([session], root)).size > 0;
 		const report = missedReport(row, touchedAt, touchedAt, explored);
 		const line = explored ? EXPLORED : await newestLine(session, root);
@@ -392,8 +386,8 @@ async function told(
 	// One it took back itself waits for nobody, though its end may be recorded only later.
 	const asks = outcomes.some(({ kind }) => kind !== "closed");
 	// What people have done in one that just came is part of what was done before: the coordinator hears it, too.
-	const isToKnow = !worth && first !== undefined && run.outcome === "answered";
-	if ((worth || isToKnow) && !asks) {
+	const isToKnow = !worth && !asks && first !== undefined && run.outcome === "answered";
+	if (isToKnow || (worth && !asks)) {
 		reports.push({
 			run: run.run,
 			at: run.endedAt,

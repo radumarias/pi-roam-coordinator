@@ -5,6 +5,7 @@
 
 import {
 	type Ctx,
+	epochNow,
 	NO_TIME,
 	type PiRoamPrincipal,
 	reportError,
@@ -13,6 +14,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { openOf } from "./asked.ts";
 import type { CoordinatorId } from "./contract.ts";
+import { JoinedStore } from "./joined-store.ts";
 import { ThreadMessages } from "./own.ts";
 import type { Past } from "./past.ts";
 import { EXPLORED } from "./prompts.ts";
@@ -41,6 +43,7 @@ export async function keepFirst(known: Known, live: Live, root: Root): Promise<b
 	const { session, touchedAt } = live;
 	if (live.private || !hasWorked(live)) return false;
 	return turns.in(`thread:${coordinator}:${session}`, async () => {
+		const lookedAt = epochNow();
 		const now = await activityOf(session, root);
 		// What it does since is told at its run's end, and this with it.
 		if (now === undefined || isBusy(now) || now.touchedAt !== touchedAt) return false;
@@ -50,7 +53,8 @@ export async function keepFirst(known: Known, live: Live, root: Root): Promise<b
 		const first = await firstReport(thread, { run: touchedAt, at: touchedAt, explored }, root);
 		// Also where there was nothing to tell: it isn't looked at again.
 		const asking = (await openOf(first?.questions ?? [], root)).length > 0;
-		await store.record({ ...thread, touchedAt, asking, reports: [], ...first }, root);
+		// Up to the look, not to what Roam's row says: that leaves out the steps of a run that was stopped.
+		await store.record({ ...thread, touchedAt: lookedAt, asking, reports: [], ...first }, root);
 		return true;
 	});
 }
@@ -106,4 +110,25 @@ async function pastOf(session: SessionId, until: number | undefined, root: Root)
 			reportError("coordinator: reading what a session did before", error, root);
 			return undefined;
 		}
+}
+
+/**
+ * Has a Coordinator that never heard of what sessions did before pass over those of `live` that rest here since before
+ * `longPast`: a version that didn't tell it left them, and nobody just moved them in. The others it hears of.
+ */
+export async function passOver(known: Known, live: readonly Live[], longPast: number, root: Root): Promise<void> {
+	const { store, coordinator } = known;
+	const hearing = await root.get(JoinedStore, {});
+	if (await hearing.hears({ coordinator }, root)) return;
+	const lookedAt = epochNow();
+	const resting = live.filter((one) => one.touchedAt < longPast && !isBusy(one));
+	const rows = await rowsOf(
+		known,
+		resting.map(({ session }) => session),
+		root,
+	);
+	for (const { session } of resting)
+		if (!rows.has(session)) await store.setThread({ coordinator, session, touchedAt: lookedAt }, root);
+	// Last: should this stop in between, the next sweep begins again.
+	await hearing.begin({ coordinator }, root);
 }

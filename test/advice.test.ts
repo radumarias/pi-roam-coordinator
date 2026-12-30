@@ -11,9 +11,7 @@ import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { callAnswer, type PagePerson, person, within } from "@earendil-works/pi-roam/v1/testing";
 import { type Advice, CoordinatedWorkspace, type Proposal, type When } from "../contract.ts";
 import { EXPLORE_TITLE, EXPLORED } from "../prompts.ts";
-import { sweep } from "../reports.ts";
 import { toolName } from "../tool-names.ts";
-import { Turns } from "../turns.ts";
 import {
 	as,
 	coordinating,
@@ -33,6 +31,7 @@ import {
 	script,
 	sessionsIn,
 	startOn,
+	swept,
 	switchPlugin,
 	type Tea,
 	TOOLS,
@@ -276,10 +275,9 @@ describe("a setup proposed for a workspace", () => {
 		await say(world, thread, "Once more");
 		await saidIn(world, thread, (text) => text.includes("And ./this.sh too"), "its answer");
 		await switchPlugin(world, true);
-		const looks = { workers: () => world.t.workers(context), started: new Map(), arrivesMs: -1_000 };
 		const chat = () => saidIn(world, tea.session, () => true, "the chat");
 		await eventually(async () => {
-			await world.t.host.root((ctx) => sweep(world.t.host, new Turns(), looks, ctx), context);
+			await swept(world);
 			return (await chat()).includes("did something unseen");
 		}, "it told");
 		// Its own answers aside, which the same model gives.

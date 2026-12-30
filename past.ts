@@ -65,14 +65,19 @@ export async function readPast(history: History, until = Number.MAX_SAFE_INTEGER
 	return { began, asked: asked.reverse(), answer, asks: asks.reverse() };
 }
 
+/** What stands for a message without any text. */
+const WORDLESS = "(without words: an image or a file)";
+
 /** The first message before entry `until` that someone gave the session: a person, or the coordinator it was of. */
 async function beginningOf(history: History, until: number): Promise<ThreadMessage | null> {
 	for (let first = 1; first < Math.min(until, LOOKED_MAX); ) {
 		const entries = await history.from(first, PAGE);
 		for (const entry of entries) {
 			if (entry.id >= until) return null;
-			const message = inputAuthor(entry) === undefined ? null : await messageIn(entry, history);
-			if (message !== null) return message;
+			const author = inputAuthor(entry);
+			if (author === undefined) continue;
+			const by = `${author.kind} ${author.name}`;
+			return (await messageIn(entry, history)) ?? { entry: entry.id, by, text: WORDLESS, cut: false };
 		}
 		if (entries.length < PAGE) return null;
 		first = entries.at(-1)!.id + 1;

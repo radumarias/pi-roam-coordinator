@@ -91,7 +91,7 @@ function agedSweep(): Promise<void> {
 
 /** What a plugin's first sweep has. */
 function freshLooks(): Looks {
-	return { workers: () => world.t.workers(context), started: new Map(), arrivesMs: 30_000 };
+	return { workers: () => world.t.workers(context), started: new Map(), arrivesMs: 30_000, longPastMs: 1e9 };
 }
 
 /** One sweep, as each minute has one. */

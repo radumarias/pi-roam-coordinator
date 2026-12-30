@@ -24,13 +24,15 @@ import {
 	useLinks,
 	useMessages,
 	useSheet,
+	useThing,
 } from "@earendil-works/pi-roam/v1/web";
 import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
 import { FilePicker, FolderPicker } from "@earendil-works/pi-roam/v1/web/files";
 import { useConversationLocation, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useRef, useState } from "react";
 import styles from "./app.module.css";
-import { type CoordinatorKind, FILE_LONGEST, FILES_MAX, type ProjectFile } from "./contract.ts";
+import { CoordinatorKind, FILE_LONGEST, FILES_MAX, type ProjectFile } from "./contract.ts";
+import { useOwnCoordinator } from "./coordinators.ts";
 import { HoldState } from "./hold-state.tsx";
 import { useCloseWhileShown } from "./kept.ts";
 import { messages } from "./messages.ts";
@@ -48,16 +50,26 @@ type FilesPartProps = {
 	readonly workspace: WorkspaceId;
 	/** The coordinator's own, from which files are looked at; `null` until it is made. */
 	readonly session: SessionId | null;
-	readonly files: readonly ProjectFile[];
 	readonly configure: Configure | undefined;
 };
 
+/** What the files are read by. */
+const FILES = ["files"] as const;
+
+/** The Coordinator of `workspace` held for its files alone: only where they show. */
+export function useFiles(workspace: WorkspaceId) {
+	return useThing(CoordinatorKind, workspace, useOwnCoordinator(workspace).coordinator, FILES);
+}
+
 /** The files (see the file's head); nothing where there are none and the reader can't add any. */
-export function FilesPart({ workspace, session, files, configure }: FilesPartProps) {
+export function FilesPart({ workspace, session, configure }: FilesPartProps) {
 	const { t } = useMessages(messages);
 	const sheet = useSheet();
 	// Stays when someone takes it off the list, with what is typed there.
 	const [opened, setOpened] = useState<ProjectFile>();
+	const hold = useFiles(workspace);
+	if (hold.kind !== "ready") return <HoldState hold={hold} />;
+	const { files } = hold.held.data;
 	if (files.length === 0 && configure === undefined) return null;
 	return (
 		<section className={styles.group} data-coordinator-files="">

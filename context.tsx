@@ -29,12 +29,7 @@ import type { CoordinatorHeld } from "./panel.tsx";
 export function ContextTab({ workspace, held }: { readonly workspace: WorkspaceId; readonly held: CoordinatorHeld }) {
 	return (
 		<div className={styles.groups} data-coordinator-context="">
-			<FilesPart
-				configure={held.can.configure}
-				files={held.data.files}
-				session={held.data.session}
-				workspace={workspace}
-			/>
+			<FilesPart configure={held.can.configure} session={held.data.session} workspace={workspace} />
 			<MadePart workspace={workspace} />
 		</div>
 	);

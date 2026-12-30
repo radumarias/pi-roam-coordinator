@@ -394,11 +394,17 @@ async function unqueue(
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<boolean> {
 	const { queue, coordinator } = acting;
+	const limits = await root.get(LimitStore, {});
+	const waits = async () => {
+		const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
+		return items.filter((item) => item.thread === thread);
+	};
+	// Nothing to be in turn for.
+	if ((await waits()).length === 0 && (await limits.of({ session: thread }, root)) === null) return false;
 	return giving(acting, async () => {
 		// Nor does it go on by itself after a usage limit.
-		const isOff = await (await root.get(LimitStore, {})).forget({ session: thread }, root);
-		const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
-		const theirs = items.filter((item) => item.thread === thread);
+		const isOff = await limits.forget({ session: thread }, root);
+		const theirs = await waits();
 		if (theirs.length === 0) return isOff;
 		const isOut = await queue.forget({ thread, coordinator }, root);
 		if (forGood) for (const item of theirs) await left(item, root);

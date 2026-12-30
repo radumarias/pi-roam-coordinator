@@ -17,7 +17,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import type { Limited } from "../contract.ts";
+import type { Limited, QueuedWork } from "../contract.ts";
 import { TRIES_MAX } from "../limit.ts";
 import { LimitStore } from "../limit-store.ts";
 import type { Run } from "../run.ts";
@@ -28,6 +28,7 @@ import {
 	eventually,
 	limitedUntil,
 	modelAnswering,
+	moving,
 	newSession,
 	notesOf,
 	noticesFor,
@@ -78,7 +79,7 @@ const kept = (session: SessionId) => inStore(async (ctx) => (await ctx.get(Limit
 
 /** Has it be time for `session` now, after `tries`, which the end of a run of `by` has the loop see. */
 async function isTime(tea: Tea, session: SessionId, by: SessionId, tries = 1) {
-	await limitedUntil(world, tea, session, epochOf(epochNow() - 1), tries);
+	await limitedUntil(world, tea, session, epochOf(epochNow() - 1), { tries });
 	await ends(tea, by, { outcome: "answered", text: "", news: false, work: false });
 }
 
@@ -136,7 +137,7 @@ describe("a run that ends at its model's usage limit", () => {
 		const thread = await green(tea);
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
 		await saidIn(world, tea.session, (text) => text.includes("Heard of the limit."), "the report");
-		const tried = (tries: number) => limitedUntil(world, tea, thread, NO_TIME, tries);
+		const tried = (tries: number) => limitedUntil(world, tea, thread, NO_TIME, { tries });
 		await tried(1);
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
 		const second = await kept(thread);
@@ -147,6 +148,11 @@ describe("a run that ends at its model's usage limit", () => {
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
 		assert.equal((await kept(thread))?.tries, 2);
 		await saidIn(world, tea.session, (text) => text.includes("Heard again."), "that it waits");
+
+		// One that did some work before it reached the limit again begins anew.
+		await limitedUntil(world, tea, thread, NO_TIME, { tries: 5, run: runs - 20 });
+		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
+		assert.equal((await kept(thread))?.tries, 1);
 
 		await tried(TRIES_MAX);
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
@@ -215,6 +221,39 @@ describe("a run that ends at its model's usage limit", () => {
 			withTicks(ref, "mark")!.arrange({ id, to: "out" }, ctx),
 		);
 		assert.equal(await kept(other), null);
+	});
+
+	it("isn't told to one that ran meanwhile, nor called off with other work", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard one."]);
+		const thread = await green(tea);
+		await pauseAll(world, tea, true);
+		await isTime(tea, thread, tea.session);
+		const waiting = (count: number, what: string) =>
+			queueOf(world, world.owner, tea, ({ length }) => length === count, what);
+		await waiting(1, "its word");
+		await ends(tea, thread, { outcome: "answered", text: "Did it.", work: false });
+		await waiting(0, "none any more");
+		assert.equal(await kept(thread), null);
+
+		await limitedUntil(world, tea, thread, epochOf(epochNow() + 3_600_000));
+		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "The docs, too." }, ctx));
+		const [{ id }] = (await waiting(1, "what it was told")) as [QueuedWork];
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.arrange({ id, to: "out" }, ctx),
+		);
+		assert.notEqual(await kept(thread), null);
+	});
+
+	it("goes on in the project it was moved to", async () => {
+		const [tea, other] = [
+			await coordinatorAnswering(world, ["Heard one."]),
+			await coordinatorAnswering(world, ["Hi."]),
+		];
+		const thread = await green(tea, "All done.");
+		await limitedUntil(world, tea, thread, epochOf(epochNow() + 3_600_000));
+		await moving(world, tea.place, (at, ctx) => at.moveWorkspace({ workspace: thread, to: other.place }, ctx));
+		await isTime(tea, thread, tea.session);
+		await saidIn(world, thread, (text) => text.includes("All done."), "it done there");
 	});
 
 	it("isn't promised to a Private thread", async () => {

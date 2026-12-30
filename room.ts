@@ -90,6 +90,23 @@ export async function enqueueFirst(
 	return id;
 }
 
+/** Takes back that `thread` is to hear `text`, where that waits by itself; whether it still waited, with more to it or not. */
+export async function takenBack(
+	{ queue, coordinator }: Pick<Known, "queue" | "coordinator">,
+	thread: SessionId,
+	text: string,
+	root: Root,
+): Promise<boolean> {
+	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
+	// One that was sent is heard by now.
+	for (const { id } of items.filter((item) => item.thread === thread && !item.sent)) {
+		const all = await queue.text({ id }, root);
+		if (all === text) await queue.remove({ id, coordinator }, root);
+		if (all.includes(text)) return true;
+	}
+	return false;
+}
+
 /** Has `task` wait for room behind what waits already, for a new thread (`""`) or with what waits for `thread`. */
 export async function wait(
 	known: Known,

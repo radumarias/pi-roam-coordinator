@@ -170,6 +170,9 @@ export function missedText({
 export const GO_ON_FROM_THERE =
 	"See what is done already, then go on where you were, unless people told you otherwise since.";
 
+/** What a session hears that is tried again after a usage limit. */
+export const LIMIT_GO_ON = `Your last run ended at your model's usage limit, which may have reset by now. ${GO_ON_FROM_THERE}`;
+
 /** What is said of a run that ended at a usage limit and is tried again `at` then, `isKnown` when that resets. */
 export function limitedText({
 	at,

@@ -25,8 +25,11 @@ import { coordinatorPlugin } from "./plugin.ts";
 const Of = { coordinator: CoordinatorId };
 const One = { session: SessionId };
 
-/** How often in a row it was tried or is to be, and when next; `NO_TIME`: it was told to go on. */
-const Tried = { tries: int(), at: EpochMs };
+/**
+ * How often in a row it was tried or is to be, when next (`NO_TIME`: it was told to go on), and the run that failed, by
+ * its last entry.
+ */
+const Tried = { tries: int(), at: EpochMs, run: int() };
 
 export const LimitStore = coordinatorPlugin.local("limit", {
 	version: 1,
@@ -71,7 +74,7 @@ export function serveLimitStore(host: FacetHost<PiRoamPrincipal>): void {
 			),
 			of: async (key, ctx) => {
 				const row = await limits.get(key, ctx);
-				return row === undefined ? null : { tries: row.tries, at: row.at };
+				return row === undefined ? null : { tries: row.tries, at: row.at, run: row.run };
 			},
 			put: (row, ctx) =>
 				self.tx(async (tx) => {

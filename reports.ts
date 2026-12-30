@@ -27,6 +27,7 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
+import { LimitStore } from "./limit-store.ts";
 import { limited } from "./limits.ts";
 import { madeIn } from "./made.ts";
 import { authorNamed } from "./maker.ts";
@@ -185,6 +186,9 @@ async function missed(
 		const line = explored ? EXPLORED : await newestLine(session, root);
 		await notifyMissed(coordinator, session, touchedAt, root);
 		await store.record({ ...seen, line, resolved: false, said: "", reports: [report] }, root);
+		// It may have been its try after a usage limit, of whose end nothing is known.
+		const limits = await root.get(LimitStore, {});
+		if ((await limits.of({ session }, root))?.at === NO_TIME) await limits.forget({ session }, root);
 		// It may have opened a pull request.
 		await askSoon(session, root);
 	});

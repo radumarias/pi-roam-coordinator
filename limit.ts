@@ -6,21 +6,21 @@ import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 
 /** What the words of a limit on use have. */
 const LIMIT =
-	/(?:usage|rate|requests?|tokens?|spend|spending|weekly|daily|monthly|session|hours?).{0,3}limit|too many requests|quota|allowance|(?<![\w.])429(?!\w)|requested \d+s retry delay/i;
+	/(?:usage|rate|requests?|tokens?|spend|spending|weekly|daily|monthly|session|hours?).{0,3}limit|too many requests|quota|allowance|(?<![\w.])429(?!\w)|requested \d+s retry delay|throttl|rate increased too quickly|resource.?exhausted/i;
 
 /** What waiting never changes, whatever else is said: one request that is too large, or a model the plan is without. */
 const NEVER =
-	/insufficient_quota|too (?:large|long)|(?:size|image|file|context).{0,8}limit|context.{0,3}(?:length|window)|not available on|not.included|extra usage is required/i;
+	/insufficient_quota|too (?:large|long)|model token limit|token limit exceeded|exceeds the limit of|(?<!\w)413(?!\w)|(?:size|image|file|context).{0,8}limit|context.{0,3}(?:length|window)|not available on|not.included|extra usage is required/i;
 
 /** What only people change, such as money; many a provider also names it as advice at a limit that passes. */
 const PEOPLE = /billing|credit|payment|out of budget|available balance|workplace_individual/i;
 
-/** Whether a run that failed with `text` (see `runEnded`) did so on a limit that passes. */
-export function isLimit(text: string): boolean {
+/** Whether a run that failed with `text` at `now` (see `runEnded`) did so on a limit that passes. */
+export function isLimit(text: string, now: EpochMs): boolean {
 	// A page to read more on says nothing of what happened.
 	const words = text.replace(/https?:\/\/\S+/g, "");
 	if (!words.startsWith("model_error: ") || !LIMIT.test(words) || NEVER.test(words)) return false;
-	return !PEOPLE.test(words) || words.includes("rate_limit_error") || waitsIn(words, Date.now()).length > 0;
+	return !PEOPLE.test(words) || words.includes("rate_limit_error") || waitsIn(words, now).length > 0;
 }
 
 const SECOND = 1_000;

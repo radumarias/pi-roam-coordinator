@@ -19,8 +19,9 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { AdviceStore } from "./advice-store.ts";
-import type { CoordinatorId } from "./contract.ts";
+import { type CoordinatorId, LIMITED_MAX } from "./contract.ts";
 import { FollowStore } from "./follow-store.ts";
+import { LimitStore } from "./limit-store.ts";
 import { PauseStore } from "./pause-store.ts";
 import { PullStore } from "./pull-store.ts";
 import { ReadOnlyStore } from "./read-only-store.ts";
@@ -225,15 +226,17 @@ export type Standing = Awaited<ReturnType<typeof standing>>;
  * subagent's too, work just given, or work that waits for its folder. A Private session is no thread; one counts only if
  * the coordinator started it: it knows of that one, and
  * making threads Private mustn't lift the limit. Of any other it would only learn, by being refused, that it is there.
- * And whether all work is paused.
+ * And which go on by themselves after a usage limit, and whether all work is paused.
  */
 export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal>) {
 	const live = await sessionsAt(own, root);
 	const sessions = live.map(({ session }) => session);
 	const { coordinator } = known;
-	const [rows, folders, paused] = await Promise.all([
+	const { limits } = await root.get(LimitStore, {});
+	const [rows, folders, limited, paused] = await Promise.all([
 		rowsOf(known, sessions, root),
 		foldersOf(sessions, root),
+		limits.of.page({ coordinator }, LIMITED_MAX, root),
 		isPaused(coordinator, root),
 	]);
 	const since = epochNow() - GIVEN_MS;
@@ -248,5 +251,6 @@ export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal
 		isBusy(one) || (!isResolved(one) && (rows.get(one.session)?.givenAt ?? NO_TIME) > since) || waits(one);
 	const counts = (one: Live) => !one.private || rows.get(one.session)?.started === true;
 	const working = new Set(live.filter((one) => counts(one) && works(one)).map(({ session }) => session));
-	return { threads: live.filter((one) => !one.private), rows, folders, working, isPaused: paused };
+	const goesOn = new Set(limited.items.map(({ session }) => session));
+	return { threads: live.filter((one) => !one.private), rows, folders, working, goesOn, isPaused: paused };
 }

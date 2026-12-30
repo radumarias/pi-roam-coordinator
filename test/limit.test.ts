@@ -17,11 +17,12 @@ describe("a usage limit", () => {
 		"model_error: 429 Monthly Google AI Ultra allowance reached (resets in 12d 4h).",
 		"model_error: You have reached your specified API usage limits. You will regain access on 2026-11-01 at 00:00 UTC.",
 		"model_error: 429 Weekly usage limit reached",
+		"model_error: Throttling error: Too many tokens, please wait before trying again.",
 		"model_error: 429 rate_limit_error: This request would exceed your rate limit. Please reduce the prompt length or the maximum tokens requested, or try again later, or contact sales about billing.",
 		"model_error: You exceeded your current quota, please check your plan and billing details. Please retry in 35.1s.",
 		"model_error: 429 Rate limit reached for gpt-9. Please try again in 4.2s. You can increase your rate limit by adding a payment method.",
 	])
-		it(`is known: ${text.slice(13, 60)}`, () => assert.equal(isLimit(text), true));
+		it(`is known: ${text.slice(13, 60)}`, () => assert.equal(isLimit(text, NOW), true));
 
 	for (const text of [
 		"model_error: 401 invalid x-api-key",
@@ -32,13 +33,14 @@ describe("a usage limit", () => {
 		"model_error: prompt is too long: 250000 tokens > 200000 maximum, the context limit",
 		"model_error: 429 You exceeded your current quota, please check your plan and billing details.",
 		"model_error: 413 Request size limit exceeded",
+		"model_error: Your request exceeded model token limit: 262144 (requested: 291351)",
 		"model_error: 400 image limit exceeded: at most 100 images",
 		"model_error: 429 Request too large for gpt-9 on tokens per min: Limit 30000, Requested 41000. Visit https://platform.openai.com/account/rate-limits to learn more.",
 		"model_error: 500 Server error, see https://example.com/rate-limits",
 		"interrupted: rate limit",
 		"The API answers 429 when its rate limit is reached.",
 	])
-		it(`is none, as waiting changes nothing: ${text.slice(0, 60)}`, () => assert.equal(isLimit(text), false));
+		it(`is none, as waiting changes nothing: ${text.slice(0, 60)}`, () => assert.equal(isLimit(text, NOW), false));
 });
 
 describe("when it resets", () => {

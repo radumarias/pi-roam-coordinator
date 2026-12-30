@@ -228,10 +228,17 @@ async function asAgent<T>(
 	return client.root(async (ctx) => fn(await heldAt(session, coordinator, ctx), ctx), context);
 }
 
-/** Has `session` go on by itself `at` then, after `tries` at its usage limit, `NO_TIME`: it was told to. */
-export const limitedUntil = (world: World, tea: Tea, session: SessionId, at: EpochMs, tries = 1) =>
+/** Has `session` go on by itself `at` then, after `tries` at its usage limit, `NO_TIME`: it was told to. `run` failed. */
+export const limitedUntil = (
+	world: World,
+	tea: Tea,
+	session: SessionId,
+	at: EpochMs,
+	{ tries = 1, run = 9_999 } = {},
+) =>
 	world.t.host.root(
-		async (ctx) => (await ctx.get(LimitStore, {})).put({ coordinator: tea.coordinator, session, tries, at }, ctx),
+		async (ctx) =>
+			(await ctx.get(LimitStore, {})).put({ coordinator: tea.coordinator, session, tries, at, run }, ctx),
 		context,
 	);
 

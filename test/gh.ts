@@ -18,7 +18,7 @@ const given = (key) => process.argv.find((one) => one.startsWith(key + "="))?.sl
 const after = (option) => process.argv[process.argv.indexOf(option) + 1];
 const branches = process.argv.flatMap((one) => /^b\\d+=(.*)$/.exec(one)?.slice(1) ?? []);
 appendFileSync(${JSON.stringify(ASKED)}, JSON.stringify(process.argv.slice(2).filter((one) => !one.startsWith("query="))) + "\\n");
-const { signedOut, signedInAt, unreadable, renamed, fails, waitsFor, details, logs, mayPush, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
+const { signedOut, signedInAt, unreadable, renamed, fails, fork, waitsFor, details, logs, mayPush, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
 if (signedOut) { console.error("To get started with GitHub CLI, please run:  gh auth login"); process.exit(4); }
 if (process.argv[2] === "auth") {
 	const host = process.argv.at(-1);
@@ -59,7 +59,7 @@ if (process.argv[2] === "repo") {
 	const git = (...words) => require("node:child_process").spawnSync("git", words, { encoding: "utf8" });
 	const { status, stderr } = git(...args);
 	// As of a fork: what it was forked from.
-	git("-C", folder, "remote", "add", "upstream", "https://github.com/leo/tea.git");
+	if (fork) git("-C", folder, "remote", "add", "upstream", "https://github.com/leo/tea.git");
 	if (fails !== "") { console.error(fails); process.exit(1); }
 	if (status !== 0) console.error(stderr.includes("filter") || stderr.includes("already exists") ? stderr : "GraphQL: Could not resolve to a Repository with the name '" + whole.replace(/^[^/]+[/]/, "") + "'. (repository)");
 	process.exit(status === 0 ? 0 : 1);
@@ -86,6 +86,7 @@ export function ghAnswers(
 		unreadable = [],
 		renamed = {},
 		fails = "",
+		fork = true,
 		waitsFor = "",
 		details = {},
 		logs = {},
@@ -99,6 +100,8 @@ export function ghAnswers(
 		readonly renamed?: Readonly<Record<string, string>>;
 		/** What it says of any clone, after it was made. */
 		readonly fails?: string;
+		/** Whether what it clones is a fork. */
+		readonly fork?: boolean;
 		/** A file there has to be before it clones anything. */
 		readonly waitsFor?: string;
 		/** What it says of a pull request in detail, by its number, over one all is well with; `checks` its checks, `threads` what was said of its lines. */
@@ -111,7 +114,19 @@ export function ghAnswers(
 ): void {
 	writeFileSync(
 		ANSWERS,
-		JSON.stringify({ signedOut, signedInAt, unreadable, renamed, fails, waitsFor, details, logs, mayPush, pulls }),
+		JSON.stringify({
+			signedOut,
+			signedInAt,
+			unreadable,
+			renamed,
+			fails,
+			fork,
+			waitsFor,
+			details,
+			logs,
+			mayPush,
+			pulls,
+		}),
 	);
 }
 

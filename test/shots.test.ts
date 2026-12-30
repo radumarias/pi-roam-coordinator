@@ -39,7 +39,7 @@ import {
 	type Viewport,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { type AlertsShown, CoordinatorApp } from "../contract.ts";
+import { type Advice, type AlertsShown, CoordinatorApp, type Proposal } from "../contract.ts";
 import { FollowStore } from "../follow-store.ts";
 import { coordinatorPlugin } from "../plugin.ts";
 import { PullStore } from "../pull-store.ts";
@@ -793,7 +793,7 @@ describe("the app", () => {
 		t.after(() => {
 			for (const name of [...Object.keys(settings), "GIT_CONFIG_VALUE_0"]) delete process.env[name];
 		});
-		await startOn(world, await modelAnswering(world, ["Hi."]));
+		await startOn(world, await modelAnswering(world, ["Looked.", "Heard."]));
 		const b = page.browser;
 		await page.open(`/?app=${CoordinatorApp}`);
 		await b.click("[data-coordinator-make-new]");
@@ -818,7 +818,8 @@ describe("the app", () => {
 		// What was handed over is being cloned: nothing written now would count.
 		await b.wait(isLocked);
 		await writeFile(waitsFor, "");
-		await b.wait(shown("[data-coordinator-first]"));
+		// A thread looks through it first, as nobody switched that off.
+		await b.wait(`document.querySelector("[data-coordinator-overview]")?.textContent.includes("Suggest a setup")`);
 		await b.wait(`document.querySelector("[data-coordinator-screen]").textContent.includes("teapot")`);
 		const place = (await b.evaluate<string>("location.pathname")).split("/").at(-1) as WorkspaceId;
 		assert.equal(await folderIt(world, (await teaAt(world, place)).session), folder);
@@ -858,6 +859,62 @@ describe("the app", () => {
 		const text = await b.text("[data-coordinator-screen]");
 		assert.match(text, /The inner goal/);
 		assert.doesNotMatch(text, /The outer goal/);
+	});
+
+	it("has a thread propose a setup, accepted part by part", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const proposal: Proposal = {
+			command: "npm ci && npm run build",
+			instructions: "Run `npm test` before every commit.\n\nKeep the README short.",
+			schedules: [
+				{
+					title: "Check the dependencies",
+					brief: "List what is out of date, and what each update would change.",
+					when: { every: "week", on: [1, 2, 3, 4, 5], at: "09:00" },
+					zone: "Europe/Berlin",
+					readOnly: true,
+				},
+			],
+			tasks: [{ title: "Fix the flaky test", brief: "Find why the cups test fails now and then" }],
+		};
+		const tea = await coordinatorAnswering(world, [
+			script(`return await ${TOOLS}propose(${JSON.stringify(proposal)});`),
+			"A shop for tea, built with npm.",
+			"Heard.",
+		]);
+		const b = page.browser;
+		// Its settings ask for it, once.
+		await page.open(`/at/w/${tea.place}`);
+		await b.click("[data-coordinator-goal-link]");
+		await b.click("[data-coordinator-explores]");
+		await b.wait(`document.querySelector("[data-coordinator-settings]").textContent.includes("above the threads")`);
+		await page.open(`/at/w/${tea.place}`);
+		const left = (count: number) =>
+			b.wait(`document.querySelectorAll("[data-coordinator-advised]").length === ${count}`);
+		await left(3);
+		await b.wait(`document.querySelectorAll("[data-coordinator-suggested]").length === 1`);
+		await b.settled("[data-coordinator-advice]");
+		await shot(b, "96-advice");
+		const accept = async (kind: Advice["kind"], name: string) => {
+			await b.click(`[data-coordinator-advised="${kind}"] [data-coordinator-advice-open]`);
+			await b.settled("[data-coordinator-advice-text]");
+			await shot(b, name);
+			await b.click("[data-coordinator-advice-accept]");
+			await b.wait(`document.querySelector("[data-coordinator-advice-text]") === null`);
+		};
+		await accept("command", "97-advice-command");
+		await left(2);
+		await accept("instructions", "98-advice-instructions");
+		await left(1);
+		await accept("schedule", "99-advice-schedule");
+		await left(0);
+		await page.open(`/at/w/${tea.place}`);
+		await b.click("[data-coordinator-goal-link]");
+		await b.wait(`document.querySelector("[data-coordinator-work=setup]")?.value === "npm ci && npm run build"`);
+		await b.wait(`document.querySelector("[data-coordinator-instructions]")?.textContent.includes("npm test")`);
+		await b.wait(
+			`document.querySelector("[data-coordinator-settings]").textContent.includes("Check the dependencies")`,
+		);
 	});
 
 	it("adds files and folders to the workspace, opens them beside the chat and drops them", BROWSER, async () => {

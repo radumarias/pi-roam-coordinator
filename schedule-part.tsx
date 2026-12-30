@@ -34,10 +34,10 @@ type Configure = Access<typeof CoordinatorKind.contract, "configure">;
 const DAYS = [1, 2, 3, 4, 5, 6, 7];
 const WEEKDAYS = [1, 2, 3, 4, 5];
 
-/** When a schedule runs, and when that is next, in the reader's language and the schedule's own time zone. */
-function useWhenText(): (schedule: Schedule) => string {
+/** How often `when` is, in the reader's language. */
+export function useRepeatText(): (when: When) => string {
 	const { t } = useMessages(messages);
-	const repeats = (when: When) => {
+	return (when) => {
 		switch (when.every) {
 			case "week": {
 				if (when.on.length === DAYS.length) return t("scheduleDaily", when.at);
@@ -52,6 +52,12 @@ function useWhenText(): (schedule: Schedule) => string {
 				return t("scheduleOnce");
 		}
 	};
+}
+
+/** When a schedule runs, and when that is next, in the reader's language and the schedule's own time zone. */
+function useWhenText(): (schedule: Schedule) => string {
+	const { t } = useMessages(messages);
+	const repeats = useRepeatText();
 	return ({ when, zone, next }) => {
 		const isElsewhere = zone !== ownZone();
 		return `${repeats(when)} · ${next === NO_TIME ? t("scheduleOff") : t("scheduleNext", next, zone, isElsewhere)}`;

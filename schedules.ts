@@ -65,10 +65,7 @@ export function schedule(
 	const { queue, coordinator, due } = acting;
 	const said = { ...rest, ...(when === undefined ? {} : { when: tidied(when) }) };
 	const act = async (_own: unknown, root: Root) => {
-		if (said.zone !== undefined && !isZone(said.zone))
-			throw invalid("args", `coordinator: "${said.zone}" is no time zone: name one like Europe/Berlin`, {
-				message: messages.message("scheduleZone", said.zone),
-			});
+		if (said.zone !== undefined) mustZone(said.zone);
 		const kept = id === undefined ? await add(said, on, root) : await change(id, said, on, root);
 		due.ring();
 		return wholeOf(kept);
@@ -123,13 +120,21 @@ export function unschedule(acting: Acting, opened: WorkspaceId, id: string, ctx:
 	return giving(acting, () => inWorkspace(acting, opened, act, ctx));
 }
 
+function mustZone(zone: string): void {
+	if (!isZone(zone))
+		throw invalid("args", `coordinator: "${zone}" is no time zone: name one like Europe/Berlin`, {
+			message: messages.message("scheduleZone", zone),
+		});
+}
+
 const none = (id: string) =>
 	invalid("args", `coordinator: there is no schedule with the id ${id}`, {
 		message: messages.message("scheduleGone"),
 	});
 
-/** When `when` is next from now on; refused where it never is. */
-function nextOf(when: When, zone: string): EpochMs {
+/** When `when` is next from now on, by the clocks of `zone`; refused where it never is, and for no time zone. */
+export function nextOf(when: When, zone: string): EpochMs {
+	mustZone(zone);
 	const next = nextRun(when, zone, epochNow());
 	if (next === undefined)
 		throw invalid("args", `coordinator: there is no such time ahead: ${whenText(when, zone)}`, {

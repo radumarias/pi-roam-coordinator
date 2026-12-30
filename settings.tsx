@@ -4,10 +4,12 @@
 import { Button, Field, Input, Stack, TextArea } from "@earendil-works/elanor-react";
 import {
 	type Access,
+	ActionRow,
 	ErrorLine,
 	PickRow,
 	RowList,
 	RowNote,
+	SearchIcon,
 	SwitchRow,
 	TextRow,
 	type ThingSettingsProps,
@@ -79,6 +81,7 @@ export function CoordinatorSettings({
 			<LimitPick configure={configure} limit={limit} />
 			<WorkFields configure={configure} work={work} />
 			<PullFields configure={configure} gh={gh} work={work} />
+			<Explore configure={configure} />
 			{/* Last: they load later than the rest, and would move what is under them away from a click. */}
 			{instructions}
 			<ModelsPart session={held.data.session} workspace={workspace} />
@@ -160,6 +163,31 @@ function WorkFields({ work, configure }: { readonly work: WorkShown; readonly co
 					{t("save")}
 				</Button>
 			) : null}
+		</div>
+	);
+}
+
+/** Asks for a setup: a thread looks through the project and proposes one in the list. */
+function Explore({ configure }: { readonly configure: Configure }) {
+	const { t } = useMessages(messages);
+	const action = useAction(configure);
+	const [isAsked, setAsked] = useState(false);
+	const ask = async () => {
+		if ((await action.run((ctx) => configure.explore({}, ctx))).kind === "done") setAsked(true);
+	};
+	return (
+		<div>
+			<RowList>
+				<ActionRow
+					data={{ "data-coordinator-explores": "" }}
+					disabled={action.pending || isAsked}
+					Icon={SearchIcon}
+					label={t("explore")}
+					onChoose={() => void ask()}
+				/>
+				<RowNote>{t(isAsked ? "exploreAsked" : "exploreUse")}</RowNote>
+			</RowList>
+			<ErrorLine text={action.error} />
 		</div>
 	);
 }

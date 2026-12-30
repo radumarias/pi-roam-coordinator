@@ -101,6 +101,19 @@ export function inWorkspace<T>(
 	}, ctx);
 }
 
+/** Runs `act` as the server for a person in the workspace (see `inWorkspace`); refused for an agent, with `why`. */
+export async function asPerson(
+	acting: Acting,
+	opened: WorkspaceId,
+	why: string,
+	act: (own: Own, root: Ctx<PiRoamPrincipal>) => Promise<void>,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<null> {
+	if (acting.caller.kind !== "person") throw forbidden(`coordinator: ${why}`);
+	await inWorkspace(acting, opened, act, ctx);
+	return null;
+}
+
 /** Runs `act` for the coordinator alone, one after another with the Coordinator's other starts and messages: each counts what the last began. */
 function inTurn<T>(
 	acting: Acting,

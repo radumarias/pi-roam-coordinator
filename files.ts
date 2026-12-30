@@ -17,19 +17,21 @@ import { placeReachNow, reachablePath } from "@earendil-works/pi-roam/v1/server/
 import { type AddFile, type DescribeFile, FILES_MAX } from "./contract.ts";
 import { FileStore } from "./file-store.ts";
 import { messages } from "./messages.ts";
-import type { Own } from "./standing.ts";
-import { type Acting, inWorkspace } from "./threads.ts";
+import { type Acting, asPerson } from "./threads.ts";
 import { reached } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
+
+const ONLY_PEOPLE = "only people add files; keep a note instead";
 
 /** Adds a file or folder (see `CoordinatorKind.addFile`). */
 export function addFile(acting: Acting, opened: WorkspaceId, file: AddFile, ctx: Root): Promise<null> {
 	const { coordinator, caller } = acting;
 	const { machine } = file;
-	return byPerson(
+	return asPerson(
 		acting,
 		opened,
+		ONLY_PEOPLE,
 		async ({ session }, root) => {
 			const reach = await placeReachNow(await root.get(Things, {}), { workspace: session, machine }, caller, root);
 			if (reach.kind === "none") throw forbidden(reach.denial.text, { message: reach.denial.message });
@@ -64,9 +66,10 @@ export function addFile(acting: Acting, opened: WorkspaceId, file: AddFile, ctx:
 /** Says what a file is for (see `CoordinatorKind.describeFile`). */
 export function describeFile(acting: Acting, opened: WorkspaceId, said: DescribeFile, ctx: Root): Promise<null> {
 	const { coordinator } = acting;
-	return byPerson(
+	return asPerson(
 		acting,
 		opened,
+		ONLY_PEOPLE,
 		async (_own, root) => {
 			switch (await (await root.get(FileStore, {})).describe({ coordinator, ...said }, root)) {
 				case "gone":
@@ -85,9 +88,10 @@ export function describeFile(acting: Acting, opened: WorkspaceId, said: Describe
 /** Drops a file from the list (see `CoordinatorKind.dropFile`). */
 export function dropFile(acting: Acting, opened: WorkspaceId, id: string, ctx: Root): Promise<null> {
 	const { coordinator } = acting;
-	return byPerson(
+	return asPerson(
 		acting,
 		opened,
+		ONLY_PEOPLE,
 		async (_own, root) => {
 			if (!(await (await root.get(FileStore, {})).drop({ coordinator, id }, root))) throw gone();
 		},
@@ -98,15 +102,3 @@ export function dropFile(acting: Acting, opened: WorkspaceId, id: string, ctx: R
 /** The refusal where someone dropped the file. */
 const gone = () =>
 	invalid("args", "coordinator: there is no such file in the list", { message: messages.message("fileGone") });
-
-/** Runs `act` as the server for a person of the workspace; refused for an agent, which names files in a note. */
-async function byPerson(
-	acting: Acting,
-	opened: WorkspaceId,
-	act: (own: Own, root: Root) => Promise<void>,
-	ctx: Root,
-): Promise<null> {
-	if (acting.caller.kind !== "person") throw forbidden("coordinator: only people add files; keep a note instead");
-	await inWorkspace(acting, opened, act, ctx);
-	return null;
-}

@@ -600,3 +600,9 @@ a.goal:hover {
 	padding: var(--semantic-dimension-space-padding-small);
 	padding-block-end: 0;
 }
+
+.advised {
+	margin: 0;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}

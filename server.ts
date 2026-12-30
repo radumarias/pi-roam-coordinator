@@ -41,6 +41,8 @@ import {
 	type SessionDefaults,
 	SessionDefaultsKind,
 } from "@earendil-works/pi-roam/v1/sessions";
+import { askToExplore, explore, propose, settle } from "./advice.ts";
+import { AdviceStore, serveAdviceStore } from "./advice-store.ts";
 import { Bell } from "./bell.ts";
 import { cloned, cloneTarget, serveCloner, thisMachine } from "./cloning.ts";
 import {
@@ -99,6 +101,9 @@ const CoordinatorSwitches = coordinatorPlugin.thingValue(
 /** The most threads a list shows notes on: its live ones, the newest. */
 const NOTES_MAX = 5_000;
 
+/** The most parts of a proposed setup a list shows: a command, instructions and some schedules. */
+const ADVICE_MAX = 10;
+
 /** The most threads' folders a list shows. */
 const FOLDERS_MAX = 1_000;
 
@@ -123,6 +128,7 @@ export default defineFacet((host, self) => {
 	serveReadOnlyStore(host);
 	serveNoticeStore(host);
 	serveFileStore(host);
+	serveAdviceStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -181,7 +187,12 @@ export default defineFacet((host, self) => {
 				requires,
 				things: [
 					{ kind: SessionDefaultsKind, name: "Session defaults", input: { defaults }, fixed: true },
-					{ kind: CoordinatorKind, name: "Coordinator", input: { goal: input.goal ?? "" }, fixed: true },
+					{
+						kind: CoordinatorKind,
+						name: "Coordinator",
+						input: { goal: input.goal ?? "", explore: input.explore ?? false },
+						fixed: true,
+					},
 				],
 			};
 		},
@@ -203,6 +214,7 @@ export default defineFacet((host, self) => {
 			const readers = self.get(ReadOnlyStore, {});
 			const notices = self.get(NoticeStore, {});
 			const files = self.get(FileStore, {});
+			const advice = self.get(AdviceStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -377,6 +389,15 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(readers.marks.ofSessions, { coordinator, sessions }, { first: 1 });
 					return self.derive([kept], ([{ rows }]) => rows.length > 0);
 				},
+				advice: () => {
+					const kept = self.liveQuery(advice.advice.of, { coordinator }, { first: ADVICE_MAX });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
+				},
+				advises: () => {
+					const sessions = caller.kind === "agent" ? [caller.session] : [];
+					const kept = self.liveQuery(advice.asked.ofSessions, { coordinator, sessions }, { first: 1 });
+					return self.derive([kept], ([{ rows }]) => rows.length > 0);
+				},
 				paused: () => {
 					const kept = self.liveQuery(pauses.pauses.of, { coordinator }, { first: 1 });
 					return self.derive([theRow(), kept], ([own, { rows }]) => own !== null && rows.length > 0);
@@ -398,6 +419,9 @@ export default defineFacet((host, self) => {
 				addFile: (args, ctx) => addFile(acting, workspace, args, ctx),
 				describeFile: (args, ctx) => describeFile(acting, workspace, args, ctx),
 				dropFile: ({ id }, ctx) => dropFile(acting, workspace, id, ctx),
+				explore: (_args, ctx) => explore(acting, workspace, ctx),
+				propose: (args, ctx) => propose(acting, args, ctx),
+				settle: (args, ctx) => settle({ ...acting, due }, workspace, args, ctx),
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
 				suggest: (args, ctx) => suggest(acting, args, ctx),
 				decide: (args, ctx) => decide(acting, workspace, args, ctx),
@@ -466,10 +490,14 @@ export default defineFacet((host, self) => {
 				ctx,
 			);
 			await followsSet(coordinator, ctx);
+			// Waits until its own session is there.
+			if (input.explore === true) await askToExplore(coordinator, ctx);
 		},
 		/** Its session, made once: safe to repeat after a stop between the make and its record. */
-		made: async ({ thing: coordinator }, ctx) =>
-			keepOwnSession({ store: await ctx.get(CoordinatorStore, {}), coordinator, turns }, ctx),
+		made: async ({ thing: coordinator }, ctx) => {
+			await keepOwnSession({ store: await ctx.get(CoordinatorStore, {}), coordinator, turns }, ctx);
+			next.ring();
+		},
 		deleted: async (coordinator, ctx) => {
 			await (await ctx.get(CoordinatorStore, {})).clear({ coordinator }, ctx);
 			// The folders of its threads stay known until they are seen to.
@@ -483,6 +511,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(ReadOnlyStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(NoticeStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(FileStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(AdviceStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

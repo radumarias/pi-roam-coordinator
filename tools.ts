@@ -23,6 +23,7 @@ import {
 	MemoryNote,
 	MemoryRead,
 	MessagesFrom,
+	Proposal,
 	SCHEDULES_MAX,
 	ScheduleNamed,
 	ScheduleTold,
@@ -332,6 +333,28 @@ export function quietTool(): HarnessTool {
 		structuredOutputSchema: obj({}),
 		scope: "main",
 		execute: async () => answered({}),
+	});
+}
+
+/** Proposes a setup for the workspace: of the thread that was asked to (`advice.ts`). */
+export function proposeTool(coordinator: CoordinatorId): HarnessTool {
+	return defineTool({
+		name: toolName("propose"),
+		description:
+			"Proposes a setup for this workspace, for people to accept or dismiss part by part; give only what you are sure " +
+			"helps, all in one call. `command` a shell command that makes a fresh copy of the repository ready to work in, run in " +
+			"each new thread's folder (`npm ci`); `instructions` what every session here should know and can't easily find out: how to build, " +
+			"test and check, and which conventions hold, in a few lines; `schedules` what should be done again and again, each " +
+			'`{ title, brief, when, zone, readOnly }`, `when` like `{ every: "week", on: [1, 2, 3, 4, 5], at: "09:00" }` (1 Monday) or ' +
+			'`{ every: "month", day: 1, at: "09:00" }`; `tasks` what to do first, each `{ title, brief, readOnly }`. Every brief stands alone: its thread knows nothing ' +
+			"else. Called again, it takes the place of what you proposed before and nobody decided on, but adds its tasks. Answers `{}`.",
+		parameters: Proposal,
+		structuredOutputSchema: obj({}),
+		scope: "main",
+		execute: async (args, _api, context) => {
+			await chord(async (ctx) => (await reporting(coordinator, ctx)).propose(args, ctx), context);
+			return answered({});
+		},
 	});
 }
 

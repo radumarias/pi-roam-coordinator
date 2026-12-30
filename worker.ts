@@ -43,7 +43,7 @@ import { heldBack, onlyReads } from "./own-work.ts";
 import { coordinatorText, filesText, memoryText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
-import { coordinatorTools, memoryTools, noteTool, quietTool } from "./tools.ts";
+import { coordinatorTools, memoryTools, noteTool, proposeTool, quietTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
 import { isMadeFor, needsFolder } from "./work.ts";
 
@@ -133,13 +133,15 @@ function partOf(
 	before: Hook[],
 	ending: Hook,
 ): HarnessPart {
-	const session = withTicks(held.ref, "read")?.session;
+	const read = withTicks(held.ref, "read");
 	// Not read yet, or taken away: nothing until the grant gives it.
-	if (session === undefined) return {};
+	if (read === undefined) return {};
+	const { session, advises } = read;
 	const role = roleOf(held, objects);
 	// The role follows whose session is the coordinator's, known once it is made, and whether this one is Private.
 	const again = againAll(
 		againWhen([session], (now) => now),
+		againWhen([advises], (now) => now),
 		againWhen([objects.here.info], (info) => info.present && info.private),
 	);
 	switch (role) {
@@ -162,7 +164,12 @@ function partOf(
 				again,
 				description:
 					"The workspace's coordinator: note in one line where your work stands, or say that a report needs nothing of it. And the workspace's notes: read, keep, drop one.",
-				tools: [noteTool(held.thing), quietTool(), ...memoryTools(held.thing)],
+				tools: [
+					noteTool(held.thing),
+					quietTool(),
+					...(advises.value === true ? [proposeTool(held.thing)] : []),
+					...memoryTools(held.thing),
+				],
 				prompt: [sectionOf(held, objects), added(held, objects), remembered(held, objects)],
 				hooks: [asked, ...before, ending],
 			};

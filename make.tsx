@@ -9,6 +9,7 @@ import {
 	type MakeProps,
 	PrivateChoice,
 	RowList,
+	SwitchRow,
 	useMakeState,
 	useMessages,
 	ValueRow,
@@ -25,6 +26,7 @@ export type CoordinatorInput = {
 	goal?: string;
 	location?: LocationChoiceInput;
 	clone?: CloneInput;
+	explore?: boolean;
 	private?: boolean;
 };
 
@@ -37,7 +39,10 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 	const [project, setProject] = useState("");
 	const [into, setInto] = useState<Location | null>(null);
 	const [hidden, setHidden] = useState(false);
+	const [asked, setAsked] = useState<boolean>();
 	const clones = project.trim() !== "";
+	// A project from GitHub is new here; what a folder holds isn't known.
+	const explores = asked ?? clones;
 	const name = wantedIn(project)?.repository.name;
 	useMakeState(onState, () => {
 		if (clones && name === undefined) return { kind: "missing", line: t("cloneAddress") };
@@ -49,10 +54,11 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 			input: {
 				...(goal.trim() === "" ? {} : { goal: goal.trim() }),
 				...where,
+				...(explores ? { explore: true } : {}),
 				...(hidden ? { private: true } : {}),
 			},
 		};
-	}, [goal, project, clones, name, into, location, hidden, t]);
+	}, [goal, project, clones, name, into, location, explores, hidden, t]);
 	const inherited = nearest.kind === "ready" ? (nearest.defaults?.location ?? null) : null;
 	const nothingSet = nearest.kind === "ready" && location === undefined && inherited === null;
 	// While it is made, also while its project is cloned, nothing changes what was handed over.
@@ -105,6 +111,13 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 						label={t("where")}
 					/>
 				)}
+				<SwitchRow
+					checked={explores}
+					data={{ "data-coordinator-explore": "" }}
+					description={t("exploreUse")}
+					label={t("explore")}
+					onChange={setAsked}
+				/>
 				<PrivateChoice checked={hidden} onChange={setHidden} />
 			</RowList>
 		</div>

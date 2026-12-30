@@ -173,6 +173,22 @@ export const messages = coordinatorPlugin.messages({
 		scheduleDrop: "Delete",
 		scheduleDropTitle: "Delete this schedule?",
 		scheduleDropText: "It starts no more threads. Those it started stay.",
+		explore: "Suggest a setup",
+		exploreUse:
+			"A thread reads the project first, changes nothing, and proposes a set-up command, instructions, schedules and first tasks. You accept each.",
+		exploreAsked:
+			"A thread looks through the project as soon as there is room. What it proposes stands above the threads.",
+		exploring: "A thread is looking through the project already.",
+		advice: "Suggested setup",
+		adviceOpen: "View",
+		adviceAccept: "Accept",
+		adviceCommand:
+			"This command runs on the threads' computer in each new thread's folder, in place of the one set now. Read it before you accept it.",
+		adviceInstructions:
+			"Every session here is told this from then on. It goes under what the instructions say already.",
+		adviceSchedule: "A new thread starts with this each time. You can change it in the settings later.",
+		adviceGone: "Someone settled this already.",
+		adviceNotYours: "The instructions here aren't yours to change.",
 		scheduleGone: "There is no such schedule any more.",
 		scheduleFull: (most: number) => `There are ${most} schedules, the most there may be. Delete one first.`,
 		schedulePast: "There is no such day ahead.",
@@ -467,6 +483,21 @@ export const messages = coordinatorPlugin.messages({
 		scheduleDrop: "Löschen",
 		scheduleDropTitle: "Diesen Zeitplan löschen?",
 		scheduleDropText: "Er startet keine Threads mehr. Die er gestartet hat, bleiben.",
+		explore: "Einrichtung vorschlagen",
+		exploreUse:
+			"Ein Thread liest zuerst das Projekt, ändert nichts und schlägt einen Einrichtungsbefehl, Anweisungen, Zeitpläne und erste Aufgaben vor. Du nimmst jedes einzeln an.",
+		exploreAsked: "Ein Thread sieht das Projekt durch, sobald Platz ist. Seine Vorschläge stehen über den Threads.",
+		exploring: "Ein Thread sieht das Projekt schon durch.",
+		advice: "Vorgeschlagene Einrichtung",
+		adviceOpen: "Ansehen",
+		adviceAccept: "Annehmen",
+		adviceCommand:
+			"Dieser Befehl läuft auf dem Rechner der Threads im Ordner jedes neuen Threads, anstelle des jetzigen. Lies ihn, bevor du ihn annimmst.",
+		adviceInstructions:
+			"Jede Sitzung hier erfährt das von da an. Es kommt unter das, was die Anweisungen schon sagen.",
+		adviceSchedule: "Ein neuer Thread beginnt jedes Mal damit. Du kannst es später in den Einstellungen ändern.",
+		adviceGone: "Darüber hat schon jemand entschieden.",
+		adviceNotYours: "Die Anweisungen hier darfst du nicht ändern.",
 		scheduleGone: "Diesen Zeitplan gibt es nicht mehr.",
 		scheduleFull: (most: number) => `Es gibt ${most} Zeitpläne, mehr geht nicht. Lösche erst einen.`,
 		schedulePast: "So einen Tag gibt es nicht mehr.",

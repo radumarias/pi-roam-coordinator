@@ -166,6 +166,20 @@ otherwise. The coordinator reads GitHub's side of it through `gh`, GitHub's comm
   tell, as of a project that isn't yours, they don't count. Nor do programs' comments, which may quote anyone. The list
   says how many others there are.
 
+## A suggested setup
+
+For a new coordinator with a GitHub project, a thread reads the project first and suggests how to set the workspace up: the
+command that makes a new folder ready to work in, instructions for every session, schedules and first tasks. Switch
+**Suggest a setup** off in the form if you don't want it, or on for a folder of your own. In the Coordinator's
+settings you can ask for it at any time.
+
+- That thread only reads. Like all others it waits for room, and uses the model new threads begin with.
+- **Nothing counts before an Editor accepts it**, one by one, in the list. You see each whole first: what is in a repository
+  may have been written by anyone, and a set-up command runs on your computer.
+- Accepted instructions go under those that are there. A command takes the place of the one set before.
+- First tasks stand under **Suggested**, like what the coordinator suggests.
+- Asked again, it replaces what nobody decided on.
+
 ## Schedules
 
 "Every weekday at 9, check the dependencies": ask the coordinator for it, or add it in the Coordinator's settings. At
@@ -219,7 +233,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 | --- | --- |
 | Viewer | read the chat, the threads and the list |
 | Participant | also write in the chat and the threads, answer questions, resolve threads, change the queue, start or dismiss what is suggested, let a thread change files |
-| Editor | also change the goal, the limit, the schedules, the alerts and how threads work on code, pause all work, start threads, change models and machines |
+| Editor | also change the goal, the limit, the schedules, the alerts, how threads work on code, accept a suggested setup, pause all work, start threads, change models and machines |
 
 - **Waiting for you** is each person's own: the questions they may answer. Someone who joins after a question was asked
   isn't asked that one.
@@ -259,7 +273,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 `radumarias__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
 session; a place's **Project coordinator tools** switch it off for the agents there. A coordinator's own session has
 `start`, `tell`, `look`, `answers`, `read`, `message`, `stop`, `queue`, `suggest`, `decide`, `schedule`, `unschedule` and `resolve` in `radumarias__coordinator__coordinator`, a
-thread has `note`; `api("radumarias__coordinator__coordinator")` describes them.
+thread has `note` and `quiet`, both have `recall`, `remember` and `forget`, and the thread asked for a setup has `propose`; `api("radumarias__coordinator__coordinator")` describes them.
 
 ## Develop
 

@@ -28,6 +28,8 @@
 - **Alerts** when a thread asks something, can't go on, has a pull request ready for review or is done: in your browser,
   and sent to a phone or a chat through ntfy, Slack or any address that takes JSON.
 - **Files** in Context: files and folders you name to all threads, picked on the computer or uploaded from yours.
+- **Suggest a setup**: a thread reads a new project first and suggests a set-up command, instructions, schedules and
+  first tasks, which you accept one by one.
 
 ### Fixed
 

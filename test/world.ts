@@ -140,6 +140,7 @@ export async function coordinatorAnswering(
 		readonly private?: boolean;
 		readonly location?: LocationChoiceInput;
 		readonly clone?: CloneInput;
+		readonly explore?: boolean;
 		/** Where its threads work, on the server's own machine. */
 		readonly folder?: string;
 	} = {},

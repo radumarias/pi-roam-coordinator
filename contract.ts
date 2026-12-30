@@ -316,6 +316,42 @@ export const SetSchedule = obj({
 /** A schedule to set (see `SetSchedule`). */
 export type SetSchedule = Static<typeof SetSchedule>;
 
+/** The longest instructions proposed for a workspace. */
+export const ADVICE_LONGEST = 8_000;
+
+/** What is known of a part of a workspace's setup that a thread proposes: `when` and `zone` of a schedule, whose brief is `text`. */
+export const AdviceFacts = {
+	id: str(),
+	kind: oneOf("command", "instructions", "schedule"),
+	title: str(),
+	text: str(),
+	when: union([When, nul()]),
+	zone: str(),
+	readOnly: bool(),
+};
+
+/** A part of a workspace's setup that a thread proposes (see `AdviceFacts`). */
+export const Advice = obj(AdviceFacts);
+
+/** A part of a workspace's setup that a thread proposes (see `Advice`). */
+export type Advice = Static<typeof Advice>;
+
+const ProposedThread = { title: Brief.title, brief: Brief.brief, readOnly: Brief.readOnly };
+
+/** A setup a thread proposes: what each new folder needs, what every session should know, what to do again and again, and first. */
+export const Proposal = obj({
+	command: opt(str({ min: 1, max: SETUP_MAX })),
+	instructions: opt(str({ min: 1, max: ADVICE_LONGEST })),
+	schedules: opt(arr(obj({ ...ProposedThread, when: When, zone: opt(str({ max: 100 })) }), { max: 5 })),
+	tasks: opt(arr(obj(ProposedThread), { max: 8 })),
+});
+
+/** A setup a thread proposes (see `Proposal`). */
+export type Proposal = Static<typeof Proposal>;
+
+/** What becomes of a part of a proposed setup. */
+export const Settle = obj({ id: str(), to: oneOf("accept", "dismiss") });
+
 const Looked = { id: str(), title: str(), when: str(), next: str() };
 
 /** A schedule as the coordinator's agent reads it: `when` and `next` in words. */
@@ -580,6 +616,10 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		readOnly: whileFollowed(arr(SessionId)),
 		/** Whether the calling session is one of those. */
 		onlyReads: bool(),
+		/** The setup a thread proposes, until people settle it. */
+		advice: whileFollowed(arr(Advice)),
+		/** Whether the calling session is the thread that was asked for one. */
+		advises: bool(),
 	},
 	methods: {
 		setGoal: method(obj({ goal: Goal }), nul()),
@@ -629,6 +669,12 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		testAlert: method(obj({}), nul()),
 		/** Has a thread that only read change files from now on: a person's to do. */
 		letWrite: method(obj({ thread: SessionId }), nul()),
+		/** Has a thread look through the workspace's project and propose a setup: a person's to do. */
+		explore: method(obj({}), nul()),
+		/** Proposes a setup: that thread's to do, in place of what it proposed before; its tasks are suggestions. */
+		propose: method(Proposal, nul()),
+		/** Accepts or dismisses a part of it: a person's to do. */
+		settle: method(Settle, nul()),
 		/** Starts a thread: a new session in the workspace with `brief` as its first input, `words` the person's own. */
 		start: method(obj(Brief), Started),
 		/** Gives a thread more to do or to know; `steer`: into the run under way. */
@@ -673,6 +719,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"alerts",
 				"readOnly",
 				"onlyReads",
+				"advice",
+				"advises",
 				"paused",
 				"memory",
 				"recall",
@@ -706,7 +754,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		report: {
 			label: messages.message("tickReport"),
 			for: "agents",
-			gives: ["read", "note", "ready", "ended", "remember", "forget"],
+			gives: ["read", "note", "propose", "ready", "ended", "remember", "forget"],
 			atLeast: participant,
 		},
 		configure: {
@@ -726,11 +774,13 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"addFile",
 				"describeFile",
 				"dropFile",
+				"explore",
+				"settle",
 			],
 			atLeast: { people: editor, agents: admin },
 		},
 	},
-	input: obj({ goal: opt(Goal) }),
+	input: obj({ goal: opt(Goal), explore: opt(bool()) }),
 });
 
 /** A Coordinator's id. */
@@ -758,6 +808,8 @@ export const CoordinatedWorkspace = coordinatorPlugin.workspace("workspace", {
 		goal: opt(Goal),
 		location: opt(LocationChoiceInput),
 		clone: opt(CloneInput),
+		/** Whether a thread looks through the project first and proposes a setup. */
+		explore: opt(bool()),
 		private: opt(bool()),
 	}),
 	showsThings: true,

@@ -3,7 +3,7 @@
 import { agentTool } from "@earendil-works/pi-roam/v1";
 import { CoordinatorKind } from "./contract.ts";
 
-/** The verbs: the coordinator's, a thread's (`note`, `quiet`), and those of both (`recall`, `remember`, `forget`). */
+/** The verbs: the coordinator's, a thread's (`note`, `quiet`, and `propose` of the one asked for a setup), and those of both (`recall`, `remember`, `forget`). */
 export type Verb =
 	| "start"
 	| "tell"
@@ -20,6 +20,7 @@ export type Verb =
 	| "decide"
 	| "note"
 	| "quiet"
+	| "propose"
 	| "recall"
 	| "remember"
 	| "forget";

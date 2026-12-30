@@ -16,6 +16,7 @@ import {
 import { formatThrownValue, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { AdviceStore } from "./advice-store.ts";
 import type { Bell } from "./bell.ts";
 import type { CoordinatorId } from "./contract.ts";
 import { heard } from "./follow-store.ts";
@@ -186,9 +187,12 @@ async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root)
 					acting,
 					own,
 					{ ...item, readOnly: onlyReads(id) },
-					async (thread, folder, kept) =>
+					async (thread, folder, kept) => {
+						const { coordinator } = acting;
+						await (await kept.get(AdviceStore, {})).made({ coordinator, work: id, thread }, kept);
 						// Its own reference: the loop's ends with the plugin's version, and the thread is there.
-						(await kept.get(QueueStore, {})).made({ id, thread, folder }, kept),
+						await (await kept.get(QueueStore, {})).made({ id, thread, folder }, kept);
+					},
 					root,
 				)
 			: { thread, folder: item.folder };

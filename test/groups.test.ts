@@ -30,7 +30,7 @@ function grouped(
 		resolved = [] as string[],
 		asking = [] as string[],
 		folders = {} as Record<string, FolderState>,
-		pulls = {} as Record<string, PullState>,
+		pulls = {} as Record<string, PullState | readonly PullState[]>,
 		stuck = [] as string[],
 	} = {},
 ) {
@@ -46,24 +46,16 @@ function grouped(
 		folders: new Map(rows.flatMap(({ name, session }) => (folders[name] ? [[session, folders[name]]] : []))),
 		pulls: new Map(
 			rows.flatMap(({ name, session }) => {
-				const state = pulls[name];
-				return state === undefined
-					? []
-					: [
-							[
-								session,
-								{
-									session,
-									number: 1,
-									url: "https://github.com/ann/tea/pull/1",
-									title: "",
-									state,
-									failed: 0,
-									stuck: stuck.includes(name),
-									others: 0,
-								},
-							],
-						];
+				const states = [pulls[name] ?? []].flat();
+				const pull = {
+					session,
+					number: 1,
+					url: "https://github.com/ann/tea/pull/1",
+					title: "",
+					failed: 0,
+					others: 0,
+				};
+				return [[session, states.map((state) => ({ ...pull, state, stuck: stuck.includes(name) }))]];
 			}),
 		),
 		markOf,
@@ -129,6 +121,22 @@ describe("the overview's groups", () => {
 			waiting: ["asks", "failed"],
 			working: ["works"],
 			resolved: ["done"],
+		});
+	});
+
+	it("puts one with several pull requests where the one is that needs most", () => {
+		const pulls = {
+			"one waits": ["merged", "landing", "open"],
+			"one lands": ["merged", "landing", "draft"],
+			"one is begun": ["merged", "draft"],
+			over: ["merged", "closed"],
+		} as const;
+		const rows = Object.keys(pulls).map((name) => row(name, { age: QUIET_MS + 1 }));
+		assert.deepEqual(grouped(rows, { pulls }), {
+			ready: ["one waits"],
+			landing: ["one lands"],
+			idle: ["one is begun"],
+			resolved: ["over"],
 		});
 	});
 

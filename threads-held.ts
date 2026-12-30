@@ -42,8 +42,10 @@ export function useThreads(workspace: WorkspaceId, held: CoordinatorHeld): Threa
 		const groups = groupThreads(rows, {
 			notes: new Map(notes.rows.map((note): [SessionId, typeof note] => [note.session, note])),
 			requests,
-			folders: new Map(folders.rows.map(({ session, state }) => [session, state])),
-			pulls: new Map(pulls.rows.map((pull) => [pull.session, pull])),
+			folders: new Map(
+				folders.rows.flatMap(({ session, state, beside }) => (beside ? [] : [[session, state] as const])),
+			),
+			pulls: Map.groupBy(pulls.rows, (pull) => pull.session),
 			readOnly: new Set(readOnly),
 			markOf,
 			readAt,

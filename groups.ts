@@ -32,8 +32,8 @@ export type Thread<R = unknown> = ThreadRow & {
 	readonly preparing: boolean;
 	/** It changes no files. */
 	readonly readOnly: boolean;
-	/** The pull request of its branch. */
-	readonly pull: ThreadPull | undefined;
+	/** The pull requests of its branch, one of each repository it works in. */
+	readonly pulls: readonly ThreadPull[];
 };
 
 /** A thread nothing happened in for this long is out of the way, as a resolved one is. */
@@ -45,7 +45,7 @@ export const QUIET_MS = 7 * 24 * 60 * 60_000;
  * idle, and resolved (marked so, or idle for a week without an open pull request). An open request comes before all
  * else, work before being resolved (someone gave it more), being resolved before a failure or news (the coordinator told
  * what came of it in the chat, and its row keeps the mark of an answer not read), and a failure before how its pull
- * request stands.
+ * request stands: of several the one that needs most.
  */
 export function groupThreads<R>(
 	rows: readonly ThreadRow[],
@@ -54,7 +54,7 @@ export function groupThreads<R>(
 		readonly requests: ReadonlyMap<SessionId, readonly R[]>;
 		/** How the threads' own folders stand. */
 		readonly folders: ReadonlyMap<string, FolderState>;
-		readonly pulls: ReadonlyMap<string, ThreadPull>;
+		readonly pulls: ReadonlyMap<string, readonly ThreadPull[]>;
 		/** The threads that only read. */
 		readonly readOnly: ReadonlySet<SessionId>;
 		readonly markOf: (row: RowStatus) => SessionStatus;
@@ -82,7 +82,7 @@ export function groupThreads<R>(
 			requests: facts.requests.get(row.session) ?? NONE,
 			preparing,
 			readOnly: facts.readOnly.has(row.session),
-			pull: facts.pulls.get(row.session),
+			pulls: facts.pulls.get(row.session) ?? NONE,
 		};
 		groups.get(groupOf(thread, facts.now))!.push(thread);
 	}
@@ -117,11 +117,12 @@ function groupOf(thread: Thread, now: number): Group {
 	if (thread.mark === "working") return "working";
 	if (thread.resolved) return "resolved";
 	// It tried what it could to have its pull request's checks pass.
-	if (thread.mark === "failed" || thread.pull?.stuck === true) return "waiting";
-	const { state } = thread.pull ?? {};
-	const group = state === undefined ? undefined : PULL_GROUPS[state];
+	if (thread.mark === "failed" || thread.pulls.some(({ stuck }) => stuck)) return "waiting";
+	const groups = thread.pulls.map(({ state }) => PULL_GROUPS[state]);
+	// Of several the one that needs most.
+	const group = (["ready", "landing"] as const).find((one) => groups.includes(one));
 	if (group !== undefined) return group;
-	if (state !== "draft" && now - thread.touchedAt > QUIET_MS) return "resolved";
+	if (!thread.pulls.some(({ state }) => state === "draft") && now - thread.touchedAt > QUIET_MS) return "resolved";
 	return thread.mark === "unread" ? "unread" : "idle";
 }
 

@@ -131,6 +131,25 @@ it says the same, those the coordinator starts share its own.
 - Threads you start yourself, and those the coordinator says need no code, work in the place's own folder. Where it has
   none, those you start yourself get an empty one, as Roam gives every session.
 
+## Several repositories
+
+One change may need more than one repository, such as an app and its server. An Editor lists the others under
+**Repositories** in the Coordinator's settings: a folder on a computer your threads work on, or a project from GitHub,
+which is cloned into `~/dev` there. The place's own needs no entry; the coordinator calls it `own`.
+
+- The coordinator names the ones a thread needs. The thread gets a folder in each, all on a branch of the same name, and
+  works in the first. It is told where the others are.
+- Each may have its own branch to begin at and its own set-up command. Those of the place count for its own alone; what
+  branches' names begin with counts for all.
+- The thread begins once all its folders are ready. What went wrong in one of them is told with its name.
+- Each repository has a pull request of its own, shown and followed by itself. The thread is resolved once all of them are
+  merged, and not while it has commits in another repository without one.
+- Each folder is removed or kept by itself: one with something left in it keeps no other.
+- A thread works on one computer, so repositories on different ones can't go together.
+- Who adds one or changes how threads work in it must be allowed to use its computer, as its command runs there.
+  Taking one off the list touches neither the repository nor the threads at work in it.
+- Everybody who reads the project sees the names and paths, and so do the coordinator and its threads.
+
 ## Pull requests
 
 Where the repository is at GitHub, a thread that changes code ends its work with a pull request, unless its task says
@@ -236,7 +255,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 | --- | --- |
 | Viewer | read the chat, the threads and the list |
 | Participant | also write in the chat and the threads, answer questions, resolve threads, change the queue, start or dismiss what is suggested, let a thread change files |
-| Editor | also change the goal, the limit, the schedules, the alerts, how threads work on code, accept a suggested setup, pause all work, start threads, change models and machines |
+| Editor | also change the goal, the limit, the schedules, the alerts, how threads work on code, the repositories, accept a suggested setup, pause all work, start threads, change models and machines |
 
 - **Waiting for you** is each person's own: the questions they may answer. Someone who joins after a question was asked
   isn't asked that one.

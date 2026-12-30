@@ -24,10 +24,21 @@ import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, SETUP_MAX, type WorkShown } 
 import { InstructionsPart, MemoryPart } from "./memory.tsx";
 import { messages } from "./messages.ts";
 import { ModelsPart } from "./models.tsx";
+import { RepositoriesPart } from "./repositories-part.tsx";
 import { SchedulesPart } from "./schedule-part.tsx";
 
 /** What the part reads. */
-export const SETTINGS_READ = ["goal", "limit", "work", "gh", "memory", "schedules", "alerts", "session"] as const;
+export const SETTINGS_READ = [
+	"goal",
+	"limit",
+	"work",
+	"gh",
+	"memory",
+	"schedules",
+	"alerts",
+	"session",
+	"repositories",
+] as const;
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -52,6 +63,7 @@ export function CoordinatorSettings({
 			<>
 				<MemoryPart configure={configure} notes={held.data.memory} read={read} />
 				<SchedulesPart configure={configure} read={read} schedules={held.data.schedules} />
+				<RepositoriesPart configure={configure} repositories={held.data.repositories} workspace={workspace} />
 				{held.data.alerts === null ? null : <AlertsPart alerts={held.data.alerts} configure={configure} />}
 			</>
 		);

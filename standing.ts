@@ -124,22 +124,49 @@ async function bySession<T extends { readonly session: string }>(
 	return found;
 }
 
-/** The own folders of threads `sessions`, by thread. */
+/** What `read` gives of `sessions`, however many rows each has, by session. */
+async function allBySession<T extends { readonly session: string }>(
+	sessions: readonly SessionId[],
+	read: (
+		sessions: SessionId[],
+		from: { after?: string },
+	) => Promise<{ readonly items: readonly T[]; readonly next?: string }>,
+): Promise<ReadonlyMap<string, readonly T[]>> {
+	const rows: T[] = [];
+	for (let from = 0; from < sessions.length; from += ROWS) {
+		const some = sessions.slice(from, from + ROWS);
+		let after: string | undefined;
+		do {
+			const page = await read(some, after === undefined ? {} : { after });
+			rows.push(...page.items);
+			after = page.next;
+		} while (after !== undefined);
+	}
+	return Map.groupBy(rows, (row) => row.session as string);
+}
+
+/** The own folders of threads `sessions`, by thread: of several the first. */
 export async function foldersOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
 	const { folders } = await root.get(WorkStore, {});
 	return bySession(sessions, (some) => folders.of.page({ sessions: some }, ROWS, root));
 }
 
-/** The pull requests of threads `sessions`, by thread. */
+/** The other folders of those of threads `sessions` that work in several repositories, by thread. */
+export async function besideOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
+	const { folders } = await root.get(WorkStore, {});
+	return allBySession(sessions, (some, from) => folders.besideOf.page({ sessions: some }, ROWS, root, from));
+}
+
+/** The pull requests of threads `sessions`, by thread: one of each repository it works in. */
 export async function pullsOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
 	const { pulls } = await root.get(PullStore, {});
-	return bySession(sessions, (some) => pulls.ofSessions.page({ sessions: some }, ROWS, root));
+	return allBySession(sessions, (some, from) => pulls.ofSessions.page({ sessions: some }, ROWS, root, from));
 }
 
 /** What threads `sessions` were told of their pull requests, by thread. */
 export async function followsOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
 	const { follows } = await root.get(FollowStore, {});
-	return bySession(sessions, (some) => follows.ofSessions.page({ sessions: some }, ROWS, root));
+	return allBySession(sessions, (some, from) => follows.ofSessions.page({ sessions: some }, ROWS, root, from));
 }
 
 /** Those of `sessions` that were asked for a setup, wherever they are by now, by session (`advice.ts`). */

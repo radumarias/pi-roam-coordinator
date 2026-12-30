@@ -70,7 +70,7 @@ if (unreadable.includes(nameWithOwner)) {
 	console.error("gh: Could not resolve to a Repository with the name '" + nameWithOwner + "'.");
 	process.exit(1);
 }
-const found = Object.fromEntries(branches.map((branch, at) => ["b" + at, { nodes: pulls[branch] ?? [] }]));
+const found = Object.fromEntries(branches.map((branch, at) => ["b" + at, { nodes: pulls[nameWithOwner + ":" + branch] ?? pulls[branch] ?? [] }]));
 console.log(JSON.stringify({ data: { repository: { nameWithOwner, ...found, parent: null } } }));
 `,
 );

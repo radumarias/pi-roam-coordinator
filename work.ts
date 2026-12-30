@@ -85,7 +85,8 @@ export function needsFolder(name: string): boolean {
 
 /**
  * What a thread reads of its folder after its task; `stale`: what is new on the remote couldn't be had;
- * `back`: it had one before, taken away meanwhile; `instead`: its branch, where someone has that checked out.
+ * `back`: it had one before, taken away meanwhile; `instead`: its branch, where someone has that checked out;
+ * `isBeside`: it is one more, in another repository than the thread works in.
  */
 export function folderText(
 	{
@@ -98,21 +99,34 @@ export function folderText(
 		stale,
 		back,
 		instead,
+		isBeside = false,
 	}: {
 		readonly stale: boolean;
 		readonly back: boolean;
 		readonly instead: string;
+		readonly isBeside?: boolean;
 	},
 ): string {
-	const made = back
-		? `Your folder was made anew on your branch ${branch}, with all that was committed there:`
-		: `You have a folder and a git branch of your own for this. The branch is ${branch}, begun at ${base}. The folder:`;
+	const it = `repository ${lastName(root)}`;
+	const made = isBeside
+		? back
+			? `Your folder in the ${it} was made anew on your branch ${branch}, with all that was committed there:`
+			: `You have one in the ${it}, too, on the branch ${branch}, begun at ${base}:`
+		: back
+			? `Your folder was made anew on your branch ${branch}, with all that was committed there:`
+			: `You have a folder and a git branch of your own for this. The branch is ${branch}, begun at ${base}. The folder:`;
 	const old = stale ? `\n- What is new on the remote could not be had, so ${base} may be out of date.` : "";
 	const taken =
 		instead === ""
 			? ""
 			: `\n- Your branch ${instead} is checked out in another folder, so yours is a new one that goes on from it. To add ` +
 				`to that one on the remote, push HEAD:${instead}.`;
+	if (isBeside)
+		return `${made}
+
+    ${folder}
+
+- Change and commit there what belongs to that repository; the people's own copy is ${root}: change nothing in it.${taken}${old}`;
 	return `${made}
 
     ${folder}
@@ -124,8 +138,8 @@ export function folderText(
 
 /** How the set-up command went, as it follows `folderText`. */
 export function setupText({ code, out }: SetUp): string {
-	if (code === 0) return "\n- The workspace's set-up command ran without an error.";
+	if (code === 0) return "\n- The set-up command ran without an error there.";
 	const how = code === -1 ? "did not finish" : `failed (exit code ${code})`;
 	const end = out.trim() === "" ? "" : ` The end of what it said:\n\n${out.trim().replace(/^/gm, "    ")}`;
-	return `\n- The workspace's set-up command ${how}: see to what is missing yourself.${end}`;
+	return `\n- The set-up command there ${how}: see to what is missing yourself.${end}`;
 }

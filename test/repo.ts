@@ -43,10 +43,10 @@ export async function commit(cwd: string, name: string, text: string): Promise<v
 /** A repository for a test: its folder, the bare one it was cloned from, and the folder both are in. */
 export type TestRepo = { readonly own: string; readonly root: string; readonly origin: string };
 
-/** A new repository in `parent` (a folder of its own when left out). */
-export async function testRepo(parent?: string): Promise<TestRepo> {
+/** A new repository `name` in `parent` (a folder of its own when left out). */
+export async function testRepo(parent?: string, name = "tea"): Promise<TestRepo> {
 	const own = await realpath(parent ?? (await mkdtemp(join(tmpdir(), "coordinator-repo-"))));
-	const [root, origin] = [join(own, "tea"), join(own, "tea.git")];
+	const [root, origin] = [join(own, name), join(own, `${name}.git`)];
 	await git(own, "init", "-q", "--bare", "-b", "main", origin);
 	await git(own, "init", "-q", "-b", "main", root);
 	await git(root, "remote", "add", "origin", origin);

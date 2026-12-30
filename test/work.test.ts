@@ -142,6 +142,16 @@ describe("what a thread is told of its folder", () => {
 		assert.match(setupText({ code: -1, out: "" }), /did not finish/);
 	});
 
+	it("names one in another repository beside the first, in fewer words", () => {
+		const shop = { ...row, folder: "/home/ann/x/shop", root: "/home/ann/shop" };
+		const text = folderText(shop, { stale: true, back: false, instead: "", isBeside: true });
+		assert.match(text, /repository shop\b/);
+		assert.match(text, /\/home\/ann\/x\/shop\n[\s\S]*\/home\/ann\/shop\b/);
+		assert.match(text, /thread\/green-1[\s\S]*origin\/main[\s\S]*out of date/);
+		assert.doesNotMatch(text, /You are in it already/);
+		assert.match(folderText(shop, { stale: false, back: true, instead: "", isBeside: true }), /made anew/);
+	});
+
 	it("says that it was made anew for a thread that goes on", () => {
 		assert.match(folderText(row, { stale: false, back: true, instead: "" }), /made anew/);
 	});

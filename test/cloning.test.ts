@@ -8,13 +8,14 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
-import { callAnswer, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { BACKGROUND_CONTEXT as context, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import { callAnswer, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace } from "../contract.ts";
 import { ghAnswers, ghAsked } from "./gh.ts";
 import { commit, git, run, testRepo } from "./repo.ts";
 import {
 	as,
+	coordinating,
 	coordinatorAnswering,
 	folderIt,
 	makePlace,
@@ -285,6 +286,22 @@ describe("a coordinator made with a project from GitHub", () => {
 		await assert.rejects(inside({ clone: { repository: "ann/tea", into: { machine, folder: world.t.home } } }));
 		await assert.rejects(readdir(dev));
 		assert.equal((await readdir(world.t.home)).includes("tea"), false);
+	});
+
+	it("is cloned for the list of repositories, too, for who may use that computer", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const added = async (repository: string) => {
+			await coordinating(world, world.owner, tea, (ref, ctx) =>
+				withTicks(ref, "configure")!.addRepository({ clone: { repository } }, ctx),
+			);
+			return coordinating(world, world.owner, tea, (ref, ctx) =>
+				until(withTicks(ref, "read")!.repositories, (all) => all.length > 0, within("it listed", ctx)),
+			);
+		};
+		const [one] = await added("ann/tea");
+		assert.deepEqual([one!.name, one!.folder], ["tea", join(dev, "tea")]);
+		assert.equal(await readFile(join(dev, "tea", "tea.md"), "utf8"), "Tea\n");
+		await assert.rejects(added("ann/black"), /ann\/black/);
 	});
 
 	it("can be made twice at once for one project", async () => {

@@ -1,5 +1,5 @@
 // The store of what threads were told of their pull requests (`FollowStore`): one row per
-// thread, and whether a Coordinator's threads see to them by themselves. Tables of their own, beside the others.
+// folder of a thread's own (`work-store.ts`), and whether a Coordinator's threads see to them by themselves. Tables of their own, beside the others.
 
 import {
 	arr,
@@ -22,6 +22,7 @@ import {
 	SessionId,
 	type Static,
 	str,
+	type Tx,
 	union,
 } from "@earendil-works/pi-roam/v1";
 import { CoordinatorId, isOver, type ThreadPull } from "./contract.ts";
@@ -33,12 +34,13 @@ import { isNews } from "./queue-store.ts";
 const Waits = union([obj({ id: str(), told: Followed, words: str(), at: EpochMs }), nul()]);
 
 /**
- * What a thread was `told` of the pull request at `url`, and what `waits` for it. `looked`: how GitHub said it stood
+ * What a thread was `told` of the pull request at `url`, that of its folder `id`, and what `waits` for it. `looked`: how GitHub said it stood
  * when all of it was seen to, so the same is looked at once; `isStuck`: a person has to see to it; `others`: how many
  * comments there weren't passed on; `givenAt`: when it heard the last news, `doneAt`: when it was
  * done with that.
  */
 const Follow = {
+	id: str(),
 	session: SessionId,
 	coordinator: CoordinatorId,
 	url: str(),
@@ -55,12 +57,13 @@ const StoredFollow = obj(Follow);
 /** What a thread was told of its pull request, as stored (see `Follow`). */
 export type StoredFollow = Static<typeof StoredFollow>;
 
-/** What people are shown of a thread's pull request beside how it stands, by what the thread was `told` of it. */
+/** What people are shown of a thread's pull request beside how it stands, by `all` its thread was told. */
 export function standsAt(
 	{ url, state }: Pick<ThreadPull, "url" | "state">,
-	told: StoredFollow | undefined,
+	all: readonly StoredFollow[] = [],
 ): Pick<ThreadPull, "stuck" | "others"> {
-	if (told?.url !== url) return { stuck: false, others: 0 };
+	const told = all.find((one) => one.url === url);
+	if (told === undefined) return { stuck: false, others: 0 };
 	return { stuck: told.isStuck && !isOver(state), others: told.others };
 }
 
@@ -83,7 +86,7 @@ export const FollowStore = coordinatorPlugin.local("follows", {
 			ofSessions: obj({ sessions: arr(str()) }),
 		}),
 		settings: queries(StoredFollowSettings, { one: Of }),
-		one: method(obj({ session: str() }), union([StoredFollow, nul()])),
+		one: method(obj({ id: str() }), union([StoredFollow, nul()])),
 		keep: method(StoredFollow, nul()),
 		forget: method(obj({ session: str() }), nul()),
 		/** Thread `session` heard what waited for it under `id`, or isn't to, at `at`. */
@@ -98,11 +101,12 @@ export const FollowStore = coordinatorPlugin.local("follows", {
 	},
 });
 
-const Follows = coordinatorPlugin.table("follows", {
+/** (One called `follows` had a row per thread.) */
+const Follows = coordinatorPlugin.table("folder-follows", {
 	version: 1,
 	columns: { ...Follow, told: json(Followed, { version: 1 }), waits: json(Waits, { version: 1 }) },
-	key: ["session"],
-	indexes: { by_coordinator: ["coordinator", "session"] },
+	key: ["id"],
+	indexes: { by_coordinator: ["coordinator", "session", "id"], by_session: ["session"] },
 });
 
 const Settings = coordinatorPlugin.table("follow-settings", {
@@ -133,17 +137,24 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 		const ofCoordinator = ({ coordinator }: { readonly coordinator: CoordinatorId }) =>
 			query(Follows)
 				.where((row) => eq(row.coordinator, coordinator))
-				.orderBy((row) => row.session, "desc");
+				.orderBy((row) => row.session, "desc")
+				.orderBy((row) => row.id, "desc");
+		// Index `by_session`. Cast: ids compared as the text they are.
+		const ofSessions = ({ sessions }: { readonly sessions: readonly string[] }) =>
+			query(Follows).where((row) => inArray(row.session, sessions as SessionId[]));
+		/** The one of thread `session` for which `id` waits. */
+		const waitingAs = async (tx: Tx, session: string, id: string) => {
+			for await (const row of tx.rows(follows, ofSessions({ sessions: [session] })))
+				if (row.waits?.id === id) return row;
+			return undefined;
+		};
 		return {
 			follows: self.queries(
 				follows,
 				{ map: (row) => row },
 				{
 					of: (args: { coordinator: CoordinatorId }) => ofCoordinator(args),
-					// The key.
-					ofSessions: ({ sessions }: { sessions: string[] }) =>
-						// Cast: ids compared as the text they are.
-						query(Follows).where((row) => inArray(row.session, sessions as SessionId[])),
+					ofSessions: (args: { sessions: string[] }) => ofSessions(args),
 				},
 			),
 			settings: self.queries(
@@ -155,8 +166,7 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 						query(Settings).where((row) => eq(row.coordinator, coordinator)),
 				},
 			),
-			// Cast here and below: an id compared as the text it is.
-			one: async ({ session }, ctx) => (await follows.get({ session: session as SessionId }, ctx)) ?? null,
+			one: async (key, ctx) => (await follows.get(key, ctx)) ?? null,
 			keep: (row, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(follows, row);
@@ -164,24 +174,29 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			forget: ({ session }, ctx) =>
 				self.tx(async (tx) => {
-					tx.delete(follows, { session: session as SessionId });
+					// Cast: an id compared as the text it is.
+					tx.deleteWhere(follows, (row) => eq(row.session, session as SessionId));
 					return null;
 				}, ctx),
 			given: ({ session, id, at }, ctx) =>
 				self.tx(async (tx) => {
-					const key = { session: session as SessionId };
-					const waits = (await tx.get(follows, key))?.waits;
-					if (waits?.id === id)
-						tx.update(follows, key, { told: waits.told, waits: null, givenAt: at, doneAt: NO_TIME });
+					const row = await waitingAs(tx, session, id);
+					if (row !== undefined) {
+						const { told } = row.waits!;
+						tx.update(follows, { id: row.id }, { told, waits: null, givenAt: at, doneAt: NO_TIME });
+					}
 					return null;
 				}, ctx),
 			left: ({ session, id }, ctx) =>
 				self.tx(async (tx) => {
-					const key = { session: session as SessionId };
-					const { waits, told } = (await tx.get(follows, key)) ?? {};
-					if (waits?.id !== id) return null;
-					const { heard, aside } = told!;
-					tx.update(follows, key, { told: { ...waits.told, heard, aside }, waits: null, looked: "" });
+					const row = await waitingAs(tx, session, id);
+					if (row === undefined) return null;
+					const { heard, aside } = row.told;
+					tx.update(
+						follows,
+						{ id: row.id },
+						{ told: { ...row.waits!.told, heard, aside }, waits: null, looked: "" },
+					);
 					return null;
 				}, ctx),
 			begin: ({ coordinator, at }, ctx) =>
@@ -199,10 +214,10 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(settings, { coordinator, follows: on, since });
 					// Whoever switches it off sees to it, and on again it starts anew.
 					if (!on)
-						for await (const { session, told } of tx.rows(follows, ofCoordinator({ coordinator })))
+						for await (const { id, told } of tx.rows(follows, ofCoordinator({ coordinator })))
 							tx.update(
 								follows,
-								{ session },
+								{ id },
 								{ isStuck: false, looked: "", waits: null, told: { ...told, tries: 0 } },
 							);
 					return null;

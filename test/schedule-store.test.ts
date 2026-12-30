@@ -46,6 +46,7 @@ const add = (id: string, next: number, coordinator = COORDINATOR) =>
 			brief: `Do ${id}`,
 			model: null,
 			code: true,
+			repositories: ["shop"],
 			readOnly: false,
 			when: DAILY,
 			zone: "UTC",
@@ -53,7 +54,7 @@ const add = (id: string, next: number, coordinator = COORDINATOR) =>
 		},
 		context,
 	);
-const work = (id: string) => ({ id, title: "Tea", text: "Do it", line: "", model: null, code: true });
+const work = (id: string) => ({ id, title: "Tea", text: "Do it", line: "", model: null, code: true, repositories: [] });
 /** Has a schedule run (see `runSchedule`), `work` the id of what waits. */
 const runs = (asked: {
 	readonly id?: string;

@@ -168,7 +168,7 @@ describe("a thread's pull request", () => {
 			new RegExp(`"github.com".*"owner=ann".*"name=tea".*"b0=${folder.branch}"`),
 		);
 		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
-		assert.deepEqual(threads[0]!.pull, { number: 12, url: "https://github.com/ann/tea/pull/12", state: "failed" });
+		assert.deepEqual(threads[0]!.pulls, [{ number: 12, url: "https://github.com/ann/tea/pull/12", state: "failed" }]);
 		assert.equal(await there(folder.folder), true);
 
 		// Merged before that, it would stay open for what its person asks then.
@@ -711,7 +711,7 @@ describe("a thread sees to its own pull request", () => {
 		await pullsOf(tea, ([pull]) => pull?.stuck === true, "it given up");
 		assert.equal(await times(thread, "A check failed"), 3);
 		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
-		assert.equal(threads[0]!.pull?.stuck, true);
+		assert.equal(threads[0]!.pulls?.[0]?.stuck, true);
 		// Mended by someone: it starts again from there.
 		ghAnswers({ [folder.branch]: [pullNode("open", 12, { headRefOid: "c5" })] }, { details: { 12: {} } });
 		await dueNow(folder.branch);
@@ -812,11 +812,11 @@ describe("a thread sees to its own pull request", () => {
 		assert.equal(stopped, true);
 		await dueNow(folder.branch);
 		await eventually(async () => {
-			const kept = await world.t.host.root(
-				async (ctx) => (await ctx.get(FollowStore, {})).one({ session: thread }, ctx),
+			const { items } = await world.t.host.root(
+				async (ctx) => (await ctx.get(FollowStore, {})).follows.ofSessions.page({ sessions: [thread] }, 1, ctx),
 				context,
 			);
-			return kept?.waits === null && kept.looked !== "";
+			return items[0]?.waits === null && items[0].looked !== "";
 		}, "it looked at");
 		await waitsIn(tea, (count) => count === 0, "nothing waiting");
 	});

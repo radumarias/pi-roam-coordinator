@@ -4,6 +4,7 @@
 import { type Ctx, invalid, type PiRoamPrincipal, type Static, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { SUGGESTED_MAX, type Suggest, type Suggested } from "./contract.ts";
 import { workId } from "./queue-store.ts";
+import { mustKnow } from "./repository-store.ts";
 import { type Acting, asCoordinator, inWorkspace, taskOf } from "./threads.ts";
 
 /** Keeps `threads` as suggestions, for people to start or dismiss. */
@@ -16,6 +17,11 @@ export function suggest(
 	return asCoordinator(
 		acting,
 		async (_own, root) => {
+			await mustKnow(
+				acting,
+				threads.flatMap(({ repositories = [] }) => repositories),
+				root,
+			);
 			const tasks = threads.map(taskOf).map((task) => ({ id: workId(task.readOnly), ...task }));
 			if (!(await queue.suggest({ coordinator, tasks }, root)))
 				throw invalid(

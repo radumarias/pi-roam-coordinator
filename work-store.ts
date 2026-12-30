@@ -38,7 +38,9 @@ import { FIRST_WORK } from "./work.ts";
  * looked at, `deleted`: it is for good. `texts` is what the thread is still to hear, to be said once it can be where it
  * is `due`, else once there is more; `saying` how much of it is being said (0: none), `sent` how much it heard before, `took` the
  * name of the last it was given to hear, `news` what it is to know of its folder; `why`
- * the reason in state `kept` or `failed`, `at` when the state last changed.
+ * the reason in state `kept` or `failed`, `at` when the state last changed. `repository`: which of the workspace's list it
+ * is of (`repository-store.ts`; `""`: its own). A thread that works in several has a row of each: the others are `beside`
+ * the first (its id; `""`: it is the first), which alone hears what is said, and are made ready with it.
  */
 export const StoredFolder = obj({
 	id: str(),
@@ -67,6 +69,8 @@ export const StoredFolder = obj({
 	sent: int(),
 	took: str(),
 	at: EpochMs,
+	beside: str(),
+	repository: str(),
 });
 
 /** A thread's folder as stored (see `StoredFolder`). */
@@ -110,8 +114,16 @@ export const WorkStore = coordinatorPlugin.local("work", {
 	members: {
 		folders: queries(StoredFolder, {
 			one: One,
+			/** A thread's first. */
 			ofSession: obj({ session: str() }),
+			/** The first ones of some threads. */
 			of: obj({ sessions: arr(str()) }),
+			/** Those beside the first ones of some threads. */
+			besideOf: obj({ sessions: arr(str()) }),
+			/** All of a thread, the first before those beside it. */
+			allOf: obj({ session: str() }),
+			/** Those with `ids`. */
+			named: obj({ ids: arr(str()) }),
 			/** What its people see: all but the ones gone. */
 			shown: Of,
 			/** Those there is something to do about: all but the ones gone. */
@@ -119,8 +131,8 @@ export const WorkStore = coordinatorPlugin.local("work", {
 		}),
 		settings: queries(StoredWork, { one: Of }),
 		add: method(StoredFolder, nul()),
-		/** Its session was made. */
-		own: method(obj({ id: str(), session: str() }), nul()),
+		/** Their session was made. */
+		own: method(obj({ ids: arr(str()), session: str() }), nul()),
 		change: method(obj({ id: str(), ...FOLDER_CHANGES }), nul()),
 		/** Changes the state from the one seen, with what goes with it; `false` where it is another by now. */
 		move: method(obj({ id: str(), from: FolderState, to: FolderState, ...FOLDER_CHANGES }), bool()),
@@ -186,7 +198,12 @@ const FoldersV1 = coordinatorPlugin.table("work-folders", {
 });
 
 /** Version 2: the name of what it was given to hear last. */
-const Folders = evolveTable(FoldersV1, (table) => table.add("took", str({ default: "" })));
+const FoldersV2 = evolveTable(FoldersV1, (table) => table.add("took", str({ default: "" })));
+
+/** Version 3: a thread may work in several repositories. */
+const Folders = evolveTable(FoldersV2, (table) =>
+	table.add("beside", str({ default: "" })).add("repository", str({ default: "" })),
+);
 
 const Settings = coordinatorPlugin.table("work-settings", {
 	version: 1,
@@ -213,10 +230,23 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					one: ({ id }: { id: string }) => query(Folders).where((row) => eq(row.id, id)),
 					// Index `by_session`.
 					ofSession: ({ session }: { session: string }) =>
-						query(Folders).where((row) => and(eq(row.session, session), ne(row.session, ""))),
+						query(Folders).where((row) => and(eq(row.session, session), ne(row.session, ""), eq(row.beside, ""))),
 					// Index `by_session`.
 					of: ({ sessions }: { sessions: string[] }) =>
-						query(Folders).where((row) => inArray(row.session, sessions)),
+						query(Folders).where((row) => and(inArray(row.session, sessions), eq(row.beside, ""))),
+					// Index `by_session`.
+					besideOf: ({ sessions }: { sessions: string[] }) =>
+						query(Folders)
+							.where((row) => and(inArray(row.session, sessions), ne(row.beside, "")))
+							.orderBy((row) => row.id),
+					// Index `by_session`.
+					allOf: ({ session }: { session: string }) =>
+						query(Folders)
+							.where((row) => and(eq(row.session, session), ne(row.session, "")))
+							.orderBy((row) => row.beside)
+							.orderBy((row) => row.id),
+					// The key.
+					named: ({ ids }: { ids: string[] }) => query(Folders).where((row) => inArray(row.id, ids)),
 					// Index `by_coordinator`.
 					shown: ({ coordinator }: { coordinator: CoordinatorId }) =>
 						query(Folders)
@@ -243,9 +273,9 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(folders, row);
 					return null;
 				}, ctx),
-			own: ({ id, session }, ctx) =>
+			own: ({ ids, session }, ctx) =>
 				self.tx(async (tx) => {
-					tx.update(folders, { id }, { session });
+					for (const id of ids) tx.update(folders, { id }, { session });
 					return null;
 				}, ctx),
 			change: ({ id, ...changes }, ctx) =>
@@ -277,6 +307,8 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					const state = !due && row.state === "preparing" ? "ready" : row.state;
 					const news = count === 0 ? row.news : "";
 					tx.update(folders, { id }, { texts, due, news, saying: 0, sent: row.sent + count, state });
+					if (count > 0)
+						tx.updateWhere(folders, (one) => and(eq(one.session, row.session), eq(one.beside, id)), { news: "" });
 					return !due;
 				}, ctx),
 			callOff: ({ id }, ctx) =>

@@ -290,8 +290,8 @@ function OpenedThread({ workspace, held, session }: PanelProps & { readonly sess
 			<div className={styles.frame} data-coordinator-thread={session}>
 				<ErrorLine text={action.error} />
 				<Branch
-					folder={held.data.folders.rows.find((folder) => folder.session === session)}
-					pull={held.data.pulls.rows.find((pull) => pull.session === session)}
+					folders={held.data.folders.rows.filter((folder) => folder.session === session)}
+					pulls={held.data.pulls.rows.filter((pull) => pull.session === session)}
 				/>
 				{held.data.readOnly.includes(session) ? <ReadOnlyBar mark={mark} thread={session} /> : null}
 				<SessionFrame session={session} />

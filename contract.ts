@@ -100,6 +100,7 @@ export type FolderState = Static<typeof FolderState>;
 /**
  * A thread's own branch and folder: the thread as it was named (`session` `""` for one its reader can't open: archived
  * or deleted), what the branch began at, and `why` a folder was kept (`changed`, `commits`, or git's words) or failed.
+ * `repository`: what it is of, as its folder is called; `beside`: it is one more, beside the one the thread works in.
  */
 export const ThreadFolder = obj({
 	session: str(),
@@ -109,6 +110,8 @@ export const ThreadFolder = obj({
 	folder: str(),
 	state: FolderState,
 	why: str(),
+	repository: str(),
+	beside: bool(),
 });
 
 /** A thread's own branch and folder (see `ThreadFolder`). */
@@ -195,8 +198,10 @@ export const ThreadLook = obj({
 	branch: opt(str()),
 	/** It changes no files. */
 	readOnly: opt(bool()),
-	/** The pull request of that. */
-	pull: opt(obj({ number: int(), url: str(), state: PullState, stuck: opt(bool()) })),
+	/** Where it has one in several: what the repositories are called, the one it works in first. */
+	repositories: opt(arr(str())),
+	/** The pull requests of that. */
+	pulls: opt(arr(obj({ number: int(), url: str(), state: PullState, stuck: opt(bool()) }))),
 	resolved: bool(),
 	startedBy: oneOf("coordinator", "person"),
 	lastActivityAt: EpochMs,
@@ -223,6 +228,46 @@ export const TextFrom = { entry: int({ min: 1 }), from: opt(int({ min: 0 })) };
 /** A part of a message, and how many characters follow it. */
 export const EntryText = obj({ text: str(), more: int() });
 
+/** The most repositories a workspace names beside its own folder. */
+export const REPOSITORIES_MAX = 20;
+
+/** The most of them a thread works in. */
+export const REPOSITORIES_EACH = 10;
+
+/** What the repository the workspace's own folder is in is called among the others. */
+export const OWN_REPOSITORY = "own";
+
+/**
+ * What is known of a repository threads may work in: where people's copy of it is on which machine, what it is called,
+ * the branch theirs begin at there (`""`: the remote's default one) and the command that sets a new folder up (`""`: none).
+ */
+export const RepositoryFacts = {
+	id: str(),
+	machine: MachineId,
+	folder: str(),
+	name: str(),
+	base: str(),
+	setup: str(),
+};
+
+/** A repository threads may work in (see `RepositoryFacts`). */
+export const ProjectRepository = obj(RepositoryFacts);
+
+/** A repository threads may work in (see `ProjectRepository`). */
+export type ProjectRepository = Static<typeof ProjectRepository>;
+
+/** A repository to add: people's copy in `folder`, or a project to `clone`. */
+export const AddRepository = obj({ folder: opt(LocationInput), clone: opt(CloneInput) });
+
+/** A repository to add (see `AddRepository`). */
+export type AddRepository = Static<typeof AddRepository>;
+
+/** Changes to how threads work in a repository. */
+export const SetRepository = obj({ id: str(), base: opt(RefText), setup: opt(str({ max: SETUP_MAX })) });
+
+/** Changes to how threads work in a repository (see `SetRepository`). */
+export type SetRepository = Static<typeof SetRepository>;
+
 /** What a new thread is started with: its name, what to do, the person's own words and, when asked for, its model. */
 export const Brief = {
 	title: str({ min: 1, max: 200 }),
@@ -233,6 +278,8 @@ export const Brief = {
 	code: opt(bool()),
 	/** Whether it only reads: the tools that change files are refused to it, and it gets no branch. */
 	readOnly: opt(bool()),
+	/** The names of the repositories it works in, the main one first; left out: the workspace's own alone. */
+	repositories: opt(arr(str({ min: 1, max: 255 }), { max: REPOSITORIES_EACH })),
 };
 
 /** The most suggestions that wait for people at once. */
@@ -291,7 +338,7 @@ export const Schedule = obj(Scheduled);
 export type Schedule = Static<typeof Schedule>;
 
 /** A schedule whole: with what its threads are to do, and whether they only read. */
-export const ScheduleWhole = obj({ ...Scheduled, brief: str(), readOnly: bool() });
+export const ScheduleWhole = obj({ ...Scheduled, brief: str(), readOnly: bool(), repositories: arr(str()) });
 
 /** A schedule whole (see `ScheduleWhole`). */
 export type ScheduleWhole = Static<typeof ScheduleWhole>;
@@ -311,6 +358,7 @@ export const SetSchedule = obj({
 	model: opt(union([ModelChoice, nul()])),
 	code: Brief.code,
 	readOnly: Brief.readOnly,
+	repositories: Brief.repositories,
 });
 
 /** A schedule to set (see `SetSchedule`). */
@@ -368,7 +416,7 @@ export const ScheduleLook = obj(Looked);
 export type ScheduleLook = Static<typeof ScheduleLook>;
 
 /** A schedule as its agent reads it once it is set: whole. */
-export const ScheduleTold = obj({ ...Looked, brief: str(), readOnly: bool() });
+export const ScheduleTold = obj({ ...Looked, brief: str(), readOnly: bool(), repositories: arr(str()) });
 
 /** Work that waits for room: its id in the queue, how much is before it, and whether people paused all work. */
 export const Waits = obj({ id: str(), before: int(), paused: opt(bool()) });
@@ -598,11 +646,13 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		memory: arr(MemoryHead),
 		/** The files and folders people added, by when they did. */
 		files: arr(ProjectFile),
+		/** The repositories threads may work in beside the workspace's own, by when they were added. */
+		repositories: arr(ProjectRepository),
 		/** How threads work on code. */
 		work: union([WorkShown, nul()]),
 		/** The threads' own folders: those of threads the caller sees, and of ones archived since. */
 		folders: listOf(ThreadFolder),
-		/** The pull requests of threads the caller sees. */
+		/** The pull requests of threads the caller sees, one of each repository a thread works in. */
 		pulls: listOf(ThreadPull),
 		/**
 		 * What keeps GitHub's command `gh` from telling of the pull requests of threads the caller sees: `missing` or
@@ -656,6 +706,12 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		describeFile: method(DescribeFile, nul()),
 		/** Names a file to nobody any more; it stays where it is. */
 		dropFile: method(obj({ id: str() }), nul()),
+		/** Names a repository threads may work in; a person's to do, who may use its computer. */
+		addRepository: method(AddRepository, nul()),
+		/** Changes how threads work in one: that person's to do, too. */
+		setRepository: method(SetRepository, nul()),
+		/** Drops one from the list; it stays where it is, and threads that work in it go on. */
+		dropRepository: method(obj({ id: str() }), nul()),
 		/** Marks a thread resolved, or opens it again. */
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
 		/** Puts queued work before all others, or takes it out. */
@@ -732,6 +788,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"memory",
 				"recall",
 				"files",
+				"repositories",
 			],
 			atLeast: viewer,
 		},
@@ -781,6 +838,9 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"addFile",
 				"describeFile",
 				"dropFile",
+				"addRepository",
+				"setRepository",
+				"dropRepository",
 				"explore",
 				"settle",
 			],

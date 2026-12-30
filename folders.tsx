@@ -7,22 +7,35 @@ import type { ThreadFolder, ThreadPull } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { PullLink } from "./pull-link.tsx";
 
-/** A thread's branch, what it began at and its pull request; nothing for a thread without a branch. */
+/** A thread's branch, what it began at, its repositories where it has several, and its pull requests; nothing for one without a branch. */
 export function Branch({
-	folder,
-	pull,
+	folders,
+	pulls,
 }: {
-	readonly folder: ThreadFolder | undefined;
-	readonly pull: ThreadPull | undefined;
+	readonly folders: readonly ThreadFolder[];
+	readonly pulls: readonly ThreadPull[];
 }) {
 	const { t } = useMessages(messages);
+	const folder = folders.find(({ beside }) => !beside);
 	if (folder === undefined) return null;
+	const others = folders.filter(({ beside }) => beside);
 	const { branch, base, folder: path, state, why } = folder;
 	return (
-		<p className={styles.branch} data-coordinator-branch="" title={path}>
+		<p
+			className={styles.branch}
+			data-coordinator-branch=""
+			title={[path, ...others.map((one) => one.folder)].join("\n")}
+		>
 			<code>{branch}</code>
 			{base === "" ? null : <span>{t("branchFrom", base)}</span>}
-			{pull === undefined ? null : <PullLink pull={pull} />}
+			{others.length === 0 ? null : (
+				<span data-coordinator-in="">
+					{t("branchIn", [folder, ...others].map(({ repository }) => repository).join(", "))}
+				</span>
+			)}
+			{pulls.map((pull) => (
+				<PullLink isOneOfSeveral={pulls.length > 1} key={pull.url} pull={pull} />
+			))}
 			{state === "failed" ? <span>{t("folderFailed", why)}</span> : null}
 		</p>
 	);

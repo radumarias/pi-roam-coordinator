@@ -124,7 +124,7 @@ function start(coordinator: CoordinatorId) {
 			"Starts a thread: a session of its own in this workspace that works on `brief`, beside the others. `title` a " +
 			"short name people recognize the work by; `brief` what to do, what it needs to know and what the result should " +
 			"be (it sees none of this conversation); `words` the person's own words, unchanged, only when all of what they wrote is this one thread's; leave it out when you split a message; `model` only " +
-			"when a person asked for one (ids from pi__providers__model_provider__models); `readOnly: true` for one that only looks something up, checks or plans: it can't change files. Its report comes to you by " +
+			"when a person asked for one (ids from pi__providers__model_provider__models); `readOnly: true` for one that only looks something up, checks or plans: it can't change files; `repositories` the names of those it needs, where your list has any, the one it mostly works in first: left out, it works in the workspace's own alone. Its report comes to you by " +
 			"itself when its run ends, or, when it says that it needs nothing of you, with whatever wakes you next: so say in `brief` when you go on with its result. While as many threads work as the workspace allows, it waits in the queue and starts by itself: then the answer is `{ queued: { id, before } }`, `before` how much goes first, and `paused: true` in it when people paused all work. Else `{ thread, branch, shared }`: `branch` its own where it gets one, `shared` where it works in one folder with others.",
 		parameters: obj(Brief),
 		structuredOutputSchema: Started,
@@ -159,7 +159,7 @@ function reading(coordinator: CoordinatorId): readonly HarnessTool[] {
 			name: toolName("look"),
 			description:
 				"The workspace's threads as they stand, the last active first: `state` preparing (its folder is being made ready), working, asking (it waits for a person's answer), idle, failed or stopped, " +
-				"`line` where each says it stands, `branch` its own git branch, `readOnly` one that changes no files, `resolved` (`more`: how many older resolved ones aren't listed, `look({ all: true })` lists them, too), who started it (people start threads too); and `limit`, how " +
+				"`line` where each says it stands, `branch` its own git branch (of that name in each of `repositories`, where it works in several), `pulls` its pull requests, `readOnly` one that changes no files, `resolved` (`more`: how many older resolved ones aren't listed, `look({ all: true })` lists them, too), who started it (people start threads too); and `limit`, how " +
 				"many may work at once, with `working`, how many do; `queue` what waits for room, the next one first, `why` what keeps one from starting; `suggested` what you suggested and nobody decided on yet; `schedules` the threads that start by themselves, with when each does next. Sessions people made Private are not among them.",
 			parameters: Looking,
 			structuredOutputSchema: Threads,
@@ -295,18 +295,19 @@ function schedule(coordinator: CoordinatorId) {
 	return defineTool({
 		name: toolName("schedule"),
 		description:
-			`Has a thread start by itself at set times, however long this conversation rests: \`title\`, \`brief\`, \`model\`, \`readOnly\` and \`code\` as ${toolName("start")} takes them, each run a new thread that knows only that brief. ` +
+			`Has a thread start by itself at set times, however long this conversation rests: \`title\`, \`brief\`, \`model\`, \`readOnly\`, \`code\` and \`repositories\` as ${toolName("start")} takes them, each run a new thread that knows only that brief. ` +
 			'`when`: `{ every: "week", on: [1, 2, 3, 4, 5], at: "09:00" }` (1 Monday to 7 Sunday), `{ every: "month", day: 1, at: "09:00" }`, ' +
 			'`{ every: "hours", hours: 6 }` or `{ every: "once", date: "2027-01-31", at: "09:00" }`; `zone` the time zone people mean, like "Europe/Berlin", ' +
 			`this computer's when left out. With \`id\` (from ${toolName("look")}) it changes what you give of that one; \`on: false\` rests it, \`model: null\` takes a model back. At most ${SCHEDULES_MAX}. ` +
-			"Answers `{ id, title, when, next, brief, readOnly }`: tell people when it runs first, with the time zone. Its `id` alone changes nothing: " +
+			"Answers `{ id, title, when, next, brief, readOnly, repositories }`: tell people when it runs first, with the time zone. Its `id` alone changes nothing: " +
 			"read its `brief` that way before you write another, which takes the place of the whole.",
 		parameters: SetSchedule,
 		structuredOutputSchema: ScheduleTold,
 		scope: "main",
 		execute: async (args, _api, context) => {
 			const kept = await chord(async (ctx) => (await coordinating(coordinator, ctx)).schedule(args, ctx), context);
-			return answered({ ...lookOfSchedule(kept), brief: kept.brief, readOnly: kept.readOnly });
+			const { brief, readOnly, repositories } = kept;
+			return answered({ ...lookOfSchedule(kept), brief, readOnly, repositories });
 		},
 	});
 }

@@ -59,7 +59,7 @@ const schedulesOf = (tea: Tea, test: (all: readonly Schedule[]) => boolean, what
 const dueSince = (tea: Tea, id: string, at: number) =>
 	world.t.host.root(async (ctx) => {
 		const store = await ctx.get(QueueStore, {});
-		const work = { id: "run", title: "", text: "", line: "", model: null, code: false };
+		const work = { id: "run", title: "", text: "", line: "", model: null, code: false, repositories: [] };
 		await store.changeSchedule({ id, coordinator: tea.coordinator, changes: { next: epochOf(at) }, work }, ctx);
 	}, context);
 

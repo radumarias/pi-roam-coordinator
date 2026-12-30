@@ -175,6 +175,8 @@ function AddFiles({
 	const [picker, setPicker] = useState<Picking>();
 	const [isSending, setSending] = useState(false);
 	const input = useRef<HTMLInputElement>(null);
+	/** The computer Upload was pressed for. */
+	const sendTo = useRef<MachineId>(undefined);
 	// Who goes Back meanwhile wants no more of it: what arrived is on the list.
 	const left = useRef(new AbortController());
 	useEffect(() => {
@@ -199,8 +201,9 @@ function AddFiles({
 	};
 	/** Sends `file` to the coordinator's uploads on `machine` and adds it. */
 	const send = async (file: File, ctx: Context) => {
-		// The computer may be gone since the button was pressed.
-		if (machine === undefined || files === undefined) throw new Error(filesText("uploadFailed"));
+		// The computer may be gone since the button was pressed, and another in its place.
+		if (machine === undefined || files === undefined || machine !== sendTo.current)
+			throw new Error(filesText("uploadFailed"));
 		const { url, path } = await files.attach({ name: file.name }, ctx);
 		const answer = await fetch(url, { method: "PUT", body: file, signal: left.current.signal }).catch(
 			() => undefined,
@@ -276,7 +279,10 @@ function AddFiles({
 						disabled={isOff}
 						Icon={UploadFileIcon}
 						label={t(isSending ? "fileUploading" : "fileUpload")}
-						onChoose={() => input.current?.click()}
+						onChoose={() => {
+							sendTo.current = machine;
+							input.current?.click();
+						}}
 					/>
 				</RowList>
 				<input

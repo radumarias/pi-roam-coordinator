@@ -92,8 +92,10 @@ describe("the files people add", () => {
 	it("are there, and on a machine the one who adds them may use", async () => {
 		const tea = await coordinatorAnswering(world, ["Hi."]);
 		await assert.rejects(add(tea, { path: join(folder, "none.md") }), /not_found|no such|isn't there/i);
-		await writeFile(join(folder, "a\nb"), "");
-		await assert.rejects(add(tea, { path: join(folder, "a\nb") }), /name/);
+		for (const name of ["a\nb", "a\u2028b"]) {
+			await writeFile(join(folder, name), "");
+			await assert.rejects(add(tea, { path: join(folder, name) }), /line break/);
+		}
 		await assert.rejects(
 			coordinating(world, world.owner, tea, (ref, ctx) =>
 				// Cast: no machine at all.

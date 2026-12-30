@@ -884,7 +884,7 @@ describe("the app", () => {
 		await b.click("[data-coordinator-file-add]");
 		await b.wait(shown("[data-coordinator-file-adds]"));
 		await b.evaluate(
-			`(() => { const at = document.querySelector("[data-coordinator-file-upload]"); const picked = new DataTransfer(); picked.items.add(new File(["Blue ones."], "Our cups.txt")); picked.items.add(new File(["?"], "no\\\\name")); at.files = picked.files; at.dispatchEvent(new Event("change", { bubbles: true })); })()`,
+			`(() => { const at = document.querySelector("[data-coordinator-file-upload]"); at.click = () => {}; document.querySelector("[data-coordinator-file-adds=upload] button, button[data-coordinator-file-adds=upload]").click(); const picked = new DataTransfer(); picked.items.add(new File(["Blue ones."], "Our cups.txt")); picked.items.add(new File(["?"], "no\\\\name")); at.files = picked.files; at.dispatchEvent(new Event("change", { bubbles: true })); })()`,
 		);
 		// One that can't go there is named, and keeps none of the others.
 		await b.wait(`document.body.textContent.includes("no\\\\name:")`);

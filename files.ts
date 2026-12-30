@@ -45,7 +45,7 @@ export function addFile(acting: Acting, opened: WorkspaceId, file: AddFile, ctx:
 				});
 			const { path } = found.value;
 			// Each is one line of what the agents are told.
-			if (/\p{Cc}/u.test(path))
+			if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(path))
 				throw invalid("args", "coordinator: a file's name can't hold a line break", {
 					message: messages.message("fileName"),
 				});

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { epochOf } from "@earendil-works/pi-roam/v1";
 import type { When } from "../contract.ts";
+import { runTime } from "../messages.ts";
 import { isZone, nextRun, ownZone, runText, timeIn, whenText } from "../schedule.ts";
 
 const ZONE = "Europe/Bucharest";
@@ -92,4 +93,11 @@ it("says in words when it runs", () => {
 	assert.match(text, /every weekday at 09:00/);
 	assert.match(text, /nothing new and nothing to do[^.]*quiet/);
 	assert.match(text, /Never call it here where people should see/);
+});
+
+it("is shown to people by its zone's clocks, or by their own where their browser doesn't know that zone", () => {
+	const next = at("2026-12-31T07:00Z");
+	assert.match(runTime(next, ZONE, true), /09:00/);
+	const own = Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(next);
+	assert.ok(runTime(next, "Nowhere/Town", true).includes(own));
 });

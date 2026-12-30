@@ -113,8 +113,10 @@ export const SCHEDULE_MEMBERS = {
 		}),
 		bool(),
 	),
-	/** Whether a thread is one that a Coordinator's schedule began. */
+	/** Whether a thread is one that a Coordinator's schedule began, still at that run. */
 	isRun: method(obj({ thread: str(), coordinator: CoordinatorId }), bool()),
+	/** Its run ended with an answer: what it does from now on is no schedule's. */
+	endRun: method(obj({ thread: str() }), nul()),
 };
 
 /** The schedules; `last`: the id its last run had in the queue, `place`: when it was made among the others. */
@@ -132,7 +134,7 @@ const Schedules = coordinatorPlugin.table("schedule", {
 	indexes: { by_coordinator: ["coordinator", "place"], by_next: ["next"], by_last: ["last"] },
 });
 
-/** The threads schedules began: a row each, as one that runs once is gone by then. */
+/** The threads schedules began that are still at their run: a row each, as one that runs once is gone by then. */
 const Runs = coordinatorPlugin.table("schedule-run", {
 	version: 1,
 	columns: { thread: str(), coordinator: CoordinatorId },
@@ -249,6 +251,11 @@ export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, hears, dr
 					return goes;
 				}, ctx),
 			isRun: async ({ thread, coordinator }, ctx) => (await runs.get({ thread }, ctx))?.coordinator === coordinator,
+			endRun: ({ thread }, ctx) =>
+				self.tx(async (tx) => {
+					tx.delete(runs, { thread });
+					return null;
+				}, ctx),
 		} satisfies ScheduleMembers,
 		/** The run that waited as `last` for `coordinator` began `thread`. */
 		began: (tx: Tx, last: string, thread: string, coordinator: CoordinatorId) => {

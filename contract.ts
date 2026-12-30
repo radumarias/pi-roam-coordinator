@@ -400,6 +400,8 @@ export const Threads = obj({
 	working: int(),
 	paused: opt(bool()),
 	threads: arr(ThreadLook),
+	/** How many more there are, all resolved before those listed. */
+	more: opt(int()),
 	queue: arr(QueuedWork),
 	/** What it suggested and nobody decided on yet. */
 	suggested: opt(arr(Suggestion)),

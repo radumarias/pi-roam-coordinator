@@ -255,11 +255,11 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 				// First: it would be told loudly otherwise if this stopped in between.
 				const isQuiet = needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === "");
 				if (isQuiet) await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
-				const done =
-					isQuiet && row?.taken === UNKNOWN && !news.asking && (await isOver(known, session, root))
-						? { resolved: true }
-						: {};
-				await store.record({ coordinator, session, ...news, ...done }, root);
+				const queue = await root.get(QueueStore, {});
+				const isRun = run.outcome === "answered" && (await queue.isRun({ thread: session, coordinator }, root));
+				const done = isRun && isQuiet && !news.asking && (await onlyReads(known, session, root));
+				await store.record({ coordinator, session, ...news, ...(done ? { resolved: true } : {}) }, root);
+				if (isRun) await queue.endRun({ thread: session }, root);
 			});
 		}
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
@@ -277,17 +277,11 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 const needsNothing = ({ quiet, outcome }: Run) => quiet === true && outcome === "answered";
 
 /**
- * Whether a schedule's run is done with once it needs nothing: else one would be left each time, with nobody to look at it.
- * Only the run itself, not what its thread is told later, and only of a thread that only reads: another may have
- * changed something, and that people are to see.
+ * Whether a thread only reads. A schedule's run in one is done with once it needs nothing: else one would be left each
+ * time, with nobody to look at it. Another may have changed something, and that people are to see.
  */
-async function isOver({ coordinator }: Known, session: SessionId, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
-	const queue = await root.get(QueueStore, {});
-	return (
-		(await queue.isRun({ thread: session, coordinator }, root)) &&
-		(await readOnlyOf(coordinator, [session], root)).has(session)
-	);
-}
+const onlyReads = async ({ coordinator }: Known, session: SessionId, root: Ctx<PiRoamPrincipal>): Promise<boolean> =>
+	(await readOnlyOf(coordinator, [session], root)).has(session);
 
 /** The most questions kept of a thread until their end is seen. */
 const QUESTIONS_KEPT = 20;

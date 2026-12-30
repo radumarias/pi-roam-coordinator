@@ -248,6 +248,20 @@ describe("a schedule", () => {
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "it done with");
 	});
 
+	it("has done with a run that needs nothing also where a pause stopped it in between", async () => {
+		const sleeps = callAnswer("bash", { command: "sleep 60" });
+		const model = await modelAnswering(world, [sleeps, QUIET, "Fresh."]);
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, readOnly: true, when: DAILY });
+		await isDue(tea, id);
+		const names = await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
+		await saidIn(world, names.get("Leaves")!, (text) => text.includes("sleep 60"), "it at work");
+		await pauseAll(world, tea, true);
+		await pauseAll(world, tea, false);
+		const [note] = await notesOf(world, world.owner, tea, ([one]) => one?.line === "Fresh.", "its answer");
+		assert.equal(note!.resolved, true);
+	});
+
 	it("goes away after its one time, and rests while it is off", async () => {
 		const model = await modelAnswering(world, ["Fresh."]);
 		const tea = await coordinatorAnswering(world, ["Heard."]);

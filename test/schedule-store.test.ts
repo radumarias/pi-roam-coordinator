@@ -233,4 +233,10 @@ it("knows the threads that schedules began, also of one that ran once, until the
 	assert.equal(await isRun("t1"), true);
 	await store.forget({ thread: "t1" }, context);
 	assert.equal(await isRun("t1"), false);
+	await add("tea", 100);
+	await runs({ was: 100, next: 200, work: runId(false) });
+	await store.made({ id: (await queued()).at(-1)!.id, thread: "t3", folder: "" }, context);
+	assert.equal(await isRun("t3"), true);
+	await store.endRun({ thread: "t3" }, context);
+	assert.equal(await isRun("t3"), false);
 });

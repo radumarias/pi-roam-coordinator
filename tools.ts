@@ -153,7 +153,7 @@ function reading(coordinator: CoordinatorId): readonly HarnessTool[] {
 			name: toolName("look"),
 			description:
 				"The workspace's threads as they stand, the last active first: `state` preparing (its folder is being made ready), working, asking (it waits for a person's answer), idle, failed or stopped, " +
-				"`line` where each says it stands, `branch` its own git branch, `readOnly` one that changes no files, `resolved`, who started it (people start threads too); and `limit`, how " +
+				"`line` where each says it stands, `branch` its own git branch, `readOnly` one that changes no files, `resolved` (`more`: how many older resolved ones aren't listed), who started it (people start threads too); and `limit`, how " +
 				"many may work at once, with `working`, how many do; `queue` what waits for room, the next one first, `why` what keeps one from starting; `suggested` what you suggested and nobody decided on yet; `schedules` the threads that start by themselves, with when each does next. Sessions people made Private are not among them.",
 			parameters: obj({}),
 			structuredOutputSchema: Threads,

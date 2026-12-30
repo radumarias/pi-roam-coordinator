@@ -9,17 +9,16 @@ const weekday = (day: number) =>
 	formatTime(Date.UTC(2024, 0, day), { weekday: "short", timeZone: "UTC" });
 
 /** When a schedule runs, by the clocks of `zone`, which is named where it isn't the reader's own. */
-const runTime = (at: EpochMs, zone: string, isElsewhere: boolean) =>
-	formatTime(at, {
-		timeZone: zone,
-		weekday: "short",
-		day: "numeric",
-		month: "short",
-		hour: "2-digit",
-		minute: "2-digit",
-		hourCycle: "h23",
-		...(isElsewhere ? { timeZoneName: "short" } : {}),
-	});
+export function runTime(at: EpochMs, zone: string, isElsewhere: boolean): string {
+	const shown = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } as const;
+	const named = isElsewhere ? ({ timeZoneName: "short" } as const) : {};
+	try {
+		return formatTime(at, { ...shown, ...named, hourCycle: "h23", timeZone: zone });
+	} catch {
+		// A zone the server knows and this browser doesn't: by the reader's own clocks, which it says.
+		return formatTime(at, { ...shown, hourCycle: "h23", timeZoneName: "short" });
+	}
+}
 
 export const messages = coordinatorPlugin.messages({
 	en: {

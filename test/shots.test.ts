@@ -370,7 +370,7 @@ describe("the app", () => {
 		await b.settled("[data-coordinator-overview]");
 		await shot(b, "64-paused");
 		// Once all is stopped.
-		await b.wait(shown('[data-coordinator-resume]:not([aria-busy="true"])'));
+		await b.wait(shown('[data-coordinator-group="idle"]'));
 		await b.click("[data-coordinator-resume]");
 		await b.wait(shown("[data-coordinator-pause]"));
 		await saidIn(world, thread!, (text) => text.includes("Went on."), "it going on");

@@ -27,7 +27,11 @@ export function serveAtWork(host: FacetHost<PiRoamPrincipal>): void {
 						// Cast: an input the harness placed is a user message's parts, the sender block first (`inputDraft`).
 						const parts = saidParts(item.content as readonly { type: string; text?: string }[], item.entry);
 						const said = parts.map(({ text = "" }) => text).join("\n\n");
-						return [author.session === by ? said : `${author.name}, another agent, told you: ${said}`];
+						return [
+							author.session === by
+								? said
+								: `${author.name}, another agent (session ${author.session}), told you: ${said}`,
+						];
 					});
 					return { conversations: all.filter((_one, at) => runs[at] !== undefined), unheard };
 				},

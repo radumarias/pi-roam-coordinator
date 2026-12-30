@@ -21,6 +21,8 @@ export function PauseBar({
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction(configure);
+	// Its own: a thread that is slow to stop keeps nobody from having the others go on.
+	const resuming = useAction(configure);
 	const pause = () => void action.run((ctx) => configure!.setPaused({ paused: true }, ctx));
 	if (!paused)
 		return configure === undefined ? null : (
@@ -58,15 +60,15 @@ export function PauseBar({
 						<Button
 							data-coordinator-resume=""
 							density="compact"
-							onClick={() => void action.run((ctx) => configure.setPaused({ paused: false }, ctx))}
-							pending={action.pending}
+							onClick={() => void resuming.run((ctx) => configure.setPaused({ paused: false }, ctx))}
+							pending={resuming.pending}
 						>
 							{t("resume")}
 						</Button>
 					</Notice.Actions>
 				)}
 			</Notice.Root>
-			<ErrorLine text={action.error} />
+			<ErrorLine text={resuming.error ?? action.error} />
 		</div>
 	);
 }

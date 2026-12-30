@@ -1,7 +1,8 @@
 // What the coordinator may do itself: answer, and read files for that. What people say to it goes into one conversation,
 // so work done there blocks them all. Being told so isn't enough for every model: as any agent, it is offered the tools
 // that run commands and change files. Those are refused to it, with the tool to call instead. A subagent of its may run
-// commands, to look something up; what those change is not looked at.
+// commands, to look something up; what those change is not looked at. Nor is it in a thread that only reads (`onlyReads`),
+// which is refused the tools that change files: that prevents mistakes, and is no wall.
 
 import { agentTool } from "@earendil-works/pi-roam/v1";
 import { toolName } from "./tool-names.ts";
@@ -19,6 +20,13 @@ const HAND_ON_COMMAND =
 	"already on it. Only to look something up? A subagent of yours may, or a thread with `code: false`.";
 const NOT_HERE =
 	"You help a coordinator, which changes no files, and neither do you. Nothing was done. Answer that a thread must do it.";
+
+const ONLY_READS =
+	"This thread only reads: it changes no files. Nothing was done, and don't do it with a command instead. Say in your answer what " +
+	"should be changed. A person may let this thread change files, with the button above it.";
+
+/** Why no agent of a thread that only reads may call tool `name`; `undefined` where it may. */
+export const onlyReads = (name: string): string | undefined => (CHANGING.includes(name) ? ONLY_READS : undefined);
 
 /** Why the coordinator's agent, or a subagent of its, may not call tool `name`; `undefined` where it may. */
 export function heldBack(name: string, isMain: boolean): string | undefined {

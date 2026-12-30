@@ -14,23 +14,32 @@ import {
 	type Host,
 	invalid,
 	NO_TIME,
+	type obj,
 	type PiRoamPrincipal,
 	type Reference,
 	type SessionId,
 	type Static,
 	sessionOf,
 } from "@earendil-works/pi-roam/v1";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { giveModel, modelFor } from "./beginning.ts";
-import type { Started, ThreadLook, Threads, Told } from "./contract.ts";
+import {
+	type Brief,
+	type CoordinatorId,
+	type Started,
+	SUGGESTED_MAX,
+	type ThreadLook,
+	type Threads,
+	type Told,
+} from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredPull } from "./pull-store.ts";
 import type { StoredQueued, Task } from "./queue-store.ts";
-import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, wait, waiting } from "./room.ts";
+import { ReadOnlyStore } from "./read-only-store.ts";
+import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, type Waiting, wait, waiting } from "./room.ts";
 import {
 	followsOf,
 	isHome,
@@ -39,11 +48,13 @@ import {
 	ownOf,
 	placed,
 	pullsOf,
+	readOnlyOf,
 	rowsOf,
 	type Standing,
 	sessionsAt,
 	standing,
 } from "./standing.ts";
+import { SuggestStore } from "./suggest-store.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
 import { besideOwn, folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
@@ -57,7 +68,7 @@ export type Acting = Known &
 	};
 
 /** Runs `act` as the server for the coordinator's own session, in its workspace; refused for any other caller. */
-function asCoordinator<T>(
+export function asCoordinator<T>(
 	acting: Acting,
 	act: (own: Own, root: Ctx<PiRoamPrincipal>) => Promise<T>,
 	ctx: Ctx<PiRoamPrincipal>,
@@ -78,23 +89,35 @@ function inTurn<T>(
 	return giving(acting, () => asCoordinator(acting, act, ctx));
 }
 
+/** A new thread to be, as the coordinator's agent describes it: one that only reads changes no code. */
+export function taskOf({
+	title,
+	brief,
+	words,
+	model,
+	code = true,
+	readOnly = false,
+}: Static<ReturnType<typeof obj<typeof Brief>>>) {
+	return {
+		title,
+		text: briefText(brief, words),
+		line: lineOf(brief),
+		model: model ?? null,
+		code: code && !readOnly,
+		readOnly,
+	};
+}
+
 /** Starts a thread (see `CoordinatorKind.start`), or has it wait where there is no room. */
 export function start(
 	acting: Acting,
-	args: {
-		readonly title: string;
-		readonly brief: string;
-		readonly words?: string;
-		readonly model?: ModelChoice;
-		readonly code?: boolean;
-	},
+	args: Parameters<typeof taskOf>[0],
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<Static<typeof Started>> {
 	return inTurn(
 		acting,
 		async (own, root) => {
-			const { title, brief, words, model = null, code = true } = args;
-			const task = { title, text: briefText(brief, words), line: lineOf(brief), model, code };
+			const task = taskOf(args);
 			const found = await standing(acting, own, root);
 			if (!mayBegin(own, found, await waiting(acting, found, root))) return wait(acting, "", task, found, root);
 			const { thread, folder, branch, shared } = await make(acting, own, task, undefined, root);
@@ -137,7 +160,7 @@ function mayBegin(own: Own, found: Standing, waits: readonly StoredQueued[]): bo
 export async function make(
 	acting: Acting,
 	own: Own,
-	{ title, model, code }: Pick<Task, "title" | "model" | "code">,
+	{ title, model, code, readOnly = false }: Pick<Waiting, "title" | "model" | "code" | "readOnly">,
 	made: ((thread: SessionId, folder: string, root: Ctx<PiRoamPrincipal>) => Promise<unknown>) | undefined,
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<{
@@ -170,6 +193,7 @@ export async function make(
 	// Whoever asked may be gone by now: a thread that is there is known.
 	await acting.host().root(async (kept) => {
 		if (folder !== "") await (await kept.get(WorkStore, {})).own({ id: folder, session: thread }, kept);
+		if (readOnly) await setReads(acting.coordinator, thread, true, kept);
 		await made?.(thread, folder, kept);
 	}, BACKGROUND_CONTEXT);
 	return { thread, folder, shared, ...(plan === undefined ? {} : { branch: plan.branch }) };
@@ -393,7 +417,11 @@ export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<
 			const found = await standing(acting, own, root);
 			const { threads, rows, folders, working } = found;
 			const sessions = threads.map(({ session }) => session);
-			const [pulls, follows] = await Promise.all([pullsOf(sessions, root), followsOf(sessions, root)]);
+			const [pulls, follows, readOnly] = await Promise.all([
+				pullsOf(sessions, root),
+				followsOf(sessions, root),
+				readOnlyOf(acting.coordinator, root),
+			]);
 			const looks = threads
 				.map(({ session, name, summary, touchedAt }): ThreadLook => {
 					const row = rows.get(session);
@@ -408,6 +436,7 @@ export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<
 						state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
 						line: row?.line ?? "",
 						...(folder === undefined ? {} : { branch: folder.on }),
+						...(readOnly.has(session) ? { readOnly: true } : {}),
 						...(pull === undefined ? {} : { pull: lookOf(pull, follows.get(session)) }),
 						resolved: row?.resolved ?? false,
 						startedBy: row?.started === true ? "coordinator" : "person",
@@ -418,7 +447,13 @@ export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<
 			const names = new Map<string, string>(threads.map(({ session, name }) => [session, name]));
 			const queue = shownQueue(await waiting(acting, found, root), names);
 			const paused = found.isPaused ? { paused: true } : {};
-			return { limit: own.limit, working: working.size, ...paused, threads: looks, queue };
+			const { items } = await (await root.get(SuggestStore, {})).items.of.page(
+				{ coordinator: acting.coordinator },
+				SUGGESTED_MAX,
+				root,
+			);
+			const suggested = items.length === 0 ? {} : { suggested: [...items] };
+			return { limit: own.limit, working: working.size, ...paused, threads: looks, queue, ...suggested };
 		},
 		ctx,
 	);
@@ -463,11 +498,39 @@ export function resolve(
 			if (caller.session !== own.session)
 				throw forbidden("coordinator: only the workspace's coordinator resolves threads");
 			await threadAt(own, thread, root);
-		} else if (thread === own.session || (await placed(thread, root))?.parent !== own.place) throw notThread(thread);
+		} else await isBelow(own, thread, root);
 		// Done with, it isn't woken by what waited for it.
 		if (resolved) await unqueue(acting, thread, false, root);
 		return marked(acting, own, { thread, resolved }, root);
 	}, ctx);
+}
+
+/** Refuses a session that isn't right below the workspace, or is the coordinator's own; one Private is its people's. */
+async function isBelow(own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<void> {
+	if (thread === own.session || (await placed(thread, root))?.parent !== own.place) throw notThread(thread);
+}
+
+/** Has a thread only read, or change files again: a person's to do, of any thread they see, and no agent's. */
+export function setReadOnly(
+	acting: Acting,
+	{ thread, readOnly }: { readonly thread: SessionId; readonly readOnly: boolean },
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<null> {
+	return acting.host().root(async (root) => {
+		if (acting.caller.kind === "agent") throw forbidden("coordinator: people say whether a thread may change files");
+		await isBelow(await ownOf(acting, root), thread, root);
+		return setReads(acting.coordinator, thread, readOnly, root);
+	}, ctx);
+}
+
+/** Keeps whether `thread` only reads. */
+async function setReads(
+	coordinator: CoordinatorId,
+	thread: SessionId,
+	readOnly: boolean,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<null> {
+	return (await root.get(ReadOnlyStore, {})).set({ coordinator, id: thread, readOnly }, root);
 }
 
 /** Keeps whether `thread` is resolved, whoever says so. */

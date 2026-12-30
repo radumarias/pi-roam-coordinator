@@ -51,6 +51,7 @@ import {
 	FIRST_LIMIT,
 	MEMORY_MAX,
 	Results,
+	SUGGESTED_MAX,
 	type ThreadNote,
 	type ThreadPull,
 } from "./contract.ts";
@@ -68,11 +69,14 @@ import { servePulls } from "./pulls.ts";
 import { arrange, serveQueue } from "./queue.ts";
 import { QueueStore, serveQueueStore } from "./queue-store.ts";
 import { QuietStore, serveQuietStore } from "./quiet-store.ts";
+import { ReadOnlyStore, serveReadOnlyStore } from "./read-only-store.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
 import { QUEUE_MAX, shownQueue } from "./room.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
-import { answers, look, note, read, resolve, send, start, stop, tell } from "./threads.ts";
+import { decide, suggest } from "./suggest.ts";
+import { SuggestStore, serveSuggestStore } from "./suggest-store.ts";
+import { answers, look, note, read, resolve, send, setReadOnly, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
 import { serveWorkStore, WorkStore } from "./work-store.ts";
 import { askSoon, ready, serveWork, setWork, shownFolders, shownWork } from "./worktrees.ts";
@@ -106,6 +110,8 @@ export default defineFacet((host, self) => {
 	serveQuietStore(host);
 	serveMemoryStore(host);
 	servePauseStore(host);
+	serveSuggestStore(host);
+	serveReadOnlyStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -115,6 +121,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(PullStore, {})).forget({ session }, ctx);
 		await (await ctx.get(FollowStore, {})).forget({ session }, ctx);
 		await (await ctx.get(QuietStore, {})).forget({ session }, ctx);
+		await (await ctx.get(ReadOnlyStore, {})).forget({ id: session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -179,6 +186,8 @@ export default defineFacet((host, self) => {
 			const followStore = self.get(FollowStore, {});
 			const memory = self.get(MemoryStore, {});
 			const pauses = self.get(PauseStore, {});
+			const suggestions = self.get(SuggestStore, {});
+			const readers = self.get(ReadOnlyStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -311,6 +320,17 @@ export default defineFacet((host, self) => {
 						return { rows: own === null ? [] : shownQueue(rows, names), moreAfter };
 					});
 				},
+				suggested: () => {
+					const kept = self.liveQuery(suggestions.items.of, { coordinator }, { first: SUGGESTED_MAX });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
+				},
+				readOnly: () => {
+					const kept = self.liveQuery(readers.marks.of, { coordinator }, { first: FOLDERS_MAX });
+					// Plain, so a worker has it at hand; the id of a session the caller doesn't see says nothing of it.
+					return self.derive([theRow(), kept], ([own, { rows }]) =>
+						own === null ? [] : rows.map(({ id }) => id),
+					);
+				},
 				paused: () => {
 					const kept = self.liveQuery(pauses.pauses.of, { coordinator }, { first: 1 });
 					return self.derive([theRow(), kept], ([own, { rows }]) => own !== null && rows.length > 0);
@@ -327,6 +347,11 @@ export default defineFacet((host, self) => {
 				remember: (args, ctx) => remember(acting, args, ctx),
 				forget: (args, ctx) => forget(acting, args, ctx),
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
+				suggest: (args, ctx) => suggest({ ...acting, suggestions }, args, ctx),
+				decide: (args, ctx) => decide({ ...acting, suggestions }, workspace, args, ctx),
+				setReadOnly: (args, ctx) => setReadOnly(acting, args, ctx),
+				mayWrite: async (_args, ctx) =>
+					caller.kind !== "agent" || !(await readers.has({ id: caller.session }, ctx)),
 				setWork: (changes, ctx) =>
 					host().root(
 						async (root) => setWork({ coordinator, work, caller }, await ownOf(known, root), changes, root),
@@ -394,6 +419,8 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(QuietStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(MemoryStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(PauseStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(SuggestStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(ReadOnlyStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

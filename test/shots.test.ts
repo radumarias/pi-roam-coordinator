@@ -545,6 +545,54 @@ describe("the app", () => {
 		await shot(b, "60-quiet-report");
 	});
 
+	it(
+		"lists what the coordinator suggests, to start or dismiss, and has a thread that only reads write",
+		BROWSER,
+		async () => {
+			const world = await opened(DESKTOP);
+			const model = await modelAnswering(world, ["Looked.", "Looked.", "Looked."]);
+			const tea = await coordinatorAnswering(world, ["Here are four.", "Heard.", "Heard.", "Heard."]);
+			const names = [
+				"Compare the shop prices",
+				"Write the green tea note",
+				"Pick a font",
+				"Write the black tea note",
+			];
+			const { suggested } = await coordinatingAs(world, tea, (ref, ctx) => {
+				const threads = names.map((title, at) => ({
+					title,
+					brief: `${title} for the shop`,
+					model,
+					readOnly: at === 0,
+				}));
+				return ref.suggest({ threads }, ctx);
+			});
+			const b = page.browser;
+			await page.open(`/at/w/${tea.place}`);
+			const left = (count: number) =>
+				b.wait(`document.querySelectorAll("[data-coordinator-suggested]").length === ${count}`);
+			await left(4);
+			await b.settled("[data-coordinator-suggestions]");
+			await shot(b, "66-suggested");
+			await b.click(`[aria-label="Dismiss: Pick a font"]`);
+			await left(3);
+			await b.click(`[data-coordinator-suggest-start="${suggested[0]!.id}"]`);
+			await left(2);
+			await b.click("[data-coordinator-suggest-all]");
+			await left(0);
+			const threads = await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 4, "the threads");
+			const looks = threads.get(names[0]!)!;
+			await b.wait(shown(`[data-coordinator-thread-row="${looks}"] [data-coordinator-only-reads]`));
+			await shot(b, "67-only-reads");
+			await b.click(`[data-coordinator-thread-row="${looks}"] a`);
+			await b.wait(shown("[data-coordinator-may-write]"));
+			await b.settled("[data-composer]");
+			await shot(b, "68-only-reads-thread");
+			await b.click("[data-coordinator-may-write]");
+			await b.wait(`document.querySelector("[data-coordinator-may-write]") === null`);
+		},
+	);
+
 	it("lists what waits for room, and has who may put it first or take it out", BROWSER, async () => {
 		const world = await opened(DESKTOP);
 		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 240" })]);

@@ -72,6 +72,12 @@ threads.
   so may the coordinator. What waits for a thread is given once that is done with what it does, also for a person, and
   goes with it when it is stopped by the coordinator or marked resolved. What can't start though there is room stays in
   the list with why, holds up nothing behind it and is tried again, less often each time; the coordinator is told once.
+- **Suggested:** ask the coordinator to propose first, or tell it a big goal, and it lists the threads it would start
+  above the others instead of starting them. Who may resolve threads starts one or all, or dismisses them there, or says
+  so in the chat. What was started goes through the queue. At most 20 wait at once.
+- **Threads that only read:** one the coordinator starts to look something up, check or plan is marked **Only reads**: the tools that
+  change files are refused there, also to its subagents, and it gets no branch. **Let it change files** above the
+  thread ends that. It may still run commands, and those can change files: this prevents mistakes, it is no wall.
 - **Instructions** are what every session here is told, such as how you want code written and checked. They are Roam's own
   Instructions at this place; the Coordinator's settings show them, so you needn't look for them. Those of the places
   above count as well.
@@ -160,7 +166,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 | Role | May |
 | --- | --- |
 | Viewer | read the chat, the threads and the list |
-| Participant | also write in the chat and the threads, answer questions, resolve threads, change the queue |
+| Participant | also write in the chat and the threads, answer questions, resolve threads, change the queue, start or dismiss what is suggested, let a thread change files |
 | Editor | also change the goal, the limit and how threads work on code, pause all work, start threads, change models and machines |
 
 - **Waiting for you** is each person's own: the questions they may answer. Someone who joins after a question was asked
@@ -201,7 +207,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 
 `radumarias__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
 session; a place's **Project coordinator tools** switch it off for the agents there. A coordinator's own session has
-`start`, `tell`, `look`, `answers`, `read`, `message`, `stop`, `queue` and `resolve` in `radumarias__coordinator__coordinator`, a
+`start`, `tell`, `look`, `answers`, `read`, `message`, `stop`, `queue`, `suggest`, `decide` and `resolve` in `radumarias__coordinator__coordinator`, a
 thread has `note`; `api("radumarias__coordinator__coordinator")` describes them.
 
 ## Develop

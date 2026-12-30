@@ -188,6 +188,8 @@ export const ThreadLook = obj({
 	line: str(),
 	/** Its own branch, where it has one. */
 	branch: opt(str()),
+	/** It changes no files. */
+	readOnly: opt(bool()),
 	/** The pull request of that. */
 	pull: opt(obj({ number: int(), url: str(), state: PullState, stuck: opt(bool()) })),
 	resolved: bool(),
@@ -224,7 +226,27 @@ export const Brief = {
 	model: opt(ModelChoice),
 	/** Whether it changes code: then it gets a branch and a folder of its own where the workspace's is a repository. */
 	code: opt(bool()),
+	/** Whether it only reads: the tools that change files are refused to it, and it gets no branch. */
+	readOnly: opt(bool()),
 };
+
+/** The most suggestions that wait for people at once. */
+export const SUGGESTED_MAX = 20;
+
+/** New threads to suggest. */
+export const Suggest = obj({ threads: arr(obj(Brief), { min: 1, max: SUGGESTED_MAX }) });
+
+/** What was suggested, by the ids to start or dismiss it with. */
+export const Suggested = obj({ suggested: arr(obj({ id: str(), title: str() })) });
+
+/** A new thread the coordinator suggests: its title and what it is to do, in a line. */
+export const Suggestion = obj({ id: str(), title: str(), line: str(), readOnly: bool() });
+
+/** A new thread the coordinator suggests (see `Suggestion`). */
+export type Suggestion = Static<typeof Suggestion>;
+
+/** What becomes of suggestions. */
+export const Decide = { ids: arr(str(), { min: 1, max: SUGGESTED_MAX }), to: oneOf("start", "dismiss") };
 
 /** Work that waits for room: its id in the queue, how much is before it, and whether people paused all work. */
 export const Waits = obj({ id: str(), before: int(), paused: opt(bool()) });
@@ -305,6 +327,8 @@ export const Threads = obj({
 	paused: opt(bool()),
 	threads: arr(ThreadLook),
 	queue: arr(QueuedWork),
+	/** What it suggested and nobody decided on yet. */
+	suggested: opt(arr(Suggestion)),
 });
 
 /** What a report is of: a run and how it ended, or (`missed`) something that happened unseen. */
@@ -350,6 +374,10 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		gh: whileFollowed(str()),
 		/** What waits for room. */
 		queue: listOf(QueuedWork),
+		/** What the coordinator suggests to start. */
+		suggested: arr(Suggestion),
+		/** The threads that only read. */
+		readOnly: arr(str()),
 	},
 	methods: {
 		setGoal: method(obj({ goal: Goal }), nul()),
@@ -377,6 +405,14 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
 		/** Puts queued work before all others, or takes it out. */
 		arrange: method(obj(Arrange), nul()),
+		/** Suggests threads, which people start or dismiss. */
+		suggest: method(Suggest, Suggested),
+		/** Starts or dismisses what was suggested. */
+		decide: method(obj(Decide), nul()),
+		/** Has a thread only read, or change files again: a person's to do. */
+		setReadOnly: method(obj({ thread: SessionId, readOnly: bool() }), nul()),
+		/** Whether the calling session may change files. */
+		mayWrite: method(obj({}), bool()),
 		/** Starts a thread: a new session in the workspace with `brief` as its first input, `words` the person's own. */
 		start: method(obj(Brief), Started),
 		/** Gives a thread more to do or to know; `steer`: into the run under way. */
@@ -414,23 +450,29 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"folders",
 				"pulls",
 				"queue",
+				"suggested",
+				"readOnly",
 				"paused",
 				"memory",
 				"recall",
 			],
 			atLeast: viewer,
 		},
-		mark: { label: messages.message("tickMark"), gives: ["read", "setResolved", "arrange"], atLeast: participant },
+		mark: {
+			label: messages.message("tickMark"),
+			gives: ["read", "setResolved", "arrange", "decide", "setReadOnly"],
+			atLeast: participant,
+		},
 		coordinate: {
 			label: messages.message("tickCoordinate"),
 			for: "agents",
-			gives: ["mark", "start", "tell", "stop", "look", "answers", "messages", "message"],
+			gives: ["mark", "start", "suggest", "tell", "stop", "look", "answers", "messages", "message"],
 			atLeast: participant,
 		},
 		report: {
 			label: messages.message("tickReport"),
 			for: "agents",
-			gives: ["read", "note", "ready", "ended", "remember", "forget"],
+			gives: ["read", "note", "ready", "mayWrite", "ended", "remember", "forget"],
 			atLeast: participant,
 		},
 		configure: {

@@ -39,7 +39,7 @@ import { serveAtWork } from "./at-work.ts";
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
 import { serveOwnChat } from "./own-chat.ts";
-import { heldBack } from "./own-work.ts";
+import { heldBack, onlyReads } from "./own-work.ts";
 import { coordinatorText, memoryText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
@@ -106,7 +106,7 @@ export default defineFacet((host, self) => {
 			: partOf(
 					held,
 					objects,
-					[asked, readying(held, objects, folder)],
+					[asked, writing(held), readying(held, objects, folder)],
 					ending(held, objects, questions, turns, folder),
 				);
 	});
@@ -145,7 +145,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 			return {
 				again,
 				description:
-					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room. And its notes: read, keep, drop one.",
+					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room, suggest some for people to start. And its notes: read, keep, drop one.",
 				tools: [...coordinatorTools(held.thing), ...memoryTools(held.thing)],
 				prompt: [sectionOf(held, objects), remembered(held, objects)],
 				hooks: [handingOn(objects), ending],
@@ -193,6 +193,7 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 					return threadText({
 						goal,
 						isBeside: isMadeFor(read.session.value, objects.agent.location.value?.folder),
+						readOnly: read.readOnly.value?.includes(sessionOf(objects.here.info.value.workspace)) === true,
 					});
 			}
 		},
@@ -238,6 +239,26 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 				return { block: `${news}\n\nNothing was run yet: call it again.` };
 			} catch (error) {
 				folder.delete(conversation);
+				if (isChordError(error, "forbidden")) return undefined;
+				throw error;
+			}
+		},
+	});
+}
+
+/** Refuses the tools that change files in a thread that only reads, to its subagents too; asked at each such call. */
+function writing(held: HeldCoordinator): Hook {
+	return hook(ToolTask, {
+		beforeTool: async ({ name }, _api, context) => {
+			const why = onlyReads(name);
+			if (why === undefined) return undefined;
+			try {
+				const mayWrite = await chord(
+					async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).mayWrite({}, ctx),
+					context,
+				);
+				return mayWrite ? undefined : { block: why };
+			} catch (error) {
 				if (isChordError(error, "forbidden")) return undefined;
 				throw error;
 			}

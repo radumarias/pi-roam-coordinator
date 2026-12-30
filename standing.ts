@@ -22,6 +22,7 @@ import type { CoordinatorId } from "./contract.ts";
 import { FollowStore } from "./follow-store.ts";
 import { PauseStore } from "./pause-store.ts";
 import { PullStore } from "./pull-store.ts";
+import { ReadOnlyStore } from "./read-only-store.ts";
 import type { CoordinatorStore, NotedThread, StoredCoordinator } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { WorkStore } from "./work-store.ts";
@@ -129,6 +130,15 @@ export async function pullsOf(sessions: readonly SessionId[], root: Ctx<PiRoamPr
 export async function followsOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
 	const { follows } = await root.get(FollowStore, {});
 	return bySession(sessions, (some) => follows.ofSessions.page({ sessions: some }, ROWS, root));
+}
+
+/** How many threads that only read one look asks for. */
+const READ_ONLY_MAX = 1_000;
+
+/** The threads of `coordinator` that only read, with what is to become one. */
+export async function readOnlyOf(coordinator: CoordinatorId, root: Ctx<PiRoamPrincipal>): Promise<ReadonlySet<string>> {
+	const { marks } = await root.get(ReadOnlyStore, {});
+	return new Set((await marks.of.page({ coordinator }, READ_ONLY_MAX, root)).items.map(({ id }) => id));
 }
 
 /** Whether all work of `coordinator` is paused. */

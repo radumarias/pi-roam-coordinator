@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { heldBack } from "../own-work.ts";
+import { heldBack, onlyReads } from "../own-work.ts";
 import { coordinatorText, threadText } from "../prompts.ts";
 import { toolName } from "../tool-names.ts";
 
@@ -20,6 +20,22 @@ it("may have a subagent look something up, which changes no files either", () =>
 	for (const name of ["bash", "read", "reply"]) assert.equal(heldBack(name, false), undefined, name);
 });
 
+it("leaves files alone in a thread that only reads, which may run commands", () => {
+	for (const name of ["write", "edit"]) assert.match(onlyReads(name)!, /only reads/, name);
+	for (const name of ["bash", "read", "codemode", toolName("note")]) assert.equal(onlyReads(name), undefined, name);
+	const facts = { goal: "", isBeside: true };
+	assert.match(threadText({ ...facts, readOnly: true }), /only reads/);
+	assert.doesNotMatch(threadText({ ...facts, readOnly: true }), /worktree|subfolder/);
+	assert.doesNotMatch(threadText({ ...facts, readOnly: false }), /only reads/);
+});
+
+it("suggests first where people want that, and leaves it to them to start it", () => {
+	const text = coordinatorText({ goal: "" });
+	assert.match(text, new RegExp(toolName("suggest")));
+	assert.match(text, new RegExp(`${toolName("decide")}[^.]*only`));
+	assert.match(text, /`readOnly: true`/);
+});
+
 it("is told first of all that threads do the work, and shown how one is started", () => {
 	const [first] = coordinatorText({ goal: "" }).split("\n\n");
 	assert.match(first!, /never do the work yourself/i);
@@ -29,6 +45,6 @@ it("is told first of all that threads do the work, and shown how one is started"
 });
 
 it("tells a thread in the folder made for the coordinator to keep its files apart, and no other", () => {
-	assert.match(threadText({ goal: "", isBeside: true }), /in a subfolder/);
-	assert.doesNotMatch(threadText({ goal: "", isBeside: false }), /subfolder/);
+	assert.match(threadText({ goal: "", isBeside: true, readOnly: false }), /in a subfolder/);
+	assert.doesNotMatch(threadText({ goal: "", isBeside: false, readOnly: false }), /subfolder/);
 });

@@ -396,6 +396,11 @@ async function idleOne(tea: Tea, name: string, model: ModelChoice): Promise<Sess
 	const session = await newSession(world, tea.place, name, { model });
 	await say(world, session, "Hi");
 	await saidIn(world, session, (text) => text.includes("Hello."), "its answer");
+	// Its answer is there a moment before it is shown at rest: until then it takes up room.
+	await eventually(async () => {
+		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+		return threads.find(({ thread }) => thread === session)?.state === "idle";
+	}, "it at rest");
 	return session;
 }
 

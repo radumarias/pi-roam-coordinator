@@ -31,6 +31,7 @@ import { useConversationLocation, useNearestDefaults } from "@earendil-works/pi-
 import { useEffect, useRef, useState } from "react";
 import styles from "./app.module.css";
 import { type CoordinatorKind, FILE_LONGEST, FILES_MAX, type ProjectFile } from "./contract.ts";
+import { HoldState } from "./hold-state.tsx";
 import { useCloseWhileShown } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { appRoute } from "./route.ts";
@@ -165,7 +166,7 @@ function AddFiles({
 	const errorText = useErrorText();
 	const done = useCloseWhileShown(close);
 	const action = useAction(configure);
-	const { machine, machines, choose, folder, isKnown } = useWhere(workspace, session);
+	const { machine, machines, choose, folder, known } = useWhere(workspace, session);
 	const hold = useHeld(Files, machine === undefined ? undefined : { workspace: session, machine }, []);
 	const files = hold.kind === "ready" ? hold.held.plain : undefined;
 	const [picker, setPicker] = useState<{ readonly kind: ProjectFile["kind"]; readonly start?: string }>();
@@ -196,7 +197,8 @@ function AddFiles({
 	};
 	/** Sends `file` to the coordinator's uploads on `machine` and adds it. */
 	const send = async (file: File, ctx: Context) => {
-		if (machine === undefined || files === undefined) return;
+		// The computer may be gone since the button was pressed.
+		if (machine === undefined || files === undefined) throw new Error(filesText("uploadFailed"));
 		const { url, path } = await files.attach({ name: file.name }, ctx);
 		const answer = await fetch(url, { method: "PUT", body: file, signal: left.current.signal }).catch(
 			() => undefined,
@@ -288,7 +290,13 @@ function AddFiles({
 					ref={input}
 					type="file"
 				/>
-				{machines.length === 0 && isKnown ? <Text>{t("noMachine")}</Text> : null}
+				{known.kind !== "ready" ? (
+					<HoldState hold={known} />
+				) : machine === undefined ? (
+					<Text>{t("noMachine")}</Text>
+				) : hold.kind === "ready" ? null : (
+					<HoldState hold={hold} />
+				)}
 				<div className={styles.noteText}>
 					<ErrorLine text={action.error} />
 				</div>
@@ -298,8 +306,8 @@ function AddFiles({
 }
 
 /**
- * The computers the reader may reach files on and agents work on, the one chosen (first where threads work: the folder set for them, else
- * where the coordinator itself does), and that folder there.
+ * The computers the reader may reach files on and agents work on, the one chosen (first where threads work: the folder
+ * set for them, else where the coordinator itself does), that folder there, and whether they are `known` yet.
  */
 function useWhere(workspace: WorkspaceId, session: SessionId) {
 	const hold = useMachines(session);
@@ -313,7 +321,7 @@ function useWhere(workspace: WorkspaceId, session: SessionId) {
 	const has = (one: MachineId | undefined) => machines.find(({ machine }) => machine === one)?.machine;
 	const machine = has(chosen) ?? has(at?.machine) ?? machines[0]?.machine;
 	const folder = at?.machine === machine ? at?.folder : undefined;
-	return { machine, machines, choose, folder, isKnown: hold.kind === "ready" };
+	return { machine, machines, choose, folder, known: hold };
 }
 
 /** What `file` is for, and taking it off the list. */
@@ -351,7 +359,7 @@ function AboutFile({
 			<ErrorLine text={action.error} />
 			<Button
 				data-coordinator-file-save=""
-				onClick={() => change((ctx) => configure.describeFile({ id, about }, ctx))}
+				onClick={() => change((ctx) => configure.describeFile({ id, was: file.about, about }, ctx))}
 				pending={action.pending}
 			>
 				{t("save")}

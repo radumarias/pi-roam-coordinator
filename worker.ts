@@ -213,8 +213,8 @@ const remembered = (held: HeldCoordinator, objects: SessionObjects) =>
 
 /** The main conversation's list of the files people added, a section of its own like that. */
 const added = (held: HeldCoordinator, objects: SessionObjects) =>
-	listed("workspace_files", held, objects, (read) =>
-		filesText(read.files.value ?? [], objects.agent.location.value?.machine),
+	listed("workspace_files", held, objects, async (read, main, ctx) =>
+		filesText(read.files.value ?? [], (await workedIn(main, objects, ctx))?.machine),
 	);
 
 /** A section `key` of the main conversation alone, with what `text` makes of the Coordinator. */
@@ -222,13 +222,18 @@ function listed(
 	key: string,
 	held: HeldCoordinator,
 	objects: SessionObjects,
-	text: (read: NonNullable<ReturnType<typeof readOf>>) => string | undefined,
+	text: (
+		read: NonNullable<ReturnType<typeof readOf>>,
+		main: ConversationKey,
+		ctx: Ctx<PiRoamPrincipal>,
+	) => string | undefined | Promise<string | undefined>,
 ): PromptSection {
 	return {
 		key,
-		render: ({ conversationId }) => {
+		render: ({ conversationId }, context) => {
 			const read = readOf(held);
-			return read === undefined || !isMain(conversationId, objects) ? undefined : text(read);
+			if (read === undefined || !isMain(conversationId, objects)) return undefined;
+			return chord(async (ctx) => text(read, conversationKey(conversationId), ctx), context);
 		},
 	};
 }

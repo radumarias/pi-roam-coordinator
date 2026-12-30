@@ -9,7 +9,6 @@ import {
 	invalid,
 	lastName,
 	type PiRoamPrincipal,
-	type Reference,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { messages as filesMessages } from "@earendil-works/pi-roam/v1/files";
@@ -65,34 +64,40 @@ export function addFile(acting: Acting, opened: WorkspaceId, file: AddFile, ctx:
 /** Says what a file is for (see `CoordinatorKind.describeFile`). */
 export function describeFile(acting: Acting, opened: WorkspaceId, said: DescribeFile, ctx: Root): Promise<null> {
 	const { coordinator } = acting;
-	return changeOne(acting, opened, (store, root) => store.describe({ coordinator, ...said }, root), ctx);
+	return byPerson(
+		acting,
+		opened,
+		async (_own, root) => {
+			switch (await (await root.get(FileStore, {})).describe({ coordinator, ...said }, root)) {
+				case "gone":
+					throw gone();
+				case "changed":
+					throw invalid("args", "coordinator: someone else said what this file is for meanwhile", {
+						message: messages.message("fileChanged"),
+					});
+				case "kept":
+			}
+		},
+		ctx,
+	);
 }
 
 /** Drops a file from the list (see `CoordinatorKind.dropFile`). */
 export function dropFile(acting: Acting, opened: WorkspaceId, id: string, ctx: Root): Promise<null> {
 	const { coordinator } = acting;
-	return changeOne(acting, opened, (store, root) => store.drop({ coordinator, id }, root), ctx);
-}
-
-/** Changes one that is there; refused where `change` finds it gone. */
-function changeOne(
-	acting: Acting,
-	opened: WorkspaceId,
-	change: (store: Reference<typeof FileStore>, root: Root) => Promise<boolean>,
-	ctx: Root,
-): Promise<null> {
 	return byPerson(
 		acting,
 		opened,
 		async (_own, root) => {
-			if (!(await change(await root.get(FileStore, {}), root)))
-				throw invalid("args", "coordinator: there is no such file in the list", {
-					message: messages.message("fileGone"),
-				});
+			if (!(await (await root.get(FileStore, {})).drop({ coordinator, id }, root))) throw gone();
 		},
 		ctx,
 	);
 }
+
+/** The refusal where someone dropped the file. */
+const gone = () =>
+	invalid("args", "coordinator: there is no such file in the list", { message: messages.message("fileGone") });
 
 /** Runs `act` as the server for a person of the workspace; refused for an agent, which names files in a note. */
 async function byPerson(

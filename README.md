@@ -229,8 +229,8 @@ someone the chat's session alone was shared with. Their role in the place decide
   session, and what it had to report is reported. A thread the coordinator started still counts for the
   limit while Private; any other Private session doesn't, as being held back by it would tell that it is there.
 - **Sharing one thread** shows someone that thread and the folder it works in, and nothing else of the place. Its agent
-  knows the place's goal, though, and reads and changes its notes, also when these people ask it to: share a thread only
-  with people who may know the goal and the notes, and change them.
+  knows the place's goal and where the files added to it are, though, and reads and changes its notes, also when these
+  people ask it to: share a thread only with people who may know all that, and change the notes.
 - **Threads without a folder of their own** work in the same one, also a Private one: who may see one of them, or the
   chat, may see all files there.
 - The app's list on Home shows every coordinator you can open, wherever it is.
@@ -238,7 +238,6 @@ someone the chat's session alone was shared with. Their role in the place decide
 ## Limits
 
 - A thread's own folder is no sandbox: it keeps threads apart, but an agent can still change files elsewhere.
-- It sends no notifications.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to. Only the
   coordinator's own commands and changes to files are refused. Choose a capable one below the chat's message box: its
   threads use that too, unless one is set for them.

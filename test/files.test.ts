@@ -75,10 +75,11 @@ describe("the files people add", () => {
 		const [spec, api] = files;
 		await coordinating(world, world.owner, tea, async (ref, ctx) => {
 			const configure = withTicks(ref, "configure")!;
-			await configure.describeFile({ id: spec!.id, about: "What to build" }, ctx);
+			await configure.describeFile({ id: spec!.id, was: "", about: "What to build" }, ctx);
+			await assert.rejects(configure.describeFile({ id: spec!.id, was: "", about: "Mine" }, ctx), /meanwhile/);
 			await configure.dropFile({ id: api!.id }, ctx);
 			await assert.rejects(configure.dropFile({ id: api!.id }, ctx), /no such file/);
-			await assert.rejects(configure.describeFile({ id: api!.id, about: "Gone" }, ctx), /no such file/);
+			await assert.rejects(configure.describeFile({ id: api!.id, was: "", about: "Gone" }, ctx), /no such file/);
 		});
 		const thread = await newSession(world, tea.place, "Green tea", { model: await modelAnswering(world, ["Done."]) });
 		for (const session of [tea.session, thread]) {

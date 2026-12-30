@@ -286,7 +286,8 @@ export const messages = coordinatorPlugin.messages({
 		files: "Files",
 		filesNone: "Name files and folders here that the threads should know of.",
 		fileAdd: "Add files",
-		fileAddUse: "Every thread is told where they are. Whoever may read this workspace sees their names.",
+		fileAddUse:
+			"Every thread is told where they are, one you share alone, too. Whoever may read this workspace sees their names.",
 		filePick: "A file on the computer",
 		fileFolder: "A folder on the computer",
 		fileUpload: "Upload from this device",
@@ -299,6 +300,7 @@ export const messages = coordinatorPlugin.messages({
 		fileDrop: "Take it off the list",
 		fileDropHint: "The file itself stays where it is.",
 		fileGone: "Someone took this file off the list meanwhile.",
+		fileChanged: "Someone else said what this is for meanwhile. Copy what you wrote, then open it again.",
 		fileName: "A name with a line break in it can't be told to the threads.",
 		filesFull: (most: number) =>
 			`There are ${most} files and folders, the most there may be. Add their folder instead.`,
@@ -581,7 +583,8 @@ export const messages = coordinatorPlugin.messages({
 		files: "Dateien",
 		filesNone: "Nenne hier Dateien und Ordner, die die Threads kennen sollen.",
 		fileAdd: "Dateien hinzufügen",
-		fileAddUse: "Jeder Thread erfährt, wo sie sind. Wer diesen Arbeitsbereich lesen darf, sieht ihre Namen.",
+		fileAddUse:
+			"Jeder Thread erfährt, wo sie sind, auch einer, den du allein teilst. Wer diesen Arbeitsbereich lesen darf, sieht ihre Namen.",
 		filePick: "Eine Datei auf dem Computer",
 		fileFolder: "Ein Ordner auf dem Computer",
 		fileUpload: "Von diesem Gerät hochladen",
@@ -594,6 +597,8 @@ export const messages = coordinatorPlugin.messages({
 		fileDrop: "Von der Liste nehmen",
 		fileDropHint: "Die Datei selbst bleibt, wo sie ist.",
 		fileGone: "Jemand hat diese Datei inzwischen von der Liste genommen.",
+		fileChanged:
+			"Jemand anderes hat inzwischen gesagt, wofür das ist. Kopiere, was du geschrieben hast, und öffne es neu.",
 		fileName: "Ein Name mit einem Zeilenumbruch lässt sich den Threads nicht sagen.",
 		filesFull: (most: number) =>
 			`Es gibt ${most} Dateien und Ordner, mehr geht nicht. Füge stattdessen ihren Ordner hinzu.`,

@@ -26,6 +26,9 @@ const One = { coordinator: CoordinatorId, id: str() };
 /** What came of adding a file: it is `kept`, was `there` already, or there are as many as there may be (`full`). */
 const Added = oneOf("kept", "there", "full");
 
+/** What came of saying what a file is for: it is `kept`, someone else said (`changed`) or dropped it (`gone`) meanwhile. */
+const Described = oneOf("kept", "changed", "gone");
+
 const { machine, path, kind, name } = FileFacts;
 
 export const FileStore = coordinatorPlugin.local("files", {
@@ -36,8 +39,8 @@ export const FileStore = coordinatorPlugin.local("files", {
 		files: queries(ProjectFile, { of: Of }),
 		/** Adds one, unless the same is there. */
 		add: method(obj({ coordinator: CoordinatorId, machine, path, kind, name }), Added),
-		/** Says what one is for; `false` where it is gone. */
-		describe: method(obj({ ...One, about: str() }), bool()),
+		/** Says what one is for, in place of what it `was`. */
+		describe: method(obj({ ...One, was: str(), about: str() }), Described),
 		/** Drops one; `false` where it is gone. */
 		drop: method(obj(One), bool()),
 		clear: method(Of, nul()),
@@ -79,12 +82,14 @@ export function serveFileStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(files, { coordinator, id: uuidv7(), ...file, name: inOneLine(name), about: "" });
 					return "kept";
 				}, ctx),
-			describe: ({ coordinator, id, about }, ctx) =>
+			describe: ({ coordinator, id, was, about }, ctx) =>
 				self.tx(async (tx) => {
 					const before = await tx.get(files, { coordinator, id });
-					if (before === undefined) return false;
-					tx.put(files, { ...before, about: inOneLine(about) });
-					return true;
+					if (before === undefined) return "gone";
+					const said = inOneLine(about);
+					if (before.about !== was && before.about !== said) return "changed";
+					tx.put(files, { ...before, about: said });
+					return "kept";
 				}, ctx),
 			drop: (key, ctx) =>
 				self.tx(async (tx) => {

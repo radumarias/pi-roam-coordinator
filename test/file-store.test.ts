@@ -61,14 +61,18 @@ it("says what one is for in a line, and drops it", async () => {
 	const { store, close, all } = await opened();
 	await store.add(SPEC, context);
 	const { id } = (await all())[0]!;
-	assert.equal(await store.describe({ coordinator, id, about: "  What to\n build " }, context), true);
+	assert.equal(await store.describe({ coordinator, id, was: "", about: "  What to\n build " }, context), "kept");
+	assert.equal((await all())[0]?.about, "What to build");
+	// Over what someone else said meanwhile only by who read it.
+	assert.equal(await store.describe({ coordinator, id, was: "", about: "Mine" }, context), "changed");
+	assert.equal(await store.describe({ coordinator, id, was: "", about: "What to build" }, context), "kept");
 	assert.equal((await all())[0]?.about, "What to build");
 	const other = ids.thing("c2", CoordinatorKind);
-	assert.equal(await store.describe({ coordinator: other, id, about: "Mine" }, context), false);
+	assert.equal(await store.describe({ coordinator: other, id, was: "", about: "Mine" }, context), "gone");
 	assert.equal(await store.drop({ coordinator: other, id }, context), false);
 	assert.equal(await store.drop({ coordinator, id }, context), true);
 	assert.equal(await store.drop({ coordinator, id }, context), false);
-	assert.equal(await store.describe({ coordinator, id, about: "Gone" }, context), false);
+	assert.equal(await store.describe({ coordinator, id, was: "", about: "Gone" }, context), "gone");
 	assert.deepEqual(await all(), []);
 	await close();
 });

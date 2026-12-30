@@ -489,8 +489,12 @@ export const AddFile = obj({
 /** A file or folder to add (see `AddFile`). */
 export type AddFile = Static<typeof AddFile>;
 
-/** What a file is for, in a line. */
-export const DescribeFile = obj({ id: str(), about: str({ max: FILE_LONGEST.about }) });
+/** What a file is for, in a line, in place of what it `was` said to be for: as it was read. */
+export const DescribeFile = obj({
+	id: str(),
+	was: str({ max: FILE_LONGEST.about }),
+	about: str({ max: FILE_LONGEST.about }),
+});
 
 /** What a file is for (see `DescribeFile`). */
 export type DescribeFile = Static<typeof DescribeFile>;

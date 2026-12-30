@@ -8,14 +8,18 @@ import type { RouteShape, Target, ViewRoute } from "@earendil-works/pi-roam/v1/w
 /**
  * The app's piece: none is the workspace itself (its chat, on a desktop beside its threads), `~threads` and `~context`
  * the panel's tabs (on a phone each a screen), `~new` the start of a thread, `~settings` the Settings face of what the
- * address names. A thread has no piece: its address is its session's own, which opens for a guest of it alone too.
+ * address names, `~file` and `~folder` a file or folder as its pane names it, by its machine and path. A thread has no piece: its address is its session's own, which opens for a guest of it alone too.
  */
 export type AppRoute =
 	| { readonly kind: "chat" }
 	| { readonly kind: "threads" }
 	| { readonly kind: "context" }
 	| { readonly kind: "new" }
-	| { readonly kind: "settings" };
+	| { readonly kind: "settings" }
+	| FileRoute;
+
+/** A file, or a folder with what is in it; `spot` is the pane's own piece: its machine and its path, a segment each. */
+export type FileRoute = { readonly kind: "file" | "folder"; readonly spot: readonly string[] };
 
 /** The app's route, as its parts get it. */
 export type Route = ViewRoute<AppRoute>;
@@ -28,18 +32,22 @@ export const SETTINGS: AppRoute = { kind: "settings" };
 
 export const appRoute: RouteShape<AppRoute> = {
 	parse: (segments) => {
-		const [first] = segments;
+		const [first, ...spot] = segments;
 		switch (first) {
 			case "~threads":
 			case "~context":
 			case "~new":
 			case "~settings":
 				return segments.length === 1 ? { value: { kind: KINDS[first] }, inner: [] } : undefined;
+			case "~file":
+				return spot.length === 0 ? undefined : { value: { kind: "file", spot }, inner: [] };
+			case "~folder":
+				return { value: { kind: "folder", spot }, inner: [] };
 			default:
 				return { value: CHAT, inner: segments };
 		}
 	},
-	format: (value) => (value.kind === "chat" ? [] : [`~${value.kind}`]),
+	format: (value) => (value.kind === "chat" ? [] : [`~${value.kind}`, ...("spot" in value ? value.spot : [])]),
 };
 
 const KINDS = { "~threads": "threads", "~context": "context", "~new": "new", "~settings": "settings" } as const;
@@ -50,6 +58,7 @@ export type Shown =
 	| { readonly kind: "threads" }
 	| { readonly kind: "context" }
 	| { readonly kind: "new" }
+	| FileRoute
 	| { readonly kind: "thread"; readonly session: SessionId }
 	| { readonly kind: "target"; readonly target: Extract<Target, { readonly kind: "workspace" | "thing" }> };
 

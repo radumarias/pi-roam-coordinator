@@ -1,8 +1,10 @@
 // What the agents are told, in English: the coordinator how it works (`coordinatorText`), a thread what it is in the
 // workspace and what its final answer is for (`threadText`), a Private session the workspace's goal alone (`privateText`);
-// and what the workspace remembers (`memoryText`).
+// what the workspace remembers (`memoryText`) and which files people added to it (`filesText`).
 
-import type { MemoryHead } from "./contract.ts";
+import { lastName } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import type { MemoryHead, ProjectFile } from "./contract.ts";
 import { toolName } from "./tool-names.ts";
 
 /** What the texts say of the workspace. */
@@ -140,8 +142,8 @@ const READS = `- This thread only reads: it looks things up and reports, and cha
   to subagents; run no command that changes files or the repository either. Say in your answer what should be changed:
   another thread does that.`;
 
-/** `text` without the tag that would end the section it stands in; all else as it is, as notes are found by name. */
-const tagless = (text: string) => text.replace(/<(?=\s*\/\s*workspace_memory)/gi, "&lt;");
+/** `text` without the tags that would end the sections of these; all else as it is, as notes are found by name. */
+const tagless = (text: string) => text.replace(/<(?=\s*\/\s*workspace_(?:memory|files))/gi, "&lt;");
 
 /** What the workspace remembers, by name, and how the coordinator and the threads keep it. */
 export function memoryText(notes: readonly MemoryHead[]): string {
@@ -155,6 +157,25 @@ When a person, your work or a report tells you such a thing, ${toolName("remembe
 wrong. Never keep how far work is, what the files or their history say, or a password, a key or anything personal.
 
 ${list || "There are none yet."}`;
+}
+
+/** Where the files people added are, for a session at work on machine `here` (`undefined`: not known yet); nothing without any. */
+export function filesText(files: readonly ProjectFile[], here: MachineId | undefined): string | undefined {
+	if (files.length === 0) return undefined;
+	const list = files.map(({ path, name, kind, about, machine }) => {
+		const facts = [
+			...(kind === "folder" ? ["a folder"] : []),
+			...(name === lastName(path) ? [] : [`"${name}"`]),
+			...(machine === here ? [] : [`on machine ${machine}`]),
+		];
+		const said = `${path}${facts.length === 0 ? "" : ` (${facts.join(", ")})`}${about === "" ? "" : `: ${about}`}`;
+		return `- ${tagless(said)}`;
+	});
+	return `People added these files and folders to this workspace, for its coordinator and all its threads. Read those that bear
+on your task before you begin, and name them in what you hand on. Change one only when your task says so; where you
+work on a branch in a folder of your own, change your copy of it there instead.
+
+${list.join("\n")}`;
 }
 
 /** For a thread among others in a folder with no order of its own: files of one name would replace each other. */

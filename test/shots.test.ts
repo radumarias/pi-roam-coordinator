@@ -5,9 +5,10 @@
 
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
@@ -852,6 +853,72 @@ describe("the app", () => {
 		const text = await b.text("[data-coordinator-screen]");
 		assert.match(text, /The inner goal/);
 		assert.doesNotMatch(text, /The outer goal/);
+	});
+
+	it("adds files and folders to the workspace, opens them beside the chat and drops them", BROWSER, async () => {
+		const folder = await mkdtemp(join(await realpath(tmpdir()), "coordinator-added-"));
+		await writeFile(join(folder, "spec.md"), "# The spec\n\nTwo cups, one pot.");
+		await mkdir(join(folder, "api"));
+		await writeFile(join(folder, "api", "cups.json"), `{ "cups": 2 }`);
+		const world = await opened(DESKTOP);
+		const tea = await coordinatorAnswering(world, ["Hi."], { folder });
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.click(`[data-coordinator-tab="context"]`);
+		await b.click("[data-coordinator-file-add]");
+		await b.wait(shown("[data-coordinator-file-adds]"));
+		await b.settled("[data-coordinator-file-adds]");
+		await shot(b, "91-file-add");
+		await b.click(`[data-coordinator-file-adds="file"]`);
+		await b.click(`[data-files-entry="spec.md"]`);
+		await b.wait(shown(`[data-coordinator-file="spec.md"]`));
+
+		await b.click("[data-coordinator-file-add]");
+		await b.click(`[data-coordinator-file-adds="folder"]`);
+		await b.click(`[data-files-entry="api"]`);
+		await b.wait(`document.querySelector("[data-files-picker-at]")?.dataset.filesPickerAt.endsWith("api")`);
+		await b.click("[data-files-use]");
+		await b.wait(shown(`[data-coordinator-file="api"]`));
+
+		// One from the device the page is open on lands on the machine.
+		await b.click("[data-coordinator-file-add]");
+		await b.wait(shown("[data-coordinator-file-adds]"));
+		await b.evaluate(
+			`(() => { const at = document.querySelector("[data-coordinator-file-upload]"); const picked = new DataTransfer(); picked.items.add(new File(["Blue ones."], "Our cups.txt")); at.files = picked.files; at.dispatchEvent(new Event("change", { bubbles: true })); })()`,
+		);
+		await b.wait(shown(`[data-coordinator-file="Our cups.txt"]`));
+		await b.settled("[data-coordinator-context]");
+		await shot(b, "92-files");
+
+		await b.click(`[data-coordinator-file="Our cups.txt"] a`);
+		await b.wait(`document.querySelector("[data-coordinator-opened-file]")?.textContent.includes("Blue ones.")`);
+		await b.back();
+		await b.click(`[data-coordinator-file="spec.md"] a`);
+		await b.wait(`document.querySelector("[data-coordinator-opened-file]")?.textContent.includes("one pot")`);
+		await b.settled("[data-coordinator-opened-file]");
+		await shot(b, "93-file-open");
+		await b.click("[data-coordinator-back]");
+		// A folder is looked through there, and a file in it opens there, too.
+		await b.click(`[data-coordinator-file="api"] a`);
+		await b.click(`[data-coordinator-opened-file] [data-files-entry="cups.json"]`);
+		await b.wait(`document.querySelector("[data-coordinator-opened-file]")?.textContent.includes('"cups"')`);
+		await b.back();
+		await b.wait(shown(`[data-coordinator-opened-file] [data-files-entry="cups.json"]`));
+		await b.click("[data-coordinator-back]");
+
+		await b.click(`[data-coordinator-file="spec.md"] button`);
+		await b.type("[data-coordinator-file-about]", "What to build");
+		await b.settled("[data-coordinator-file-about]");
+		await shot(b, "94-file-about");
+		await b.click("[data-coordinator-file-save]");
+		await b.wait(
+			`document.querySelector("[data-coordinator-file='spec.md']")?.textContent.includes("What to build")`,
+		);
+		await b.click(`[data-coordinator-file="api"] button`);
+		await b.click("[data-coordinator-file-drop]");
+		await b.wait(`document.querySelector("[data-coordinator-file='api']") === null`);
+		assert.deepEqual(await readdir(join(folder, "api")), ["cups.json"]);
+		await rm(folder, { recursive: true, force: true });
 	});
 
 	it("shows a Viewer how things stand, and nothing they can't do", BROWSER, async () => {

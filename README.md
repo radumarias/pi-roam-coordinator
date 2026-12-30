@@ -54,7 +54,13 @@ threads.
   asks you something, or it failed), working, landing (its pull request merges by itself), new for you, idle, and
   resolved (marked so by you or the coordinator, its pull request merged, or quiet for a week). A row says in a sentence
   where the thread stands.
-- **Context** lists the documents, widgets and boards made here and in the threads.
+- **Context** lists the documents, widgets and boards made here and in the threads, and above them your **Files**.
+- **Files** are files and folders you name to every session here, such as a specification or a folder of examples. An
+  Editor adds them in Context: picked on a computer threads work on, or uploaded from the device the page is open on.
+  Each opens beside the chat, and a line may say what it is for. The coordinator and every thread, a Private one too, are
+  told where they are and read what bears on their task. Nothing is copied but what you upload: a file taken off the
+  list stays where it is. Whoever may read the workspace sees the names and paths, but opens a file only where Roam lets
+  them. There are at most 50; add the folder instead of all that is in it.
 - **Reports:** when a thread's run ends, the coordinator reads its answer and checks it against what was asked. The chat
   shows a line with links to the thread and to what it made. A thread that only answered you in itself reports nothing,
   but the next report says what people wrote and answered there.

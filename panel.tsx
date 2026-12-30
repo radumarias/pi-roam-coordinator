@@ -25,10 +25,12 @@ import { type ReactNode, useMemo } from "react";
 import styles from "./app.module.css";
 import { ContextTab } from "./context.tsx";
 import type { CoordinatorKind } from "./contract.ts";
+import { nameAt } from "./files-part.tsx";
 import { Branch } from "./folders.tsx";
 import { isAnyAtWork } from "./groups.ts";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
+import { OpenedFile } from "./opened-file.tsx";
 import { Overview } from "./overview.tsx";
 import { PauseBar } from "./pause-bar.tsx";
 import { ReadOnlyBar } from "./read-only-bar.tsx";
@@ -48,6 +50,7 @@ export const COORDINATOR_READ = [
 	"suggested",
 	"readOnly",
 	"paused",
+	"files",
 ] as const;
 
 /** The Coordinator as the app holds it. */
@@ -65,7 +68,7 @@ export type PanelProps = {
 /** The panel (see the file's head). */
 export function Panel(props: PanelProps) {
 	const { t } = useMessages(messages);
-	const { workspace, shown, route } = props;
+	const { workspace, held, shown, route } = props;
 	const links = useLinks();
 	switch (shown.kind) {
 		case "chat":
@@ -83,6 +86,17 @@ export function Panel(props: PanelProps) {
 					</div>
 				</Opened>
 			);
+		case "file":
+		case "folder": {
+			const { session, files } = held.data;
+			return (
+				<Opened name={nameAt(files, shown.spot)} to={CONTEXT} workspace={workspace}>
+					{session === null ? null : (
+						<OpenedFile route={route} session={session} shown={shown} workspace={workspace} />
+					)}
+				</Opened>
+			);
+		}
 		case "thread":
 			return <OpenedThread {...props} session={shown.session} />;
 		case "target":
@@ -112,7 +126,7 @@ function Lists({ workspace, held, threads, shown }: PanelProps) {
 	const isIdle = threads.kind !== "ready" || (threads.count === 0 && queue.rows.length === 0);
 	const atWork = threads.kind === "ready" && isAnyAtWork(threads.groups);
 	const list = context ? (
-		<ContextTab workspace={workspace} />
+		<ContextTab held={held} workspace={workspace} />
 	) : (
 		<>
 			{isIdle && !paused ? null : <PauseBar atWork={atWork} configure={held.can.configure} paused={paused} />}

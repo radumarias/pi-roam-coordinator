@@ -49,6 +49,7 @@ import {
 	CoordinatorApp,
 	CoordinatorKind,
 	CoordinatorToolsKind,
+	FILES_MAX,
 	FIRST_LIMIT,
 	MEMORY_MAX,
 	NOTICES_MAX,
@@ -58,6 +59,8 @@ import {
 	type ThreadNote,
 	type ThreadPull,
 } from "./contract.ts";
+import { FileStore, serveFileStore } from "./file-store.ts";
+import { addFile, describeFile, dropFile } from "./files.ts";
 import { FollowStore, serveFollowStore, standsAt } from "./follow-store.ts";
 import { followsSet } from "./following.ts";
 import { forget, recall, remember } from "./memory.ts";
@@ -119,6 +122,7 @@ export default defineFacet((host, self) => {
 	servePauseStore(host);
 	serveReadOnlyStore(host);
 	serveNoticeStore(host);
+	serveFileStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -198,6 +202,7 @@ export default defineFacet((host, self) => {
 			const pauses = self.get(PauseStore, {});
 			const readers = self.get(ReadOnlyStore, {});
 			const notices = self.get(NoticeStore, {});
+			const files = self.get(FileStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -380,12 +385,19 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(memory.heads.of, { coordinator }, { first: MEMORY_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
+				files: () => {
+					const kept = self.liveQuery(files.files.of, { coordinator }, { first: FILES_MAX });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
+				},
 				recall: async ({ name }, ctx) => {
 					await mayRead(ctx);
 					return recall(acting, name, ctx);
 				},
 				remember: (args, ctx) => remember(acting, args, ctx),
 				forget: (args, ctx) => forget(acting, args, ctx),
+				addFile: (args, ctx) => addFile(acting, args, ctx),
+				describeFile: (args, ctx) => describeFile(acting, args, ctx),
+				dropFile: ({ id }, ctx) => dropFile(acting, id, ctx),
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
 				suggest: (args, ctx) => suggest(acting, args, ctx),
 				decide: (args, ctx) => decide(acting, workspace, args, ctx),
@@ -470,6 +482,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(PauseStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(ReadOnlyStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(NoticeStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(FileStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

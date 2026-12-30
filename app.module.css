@@ -218,6 +218,18 @@ a.goal:hover {
 	text-decoration: none;
 }
 
+/* A file's row, with what changes it always in reach: there is no other place for that. */
+.file {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.file > .row {
+	flex: 1;
+	min-inline-size: 0;
+}
+
 .row:hover {
 	background: var(--semantic-color-background-fill-ghost-hover);
 }

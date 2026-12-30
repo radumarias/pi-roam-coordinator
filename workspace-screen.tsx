@@ -4,7 +4,7 @@
 // Settings face of the workspace or of a thing in it shows in the app too, under its way back.
 
 import { Button, IconButton, Tabs } from "@earendil-works/elanor-react";
-import { idOf, type ViewId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { ViewId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { SessionView } from "@earendil-works/pi-roam/v1/transcript";
 import {
 	Apps,
@@ -25,11 +25,11 @@ import {
 	useRegistry,
 	useSheet,
 	useThing,
-	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import { useCallback, useMemo } from "react";
 import styles from "./app.module.css";
 import { CoordinatorApp, type CoordinatorId, CoordinatorKind } from "./contract.ts";
+import { useOwnCoordinator } from "./coordinators.ts";
 import { HoldState } from "./hold-state.tsx";
 import { messages } from "./messages.ts";
 import { COORDINATOR_READ, type CoordinatorHeld, Panel, PanelTabs } from "./panel.tsx";
@@ -48,11 +48,7 @@ export type WorkspaceScreenProps = {
 /** The screen (see the file's head). */
 export function WorkspaceScreen(props: WorkspaceScreenProps) {
 	const { workspace, route, target } = props;
-	const things = useThings(workspace, OWN);
-	const coordinator =
-		things.kind === "ready"
-			? things.rows.map((row) => idOf(CoordinatorKind, row)).find((id) => id !== undefined)
-			: undefined;
+	const { things, coordinator } = useOwnCoordinator(workspace);
 	const hold = useThing(CoordinatorKind, workspace, coordinator, COORDINATOR_READ);
 	if (route.value.kind === "settings")
 		return (
@@ -63,9 +59,6 @@ export function WorkspaceScreen(props: WorkspaceScreenProps) {
 	if (hold.kind !== "ready") return <HoldState hold={hold} />;
 	return <Ready {...props} coordinator={coordinator} held={hold.held} />;
 }
-
-/** Its own: a coordinated workspace may stand in another, whose Coordinator comes down to it. */
-const OWN = { kind: CoordinatorKind, from: "here" } as const;
 
 /** The screen once its Coordinator is held. */
 function Ready({

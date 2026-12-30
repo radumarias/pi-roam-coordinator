@@ -14,29 +14,25 @@ import {
 	type FacetHost,
 	forbidden,
 	invalid,
-	NO_TIME,
 	type PiRoamPrincipal,
-	reportError,
+	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
-import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { checkMachine, machineAnswer } from "@earendil-works/pi-roam/v1/server/environments";
-import { addressIn, formOf, type Message, messageOf, triesAgainIn, writtenAs } from "./alert-message.ts";
+import { addressIn, type Message, messageOf, triesAgainIn, writtenAs } from "./alert-message.ts";
 import { Bell } from "./bell.ts";
-import { type AlertsShown, FIRST_ALERTS, type SetAlerts } from "./contract.ts";
+import { thisMachine } from "./cloning.ts";
+import type { AlertsShown, SetAlerts } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { type AlertSetting, NoticeStore, type Waiting } from "./notice-store.ts";
+import { type AlertSetting, NO_ALERTS_SET, NoticeStore } from "./notice-store.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { Beside, scoped } from "./scope.ts";
-import { type Known, type Own, ownOf, placed } from "./standing.ts";
+import { whenDue } from "./scope.ts";
+import { type Known, namedAt, type Own, ownOf, placed } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, inWorkspace } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
-
-/** The longest between two looks for what is to be sent. */
-const LOOK_MS = 60_000;
 
 /** How long a service may take to answer. */
 const ANSWER_MS = 15_000;
@@ -51,35 +47,22 @@ export function serveNotices(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 		const waits = self.liveQuery(self.get(NoticeStore, {}).waits.all, {}, { first: FOLLOWED });
 		const bell = new Bell();
 		self.on(waits, async () => bell.ring());
-		self.onLive(async (ctx) => {
-			const beside = new Beside(bell);
-			let rung = false;
-			try {
-				for (;;) {
-					const { host } = runtime.value;
-					let wait = LOOK_MS;
-					try {
-						const now = epochNow();
-						const found = await host.root(
-							async (root) => (await root.get(NoticeStore, {})).due({ at: now }, root),
-							ctx,
-						);
-						for (const coordinator of found.due) {
-							const act = async (root: Root) =>
-								sendAll({ store: await root.get(CoordinatorStore, {}), coordinator, turns }, root);
-							beside.start(coordinator, rung, () => scoped(host, act, "sending alerts", ctx));
-						}
-						if (found.next !== NO_TIME) wait = Math.min(found.next - now, LOOK_MS);
-					} catch (error) {
-						ctx.abortSignal?.throwIfAborted();
-						reportError("coordinator: looking for alerts to send", error, ctx);
-					}
-					rung = await bell.wait(wait, ctx);
-				}
-			} finally {
-				await beside.ended();
-			}
-		});
+		self.onLive((ctx) =>
+			whenDue(
+				{
+					host: () => runtime.value.host,
+					bell,
+					look: async (now, root) => {
+						const { due, next } = await (await root.get(NoticeStore, {})).due({ at: now }, root);
+						return { due: new Map(due.map((coordinator) => [coordinator, null])), next };
+					},
+					act: async (coordinator, _due, root) =>
+						sendAll({ store: await root.get(CoordinatorStore, {}), coordinator, turns }, root),
+					what: "sending alerts",
+				},
+				ctx,
+			),
+		);
 		return {};
 	});
 }
@@ -91,17 +74,13 @@ async function sendAll(known: Known, root: Root): Promise<void> {
 	const rows = await store.waiting({ coordinator, at: epochNow() }, root);
 	const setting = await store.setting({ coordinator }, root);
 	const own = await ownOf(known, root);
-	const told: Waiting[] = [];
-	for (const row of rows) {
-		const at = await placed(row.session, root);
-		if (at !== undefined && !at.private && at.parent === own.place) told.push({ ...row, name: at.name });
-	}
-	const gone = rows.filter(({ id }) => !told.some((one) => one.id === id)).map(({ id }) => id);
-	if (gone.length > 0) await store.sent({ coordinator, ids: gone, trouble: setting.trouble }, root);
+	const names = await Promise.all(rows.map(({ session }) => namedAt(own, session, root)));
+	const told = rows.flatMap((row, at) => (names[at] === undefined ? [] : [{ ...row, name: names[at] }]));
+	const gone = rows.filter((_, at) => names[at] === undefined).map(({ id }) => id);
+	if (gone.length > 0) await store.sent({ coordinator, ids: gone }, root);
 	if (told.length === 0) return;
-	const link = linkTo(setting);
 	const message = messageOf(
-		told.map((one) => ({ ...one, link: one.url === "" ? link(one.session) : one.url, isPull: one.url !== "" })),
+		told.map((one) => ({ ...one, link: one.url || linkTo(setting, one.session), isPull: one.url !== "" })),
 		await projectOf(own, setting, root),
 	);
 	const { trouble, isPassing } = await post(setting, message, root);
@@ -115,23 +94,20 @@ async function sendAll(known: Known, root: Root): Promise<void> {
 }
 
 /** The addresses of sessions and workspaces as people open them; `""` where nobody said where that is. */
-const linkTo =
-	({ origin }: AlertSetting) =>
-	(workspace: string) =>
-		origin === "" ? "" : `${origin}/at/w/${workspace}`;
+const linkTo = ({ origin }: AlertSetting, workspace: string) => (origin === "" ? "" : `${origin}/at/w/${workspace}`);
 
 /** The project as an alert names it. */
 async function projectOf({ place }: Own, setting: AlertSetting, root: Root) {
-	return { project: (await placed(place, root))?.name ?? "", link: linkTo(setting)(place) };
+	return { project: (await placed(place, root))?.name ?? "", link: linkTo(setting, place) };
 }
 
 /** Sends `message`; `trouble`: the status it was refused with, or `away` (`""`: it arrived); `isPassing`: that may pass. */
 async function post({ address, form }: AlertSetting, message: Message, ctx: Root) {
-	const signals = [AbortSignal.timeout(ANSWER_MS), ...(ctx.abortSignal === undefined ? [] : [ctx.abortSignal])];
+	const { abortSignal: signal } = withAbortSignal(AbortSignal.timeout(ANSWER_MS), ctx);
 	try {
 		const { headers, body } = writtenAs(form, message);
 		// Followed, it could lead where its address was not allowed to.
-		const init = { method: "POST", headers, body, redirect: "manual", signal: AbortSignal.any(signals) } as const;
+		const init = { method: "POST", headers, body, redirect: "manual", signal } as const;
 		const answer = await fetch(address, init);
 		await answer.body?.cancel();
 		const { status } = answer;
@@ -143,9 +119,8 @@ async function post({ address, form }: AlertSetting, message: Message, ctx: Root
 }
 
 /** What people are told of, and where, as they see it: never the whole address. */
-export function shownAlerts(setting: AlertSetting | undefined): AlertsShown {
-	const { events = [...FIRST_ALERTS], address = "", form = "ntfy", trouble = "" } = setting ?? {};
-	return { events, to: URL.parse(address)?.host ?? "", form, trouble };
+export function shownAlerts({ events, address, trouble } = NO_ALERTS_SET): AlertsShown {
+	return { events, to: URL.parse(address)?.host ?? "", trouble };
 }
 
 /** Changes what people are told of, and where: a person's to do, in the workspace. */
@@ -155,8 +130,9 @@ export function setAlerts(acting: Acting, opened: Own["place"], changes: SetAler
 	const act = async (own: Own, root: Root) => {
 		if (caller.kind !== "person") throw forbidden("coordinator: a person sets what people are told of");
 		const store = await root.get(NoticeStore, {});
-		const goes = address === undefined || address.trim() === "" ? undefined : addressIn(address);
-		if (address !== undefined && address.trim() !== "" && goes === undefined)
+		const typed = address?.trim() ?? "";
+		const goes = typed === "" ? undefined : addressIn(typed);
+		if (typed !== "" && goes === undefined)
 			throw invalid("args", "coordinator: that is no address alerts can be sent to", {
 				message: messages.message("alertAddressNone"),
 			});
@@ -165,7 +141,7 @@ export function setAlerts(acting: Acting, opened: Own["place"], changes: SetAler
 		const set = {
 			...(events === undefined ? {} : { events: [...new Set(events)] }),
 			...(address === undefined ? {} : { address: goes?.url.href ?? "" }),
-			...(form !== undefined ? { form } : goes === undefined ? {} : { form: formOf(goes.url) }),
+			...(form === undefined ? {} : { form }),
 			...(page === undefined ? {} : { origin: page }),
 		};
 		return store.set({ coordinator, ...set }, root);
@@ -175,9 +151,8 @@ export function setAlerts(acting: Acting, opened: Own["place"], changes: SetAler
 
 /** Refuses who may not use the computer Pi runs on: from there its own network is reached. */
 async function mayUseThisComputer({ caller }: Acting, { place }: Own, root: Root): Promise<void> {
-	// Cast: the only thing of that kind; `""` where there is none.
-	const machine = (await root.get(OneThing, { kind: ThisDevice.name })).thing.value as MachineId | "";
-	if (machine === "")
+	const machine = await thisMachine(root);
+	if (machine === undefined)
 		throw forbidden("coordinator: only an https address on the internet", {
 			message: messages.message("alertAddressInside"),
 		});

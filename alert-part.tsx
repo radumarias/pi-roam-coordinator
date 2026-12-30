@@ -20,7 +20,14 @@ import {
 import { useState } from "react";
 import { addressIn, formOf } from "./alert-message.ts";
 import styles from "./app.module.css";
-import type { AlertEvent, AlertForm, AlertsShown, CoordinatorKind } from "./contract.ts";
+import {
+	ALERT_EVENTS,
+	ALERT_FORMS,
+	type AlertEvent,
+	type AlertForm,
+	type AlertsShown,
+	type CoordinatorKind,
+} from "./contract.ts";
 import { useCloseWhileShown } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { Part } from "./part.tsx";
@@ -28,10 +35,6 @@ import { AlertsHere } from "./slots.ts";
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
-
-const EVENTS: readonly AlertEvent[] = ["asks", "fails", "review", "done"];
-
-const FORMS: readonly AlertForm[] = ["ntfy", "slack", "json"];
 
 /** The sheet of the address. */
 const ADDRESS = "address";
@@ -44,67 +47,61 @@ export function AlertsPart({ alerts, configure }: AlertsPartProps) {
 	const { t } = useMessages(messages);
 	const sheet = useSheet();
 	const { events, to, trouble } = alerts;
+	const where = to === "" ? t("alertToNone") : to;
 	return (
 		<Part title={t("alerts")} use={t("alertsUse")}>
-			{configure === undefined ? (
-				<RowList>
-					{EVENTS.map((event) => (
-						<SwitchRow checked={events.includes(event)} key={event} label={t("alertEvent", event)} />
-					))}
-					<HereRow />
-					<ValueRow label={t("alertTo")} value={to === "" ? t("alertToNone") : to} />
-				</RowList>
-			) : (
-				<>
-					<EventRows configure={configure} events={events} />
-					<RowList>
-						<HereRow />
-						<ActionRow
-							data={{ "data-coordinator-alert-open": "" }}
-							label={
-								<span className={styles.words}>
-									<span className={styles.name}>{t("alertTo")}</span>
-									<span className={styles.line}>{to === "" ? t("alertToNone") : to}</span>
-								</span>
-							}
-							onChoose={() => sheet.open(ADDRESS)}
-							plain
-						/>
-						{trouble === "" ? null : (
-							<RowNote data={{ "data-coordinator-alert-trouble": "" }}>{t("alertTrouble", trouble)}</RowNote>
-						)}
-					</RowList>
-					{to === "" ? null : <Try configure={configure} />}
-					{sheet.isOpen(ADDRESS) ? (
-						<SheetFrame onClose={sheet.close} title={t("alertTo")}>
-							<AddressForm close={sheet.close} configure={configure} to={to} />
-						</SheetFrame>
-					) : null}
-				</>
-			)}
+			<EventRows configure={configure} events={events} />
+			<RowList>
+				<HereRow />
+				{configure === undefined ? (
+					<ValueRow label={t("alertTo")} value={where} />
+				) : (
+					<ActionRow
+						data={{ "data-coordinator-alert-open": "" }}
+						label={
+							<span className={styles.words}>
+								<span className={styles.name}>{t("alertTo")}</span>
+								<span className={styles.line}>{where}</span>
+							</span>
+						}
+						onChoose={() => sheet.open(ADDRESS)}
+						plain
+					/>
+				)}
+				{trouble === "" ? null : (
+					<RowNote data={{ "data-coordinator-alert-trouble": "" }}>{t("alertTrouble", trouble)}</RowNote>
+				)}
+			</RowList>
+			{configure === undefined || to === "" ? null : <Try configure={configure} />}
+			{configure !== undefined && sheet.isOpen(ADDRESS) ? (
+				<SheetFrame onClose={sheet.close} title={t("alertTo")}>
+					<AddressForm close={sheet.close} configure={configure} to={to} />
+				</SheetFrame>
+			) : null}
 		</Part>
 	);
 }
 
 /** What people are told of, saved at the switch. */
-function EventRows({ events, configure }: { readonly events: readonly AlertEvent[]; readonly configure: Configure }) {
+function EventRows({ events, configure }: Pick<AlertsShown, "events"> & Pick<AlertsPartProps, "configure">) {
 	const { t } = useMessages(messages);
 	const action = useAction(configure);
 	const set = (event: AlertEvent, on: boolean) => {
-		const now = EVENTS.filter((one) => (one === event ? on : events.includes(one)));
+		if (configure === undefined) return;
+		const now = ALERT_EVENTS.filter((one) => (one === event ? on : events.includes(one)));
 		void action.run((ctx) => configure.setAlerts({ events: now }, ctx));
 	};
 	return (
 		<>
 			<RowList>
-				{EVENTS.map((event) => (
+				{ALERT_EVENTS.map((event) => (
 					<SwitchRow
 						checked={events.includes(event)}
 						data={{ "data-coordinator-alert-event": event }}
 						disabled={action.pending}
 						key={event}
 						label={t("alertEvent", event)}
-						onChange={(on) => set(event, on)}
+						onChange={configure && ((on) => set(event, on))}
 					/>
 				))}
 			</RowList>
@@ -216,7 +213,7 @@ function AddressForm({
 					data={{ "data-coordinator-alert-form": "" }}
 					label={t("alertForm")}
 					onPick={setPicked}
-					options={FORMS.map((value) => ({ value, label: t("alertFormName", value) }))}
+					options={ALERT_FORMS.map((value) => ({ value, label: t("alertFormName", value) }))}
 					presentation="dropdown"
 					value={form}
 				/>

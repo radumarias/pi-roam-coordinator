@@ -347,7 +347,10 @@ export type QueuedWork = Static<typeof QueuedWork>;
  * What people may be told of: a question (`asks`), work that can't go on without them (`fails`), a pull request ready for
  * `review`, and a thread that is `done`.
  */
-export const AlertEvent = oneOf("asks", "fails", "review", "done");
+export const ALERT_EVENTS = ["asks", "fails", "review", "done"] as const;
+
+/** What people may be told of (see `ALERT_EVENTS`). */
+export const AlertEvent = oneOf(...ALERT_EVENTS);
 
 /** What people may be told of (see `AlertEvent`). */
 export type AlertEvent = Static<typeof AlertEvent>;
@@ -356,7 +359,10 @@ export type AlertEvent = Static<typeof AlertEvent>;
 export const FIRST_ALERTS: readonly AlertEvent[] = ["asks", "fails", "review"];
 
 /** How a service takes alerts: as ntfy does, as Slack does, or as JSON (`title`, `text`, `link`). */
-export const AlertForm = oneOf("ntfy", "slack", "json");
+export const ALERT_FORMS = ["ntfy", "slack", "json"] as const;
+
+/** How a service takes alerts (see `ALERT_FORMS`). */
+export const AlertForm = oneOf(...ALERT_FORMS);
 
 /** How a service takes alerts (see `AlertForm`). */
 export type AlertForm = Static<typeof AlertForm>;
@@ -385,14 +391,14 @@ export type Notice = Static<typeof Notice>;
  * What people are told of, and where: `to` the server of the address (`""`: none), whose rest is as good as a password;
  * `trouble`: what keeps alerts from arriving there, the status it answered or `away` (`""`: nothing).
  */
-export const AlertsShown = obj({ events: arr(AlertEvent), to: str(), form: AlertForm, trouble: str() });
+export const AlertsShown = obj({ events: arr(AlertEvent), to: str(), trouble: str() });
 
 /** What people are told of, and where (see `AlertsShown`). */
 export type AlertsShown = Static<typeof AlertsShown>;
 
 /** Changes to what people are told of; `address` `""` for none, `origin` the address the page is opened at, for links. */
 export const SetAlerts = obj({
-	events: opt(arr(AlertEvent, { max: 4 })),
+	events: opt(arr(AlertEvent, { max: ALERT_EVENTS.length })),
 	address: opt(str({ max: 2_000 })),
 	form: opt(AlertForm),
 	origin: opt(str({ max: 500 })),

@@ -14,13 +14,12 @@ import {
 	until,
 	Workspace,
 } from "@earendil-works/pi-roam/v1";
-import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import {
 	callerKey,
 	callerOf,
 	Gives,
-	OneThing,
 	type Requirement,
 	ServerRuntime,
 	serveSelections,
@@ -43,7 +42,7 @@ import {
 	SessionDefaultsKind,
 } from "@earendil-works/pi-roam/v1/sessions";
 import { Bell } from "./bell.ts";
-import { cloned, cloneTarget, serveCloner } from "./cloning.ts";
+import { cloned, cloneTarget, serveCloner, thisMachine } from "./cloning.ts";
 import {
 	COORDINATOR_SWITCHES,
 	CoordinatedWorkspace,
@@ -168,7 +167,7 @@ export default defineFacet((host, self) => {
 						: { kind: "folder", location: await placedLocation(parent, chosen.location, ctx) };
 				if (clone !== undefined) location = await cloned(parent, clone.repository, location, ctx);
 			}
-			if (location === null && (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value === "")
+			if (location === null && (await thisMachine(ctx)) === undefined)
 				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });
 			// Shared: everyone in the workspace sees its sessions; one person's own can still be made Private.
 			const defaults: SessionDefaults = { model: above.model, location, shared: true, opensWith: above.opensWith };

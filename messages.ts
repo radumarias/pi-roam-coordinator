@@ -21,6 +21,21 @@ export function runTime(at: EpochMs, zone: string, isElsewhere: boolean): string
 	}
 }
 
+/** What happened in a thread, after its name. */
+const HAPPENED: Readonly<Record<AlertEvent, string>> = {
+	asks: "asks you something",
+	fails: "needs help",
+	review: "has a pull request ready for review",
+	done: "is done",
+};
+
+const HAPPENED_DE: Readonly<Record<AlertEvent, string>> = {
+	asks: "fragt dich etwas",
+	fails: "braucht Hilfe",
+	review: "hat einen Pull Request zur Durchsicht",
+	done: "ist fertig",
+};
+
 export const messages = coordinatorPlugin.messages({
 	en: {
 		app: "Project coordinator",
@@ -192,8 +207,8 @@ export const messages = coordinatorPlugin.messages({
 			trouble === "away"
 				? "The last alert didn't arrive: no answer there."
 				: `The last alert was refused there (${trouble}).`,
-		alertTitle: (event: AlertEvent, project: string, name: string, isPull: boolean) =>
-			`${project}: ${name} ${isPull && event === "fails" ? "can't mend its pull request" : { asks: "asks you something", fails: "needs help", review: "has a pull request ready for review", done: "is done" }[event]}`,
+		alertSays: (event: AlertEvent, name: string, isPull: boolean) =>
+			`${name} ${isPull && event === "fails" ? "can't mend its pull request" : HAPPENED[event]}`,
 		cardSchedule: "Set a schedule",
 		cardUnschedule: "Dropped a schedule",
 		suggested: "Suggested",
@@ -463,8 +478,8 @@ export const messages = coordinatorPlugin.messages({
 			trouble === "away"
 				? "Der letzte Hinweis kam nicht an: Dort antwortet niemand."
 				: `Der letzte Hinweis wurde dort abgelehnt (${trouble}).`,
-		alertTitle: (event: AlertEvent, project: string, name: string, isPull: boolean) =>
-			`${project}: ${name} ${isPull && event === "fails" ? "bekommt den Pull Request nicht in Ordnung" : { asks: "fragt dich etwas", fails: "braucht Hilfe", review: "hat einen Pull Request zur Durchsicht", done: "ist fertig" }[event]}`,
+		alertSays: (event: AlertEvent, name: string, isPull: boolean) =>
+			`${name} ${isPull && event === "fails" ? "bekommt den Pull Request nicht in Ordnung" : HAPPENED_DE[event]}`,
 		cardSchedule: "Zeitplan gesetzt",
 		cardUnschedule: "Zeitplan gelöscht",
 		suggested: "Vorgeschlagen",

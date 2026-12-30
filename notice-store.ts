@@ -52,6 +52,15 @@ export const AlertSetting = obj({
 /** What a Coordinator's people chose (see `AlertSetting`). */
 export type AlertSetting = Static<typeof AlertSetting>;
 
+/** The settings where people chose nothing yet. */
+export const NO_ALERTS_SET: Omit<AlertSetting, "coordinator"> = {
+	events: [...FIRST_ALERTS],
+	address: "",
+	form: "ntfy",
+	origin: "",
+	trouble: "",
+};
+
 /** A notice that waits to be sent, tried `tries` times. */
 const Waiting = obj({ ...NoticeFacts, tries: int() });
 
@@ -78,8 +87,8 @@ export const NoticeStore = coordinatorPlugin.local("notices", {
 		waits: queries(obj({ id: str(), due: EpochMs }), { all: obj({}) }),
 		/** What of a Coordinator's waits to be sent at `at`, the oldest first. */
 		waiting: method(obj({ ...Of, at: EpochMs }), arr(Waiting)),
-		/** Notes that nothing more is to be sent of `ids`, and what is in the way. */
-		sent: method(obj({ ...Of, ids: arr(str()), trouble: str() }), nul()),
+		/** Notes that nothing more is to be sent of `ids`, and what is in the way where that was tried. */
+		sent: method(obj({ ...Of, ids: arr(str()), trouble: opt(str()) }), nul()),
 		/** Has `ids` be tried again at `at`, for `trouble`. */
 		later: method(obj({ ...Of, ids: arr(str()), at: EpochMs, trouble: str() }), nul()),
 		/** What a Coordinator's people chose. */
@@ -130,28 +139,20 @@ export function serveNoticeStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(NoticeStore, (_params, self) => {
 		const notices = self.table(Notices);
 		const settings = self.table(Settings);
-		/** The settings of one whose people chose nothing yet. */
-		const unset = (coordinator: CoordinatorId): AlertSetting => ({
-			coordinator,
-			events: [...FIRST_ALERTS],
-			address: "",
-			form: "ntfy",
-			origin: "",
-			trouble: "",
-		});
+		const unset = (coordinator: CoordinatorId): AlertSetting => ({ coordinator, ...NO_ALERTS_SET });
 		type Row = RowOf<ColumnsOf<typeof Notices>>;
-		const factsOf = ({ coordinator: _coordinator, due: _due, tries: _tries, event, ...facts }: Row): Notice => ({
-			...facts,
+		const FACTS = ["id", "event", "session", "name", "text", "url", "at"] as const;
+		const factsOf = ({ id, event, session, name, text, url, at }: Pick<Row, (typeof FACTS)[number]>): Notice => {
 			// Cast: written from a `Notice`.
-			event: event as AlertEvent,
-		});
+			return { id, event: event as AlertEvent, session, name, text, url, at };
+		};
 		// Cast: written from an `AlertSetting`.
 		const settingOf = (row: RowOf<ColumnsOf<typeof Settings>>) => ({ ...row, form: row.form as AlertForm });
 		// Index `by_coordinator`.
-		const of = ({ coordinator }: { coordinator: CoordinatorId }) =>
+		const of = ({ coordinator }: { coordinator: CoordinatorId }, order: "asc" | "desc" = "desc") =>
 			query(Notices)
 				.where((row) => eq(row.coordinator, coordinator))
-				.orderBy((row) => row.at, "desc");
+				.orderBy((row) => row.at, order);
 		// Index `by_due`.
 		const waiting = () =>
 			query(Notices)
@@ -172,7 +173,11 @@ export function serveNoticeStore(host: FacetHost<PiRoamPrincipal>): void {
 			if (row !== undefined && row.trouble !== trouble) tx.update(settings, { coordinator }, { trouble });
 		};
 		const members: Implementation<typeof NoticeStore, Ctx<PiRoamPrincipal>> = {
-			notices: self.queries(notices, { map: factsOf }, { of }),
+			notices: self.queries(
+				notices,
+				{ map: factsOf, reads: FACTS },
+				{ of: (args: { coordinator: CoordinatorId }) => of(args) },
+			),
 			waits: self.queries(
 				notices,
 				{ map: ({ id, due }) => ({ id, due }), reads: ["id", "due"] },
@@ -186,7 +191,10 @@ export function serveNoticeStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (!events.includes(event)) return false;
 					tx.put(notices, { coordinator, ...notice, due: address === "" ? NO_TIME : at, tries: 0 });
 					const old = epochPlus(at, -KEPT_MS);
-					tx.deleteWhere(notices, (row) => and(eq(row.coordinator, coordinator), lt(row.at, old)));
+					// Looked at first: deleting has everyone who reads notices read them again.
+					const { items } = await tx.page(notices, of({ coordinator }, "asc"), 1);
+					if (items.some((one) => one.at < old))
+						tx.deleteWhere(notices, (row) => and(eq(row.coordinator, coordinator), lt(row.at, old)));
 					return true;
 				}, ctx),
 			due: async ({ at }, ctx) => {
@@ -212,7 +220,7 @@ export function serveNoticeStore(host: FacetHost<PiRoamPrincipal>): void {
 			sent: ({ coordinator, ids, trouble }, ctx) =>
 				self.tx(async (tx) => {
 					for (const id of ids) await changed(tx, { coordinator, id }, () => ({ due: NO_TIME }));
-					await noted(tx, coordinator, trouble);
+					if (trouble !== undefined) await noted(tx, coordinator, trouble);
 					return null;
 				}, ctx),
 			later: ({ coordinator, ids, at, trouble }, ctx) =>

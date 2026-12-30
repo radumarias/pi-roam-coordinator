@@ -3,15 +3,12 @@
 // there already as the page opened is no news.
 
 import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { idOf } from "@earendil-works/pi-roam/v1";
-import { useLinks, useMessages, usePageSlot, useThing, useThings } from "@earendil-works/pi-roam/v1/web";
+import { useLinks, useMessages, usePageSlot, useThing } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { CoordinatorKind, type Notice } from "./contract.ts";
-import { useCoordinators } from "./coordinators.ts";
+import { useCoordinators, useOwnCoordinator } from "./coordinators.ts";
 import { messages } from "./messages.ts";
 import { AlertsHere } from "./slots.ts";
-
-const OWN = { kind: CoordinatorKind, from: "here" } as const;
 
 const NOTICES = ["notices"] as const;
 
@@ -23,16 +20,14 @@ export function PageAlerts() {
 
 /** Those of all the reader's coordinators. */
 function Everywhere() {
-	const all = useCoordinators();
+	const all = useCoordinators(false);
 	if (all.kind !== "ready") return null;
 	return all.rows.map(({ workspace, name }) => <Project key={workspace} name={name} workspace={workspace} />);
 }
 
 /** Those of the coordinator in `workspace`, called `name`. */
 function Project({ workspace, name }: { readonly workspace: WorkspaceId; readonly name: string }) {
-	const things = useThings(workspace, OWN);
-	const rows = things.kind === "ready" ? things.rows : [];
-	const coordinator = rows.map((row) => idOf(CoordinatorKind, row)).find((id) => id !== undefined);
+	const { coordinator } = useOwnCoordinator(workspace);
 	const hold = useThing(CoordinatorKind, workspace, coordinator, NOTICES);
 	const notices = hold.kind === "ready" ? hold.held.data.notices : undefined;
 	const { t } = useMessages(messages);
@@ -42,13 +37,14 @@ function Project({ workspace, name }: { readonly workspace: WorkspaceId; readonl
 		if (!document.hidden && document.hasFocus()) return;
 		try {
 			// Another tab's of the same takes its place.
-			const told = new Notification(t("alertTitle", event, name, thread, url !== ""), {
+			const told = new Notification(`${name}: ${t("alertSays", event, thread, url !== "")}`, {
 				body: text,
 				tag: `${coordinator}:${id}`,
 			});
 			told.onclick = () => {
 				window.focus();
-				links.open({ kind: "workspace", workspace: session });
+				if (url === "") links.open({ kind: "workspace", workspace: session });
+				else window.open(url, "_blank", "noopener");
 				told.close();
 			};
 		} catch {

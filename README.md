@@ -195,7 +195,7 @@ review, and a thread that is done. The first three are on. There are two ways, a
   - Anything else gets `{ "title", "text", "link" }` as JSON.
 
 An alert holds the project's and the thread's name and up to a page of the question, the answer or what went wrong, and
-leads to the thread. What happens at the same time comes in one. While the address doesn't answer it is tried again for
+leads to the thread or its pull request. What happens at the same time comes in one. While the address doesn't answer it is tried again for
 about an hour, and the settings say what is in the way.
 
 - The address is as good as a password. Once saved, only its server's name is shown.

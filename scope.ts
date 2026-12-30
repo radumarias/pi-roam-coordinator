@@ -1,9 +1,18 @@
-// How the plugin's loops work: in a scope of its own each time (`scoped`), and for each Coordinator beside the others
-// (`Beside`).
+// How the plugin's loops work: in a scope of its own each time (`scoped`), for each Coordinator beside the others
+// (`Beside`), and when something is due (`whenDue`).
 
-import { type Context, type Ctx, type Host, type PiRoamPrincipal, reportError } from "@earendil-works/pi-roam/v1";
-
+import {
+	type Context,
+	type Ctx,
+	type EpochMs,
+	epochNow,
+	type Host,
+	NO_TIME,
+	type PiRoamPrincipal,
+	reportError,
+} from "@earendil-works/pi-roam/v1";
 import type { Bell } from "./bell.ts";
+import type { CoordinatorId } from "./contract.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
@@ -81,5 +90,55 @@ export class Beside {
 	/** Ends with all under way. The plugin's next version begins once a loop ends: beside it, it would do the same again. */
 	async ended(): Promise<void> {
 		await Promise.allSettled([...this.#under.values()].map(({ done }) => done));
+	}
+}
+
+/** The longest between two looks for what is due: a computer that slept does what it missed soon after. */
+const LOOK_MS = 60_000;
+
+/** What is due now, by Coordinator, and when the next after that is (`NO_TIME`: there is none). */
+export type Due<T> = { readonly due: ReadonlyMap<CoordinatorId, T>; readonly next: EpochMs };
+
+/**
+ * Does `act` for each Coordinator that `look` finds something due for, whenever it is, until `ctx` ends. `bell` is rung
+ * where that may be earlier; `what` names it where it fails.
+ */
+export async function whenDue<T>(
+	{
+		host,
+		bell,
+		look,
+		act,
+		what,
+	}: {
+		/** Asked each time: it changes with the server's version. */
+		readonly host: () => Pick<Host<PiRoamPrincipal>, "root">;
+		readonly bell: Bell;
+		readonly look: (now: EpochMs, root: Root) => Promise<Due<T>>;
+		readonly act: (coordinator: CoordinatorId, due: T, root: Root) => Promise<void>;
+		readonly what: string;
+	},
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<void> {
+	const beside = new Beside(bell);
+	let rung = false;
+	try {
+		for (;;) {
+			const at = host();
+			let wait = LOOK_MS;
+			try {
+				const now = epochNow();
+				const { due, next } = await at.root((root) => look(now, root), ctx);
+				for (const [coordinator, one] of due)
+					beside.start(coordinator, rung, () => scoped(at, (root) => act(coordinator, one, root), what, ctx));
+				if (next !== NO_TIME) wait = Math.min(next - now, LOOK_MS);
+			} catch (error) {
+				ctx.abortSignal?.throwIfAborted();
+				reportError(`coordinator: looking for ${what}`, error, ctx);
+			}
+			rung = await bell.wait(wait, ctx);
+		}
+	} finally {
+		await beside.ended();
 	}
 }

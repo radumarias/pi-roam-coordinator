@@ -4,6 +4,7 @@
 import { type Ctx, epochNow, type PiRoamPrincipal, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { AlertEvent, CoordinatorId } from "./contract.ts";
 import { NoticeStore } from "./notice-store.ts";
+import type { Question, Run } from "./run.ts";
 import { placed } from "./standing.ts";
 import { cut } from "./words.ts";
 
@@ -28,4 +29,24 @@ export async function notify(coordinator: CoordinatorId, news: News, root: Root)
 	if (at === undefined || at.private) return;
 	const notice = { id: `${event}:${key}`, event, session, name: at.name, text: cut(text, TEXT_MAX), url };
 	await (await root.get(NoticeStore, {})).add({ coordinator, ...notice, at: epochNow() }, root);
+}
+
+/**
+ * Has people be told of what a run of `session` came to: its questions that wait for them (`isOpen`), a failure, or its
+ * answer where the coordinator is told of that, too (`isLoud`).
+ */
+export async function notifyRun(
+	coordinator: CoordinatorId,
+	session: SessionId,
+	{ run, outcome, text, asks, news }: Run,
+	{ isLoud, isOpen }: { readonly isLoud: boolean; readonly isOpen: (question: Question) => Promise<boolean> },
+	root: Root,
+): Promise<void> {
+	const areOpen = await Promise.all(asks.map(isOpen));
+	const open = asks.filter((_, at) => areOpen[at]);
+	const told = (event: AlertEvent, text: string) =>
+		notify(coordinator, { event, session, key: `${session}:${run}`, text }, root);
+	if (open.length > 0) await told("asks", open.map((one) => one.text).join("\n"));
+	else if (outcome === "failed" && news) await told("fails", text);
+	else if (outcome === "answered" && isLoud) await told("done", text);
 }

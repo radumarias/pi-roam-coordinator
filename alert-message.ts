@@ -2,8 +2,12 @@
 // JSON (`writtenAs`), what may be an address (`addressIn`), and when one that couldn't go is tried again. Pure functions;
 // in English, as nobody knows who reads it there.
 
-import type { AlertEvent, AlertForm } from "./contract.ts";
-import { cut } from "./words.ts";
+import { type AlertEvent, type AlertForm, LINE_MAX } from "./contract.ts";
+import { messages } from "./messages.ts";
+import { cut, lineOf } from "./words.ts";
+
+/** The texts in the first language there is. */
+const english = messages.in(undefined);
 
 /** One thing to tell: what happened in the thread `name`, or to its pull request, its words, and where that is (`""`: unknown). */
 export type Told = {
@@ -17,18 +21,11 @@ export type Told = {
 /** An alert as people read it. */
 export type Message = { readonly title: string; readonly text: string; readonly link: string };
 
-const HOW: Readonly<Record<AlertEvent, string>> = {
-	asks: "asks you something",
-	fails: "needs help",
-	review: "has a pull request ready for review",
-	done: "is done",
-};
-
 /** The most things an alert names each. */
 const NAMED = 10;
 
-/** The longest title, and the longest line of several things, in characters. */
-const [TITLE_MAX, LINE_MAX] = [200, 200];
+/** The longest title, in characters. */
+const TITLE_MAX = 200;
 
 /** The longest text, in bytes: ntfy makes a file of what is over 4,096. */
 const TEXT_BYTES = 3_000;
@@ -38,15 +35,14 @@ export function messageOf(
 	told: readonly Told[],
 	{ project, link }: { readonly project: string; readonly link: string },
 ): Message {
-	const says = ({ name, event, isPull }: Told) =>
-		`${cut(name, 100)} ${event === "fails" && isPull === true ? "can't mend its pull request" : HOW[event]}`;
+	const says = ({ name, event, isPull = false }: Told) => english("alertSays", event, cut(name, 100), isPull);
 	const titled = (title: string) => cut(`${cut(project, 80)}: ${title}`, TITLE_MAX);
 	const [one, ...more] = told;
 	if (one !== undefined && more.length === 0)
 		return { title: titled(says(one)), text: inBytes(one.text.trim(), TEXT_BYTES), link: one.link };
 	const lines = told
 		.slice(0, NAMED)
-		.map((each) => cut([says(each), each.text.trim().split("\n")[0]].filter(Boolean).join(": "), LINE_MAX));
+		.map((each) => cut([says(each), lineOf(each.text)].filter(Boolean).join(": "), LINE_MAX));
 	if (told.length > NAMED) lines.push(`and ${told.length - NAMED} more`);
 	return { title: titled(`${told.length} things for you`), text: inBytes(lines.join("\n"), TEXT_BYTES), link };
 }

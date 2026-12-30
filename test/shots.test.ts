@@ -45,6 +45,7 @@ import { PullStore } from "../pull-store.ts";
 import { ghAnswers } from "./gh.ts";
 import { git, testRepo } from "./repo.ts";
 import {
+	alertsFor,
 	as,
 	coordinating,
 	coordinatingAs,
@@ -422,12 +423,7 @@ describe("the app", () => {
 			const model = await modelAnswering(world, [ask, "I asked."]);
 			const tea = await coordinatorAnswering(world, ["Hi."]);
 			const b = page.browser;
-			const alerts = (test: (now: AlertsShown) => boolean, what: string) =>
-				coordinating(world, world.owner, tea, (ref, ctx) =>
-					until(withTicks(ref, "read")!.alerts, (now) => now !== null && test(now), within(what, ctx)).then(
-						(now) => now!,
-					),
-				);
+			const alerts = (test: (now: AlertsShown) => boolean, what: string) => alertsFor(world, tea, test, what);
 			await page.open(`/at/w/${tea.place}`);
 			await b.click("[data-coordinator-goal-link]");
 			await b.click(`[data-coordinator-alert-event="done"]`);
@@ -442,10 +438,10 @@ describe("the app", () => {
 			await b.click(`[data-pick-option="ntfy"]`);
 			await shot(b, "71-alert-address");
 			await b.click("[data-coordinator-alert-save]");
-			assert.equal((await alerts(({ to }) => to !== "", "the address")).form, "ntfy");
+			await alerts(({ to }) => to !== "", "the address");
 			await b.click("[data-coordinator-alert-test]");
 			await b.wait(`document.querySelector("[data-coordinator-alert-tested]") !== null`);
-			assert.equal(got.length, 1);
+			assert.deepEqual(got, ["Tea: this is a test"]);
 
 			// A browser that asks nobody, and a page nobody looks at.
 			await b.evaluate(

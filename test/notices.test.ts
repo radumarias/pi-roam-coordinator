@@ -15,10 +15,11 @@ import {
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { person, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
 import type { AlertsShown, Notice, SetAlerts } from "../contract.ts";
 import { NoticeStore } from "../notice-store.ts";
 import {
+	alertsFor,
 	as,
 	coordinating,
 	coordinatingAs,
@@ -33,6 +34,7 @@ import {
 	saidIn,
 	say,
 	script,
+	setPrivate,
 	type Tea,
 	thisMachine,
 	type World,
@@ -83,10 +85,7 @@ const ORIGIN = "https://pi.example";
 
 const set = (tea: Tea, alerts: SetAlerts, who = world.owner) =>
 	coordinating(world, who, tea, (ref, ctx) => withTicks(ref, "configure")!.setAlerts(alerts, ctx));
-const alertsOf = (tea: Tea, test: (alerts: AlertsShown) => boolean, what: string) =>
-	coordinating(world, world.owner, tea, (ref, ctx) =>
-		until(withTicks(ref, "read")!.alerts, (now) => now !== null && test(now), within(what, ctx)).then((now) => now!),
-	);
+const alertsOf = (tea: Tea, test: (alerts: AlertsShown) => boolean, what: string) => alertsFor(world, tea, test, what);
 const noticesOf = (tea: Tea, test: (all: readonly Notice[]) => boolean, what: string) =>
 	noticesFor(world, world.owner, tea, test, what);
 
@@ -161,17 +160,13 @@ describe("a thread that asks people something", () => {
 		const tea = await coordinatorAnswering(world, ["Hi."]);
 		await set(tea, { address, form: "ntfy" });
 		const thread = await newSession(world, tea.place, "Mine", { model });
-		await as(world, world.owner, async (ctx) => {
-			await withTicks(await ctx.get(Workspace, { workspace: thread }), "share")!.setPrivate({ private: true }, ctx);
-		});
+		await setPrivate(world, thread, true);
 		await say(world, thread, "Ask me");
 		await saidIn(world, thread, (text) => text.includes("I asked."), "its question");
 		await notesOf(world, world.owner, tea, ([note]) => note?.asking === true, "it noted");
 		assert.deepEqual(await noticesOf(tea, () => true, "no notice"), []);
 
-		await as(world, world.owner, async (ctx) => {
-			await withTicks(await ctx.get(Workspace, { workspace: thread }), "share")!.setPrivate({ private: false }, ctx);
-		});
+		await setPrivate(world, thread, false);
 		await set(tea, { events: ["done"] });
 		await say(world, thread, "Ask me again");
 		await notesOf(world, world.owner, tea, ([note]) => note?.line.includes("again") === true, "it noted");
@@ -208,7 +203,6 @@ describe("where alerts go", () => {
 		assert.deepEqual(shown, {
 			events: ["asks", "fails", "review"],
 			to: new URL(address).host,
-			form: "ntfy",
 			trouble: "",
 		});
 		await coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.testAlert({}, ctx));
@@ -239,7 +233,7 @@ describe("where alerts go", () => {
 			await place.hideThing({ thing: await thisMachine(world), shown: false }, ctx);
 		});
 		await set(tea, { address: "https://hooks.slack.com/services/x" }, editor);
-		assert.equal((await alertsOf(tea, ({ to }) => to !== "", "it")).form, "slack");
+		await alertsOf(tea, ({ to }) => to === "hooks.slack.com", "it");
 		await assert.rejects(set(tea, { address }, editor));
 		await assert.rejects(set(tea, { address: "https://localhost/x" }, editor));
 	});
@@ -265,9 +259,7 @@ it("is no longer sent of a thread made Private or gone meanwhile", async () => {
 	answers = 503;
 	const { tea, thread } = await asking({ address, form: "ntfy" });
 	await alertsOf(tea, ({ trouble }) => trouble === "503", "what is in the way");
-	await as(world, world.owner, async (ctx) => {
-		await withTicks(await ctx.get(Workspace, { workspace: thread }), "share")!.setPrivate({ private: true }, ctx);
-	});
+	await setPrivate(world, thread, true);
 	answers = 200;
 	await dueNow(tea);
 	const waits = () =>

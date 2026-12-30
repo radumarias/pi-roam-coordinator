@@ -106,7 +106,8 @@ export default defineFacet((host, self) => {
 			: partOf(
 					held,
 					objects,
-					[asked, writing(held), readying(held, objects, folder)],
+					asked,
+					[writing(held), readying(held, objects, folder)],
 					ending(held, objects, questions, turns, folder),
 				);
 	});
@@ -122,10 +123,16 @@ async function workedIn(conversation: ConversationKey, { agent }: SessionObjects
 type Hook = NonNullable<HarnessPart["hooks"]>[number];
 
 /**
- * What a session right below the Coordinator `held` gets, by its role there; `before` are a thread's hooks on its tools
- * (its questions remembered, its folder seen to), `ending` tells of its runs.
+ * What a session right below the Coordinator `held` gets, by its role there; `asked` remembers its questions, `before` are
+ * a thread's other hooks on its tools (its folder seen to), `ending` tells of its runs.
  */
-function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], ending: Hook): HarnessPart {
+function partOf(
+	held: HeldCoordinator,
+	objects: SessionObjects,
+	asked: Hook,
+	before: Hook[],
+	ending: Hook,
+): HarnessPart {
 	const session = withTicks(held.ref, "read")?.session;
 	// Not read yet, or taken away: nothing until the grant gives it.
 	if (session === undefined) return {};
@@ -140,7 +147,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 			return { again };
 		case "private":
 			// Its runs too: the coordinator hears of them once the session is shared again.
-			return { again, prompt: [sectionOf(held, objects)], hooks: [...before, ending] };
+			return { again, prompt: [sectionOf(held, objects)], hooks: [asked, ...before, ending] };
 		case "coordinator":
 			return {
 				again,
@@ -148,7 +155,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room, suggest some for people to start, set a schedule for one. And its notes: read, keep, drop one.",
 				tools: [...coordinatorTools(held.thing), ...memoryTools(held.thing)],
 				prompt: [sectionOf(held, objects), remembered(held, objects)],
-				hooks: [handingOn(objects), ending],
+				hooks: [asked, handingOn(objects), ending],
 			};
 		case "thread":
 			return {
@@ -157,7 +164,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 					"The workspace's coordinator: note in one line where your work stands, or say that a report needs nothing of it. And the workspace's notes: read, keep, drop one.",
 				tools: [noteTool(held.thing), quietTool(), ...memoryTools(held.thing)],
 				prompt: [sectionOf(held, objects), remembered(held, objects)],
-				hooks: [...before, ending],
+				hooks: [asked, ...before, ending],
 			};
 	}
 }

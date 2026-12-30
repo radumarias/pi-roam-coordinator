@@ -8,7 +8,7 @@ import { ExpandLessIcon, ExpandMoreIcon, useKindIcon, useLinks, useMessages } fr
 import type { EntryRendererProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
 import styles from "./app.module.css";
-import type { Made, ReportData } from "./contract.ts";
+import type { Made, Outcome, ReportData } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { lineOf } from "./words.ts";
 
@@ -23,8 +23,12 @@ export function ReportBody({ entry }: EntryRendererProps<ReportData>) {
 	const links = useLinks();
 	const [open, setOpen] = useState(false);
 	const { thread, outcome, text, made = NONE, quiet } = entry.data;
-	const said = { failed: t("reportFailed"), missed: t("reportMissed"), joined: t("reportJoined") };
-	const line = outcome in said ? said[outcome as keyof typeof said] : lineOf(text);
+	const said: Partial<Record<Outcome, string>> = {
+		failed: t("reportFailed"),
+		missed: t("reportMissed"),
+		joined: t("reportJoined"),
+	};
+	const line = said[outcome] ?? lineOf(text);
 	const href = links.href({ kind: "workspace", workspace: thread });
 	// A line may be cut by its two rows: then the whole of it is one press away too.
 	const more = text.trim() !== line || line.length > ROWS_HOLD;

@@ -89,9 +89,11 @@ function wordsOf(raw: string): string {
  */
 export function briefText(brief: string, words: string | undefined): string {
 	if (words === undefined || words.trim() === "") return brief;
-	const quoted = words.trim().split("\n").join("\n> ");
-	return `A person wrote:\n\n> ${quoted}\n\nOther threads do whatever else is in that. Your task is this and nothing more:\n\n${brief}`;
+	return `A person wrote:\n\n${linesQuoted(words.trim())}\n\nOther threads do whatever else is in that. Your task is this and nothing more:\n\n${brief}`;
 }
+
+/** `text` as a quotation, each of its lines marked. */
+const linesQuoted = (text: string) => `> ${text.split("\n").join("\n> ")}`;
 
 const HOW: Readonly<Record<Outcome, string>> = {
 	answered: "finished a run",
@@ -103,9 +105,12 @@ const HOW: Readonly<Record<Outcome, string>> = {
 
 /** What stands under a report the coordinator wasn't woken for: its thread said so, or it tells of before. */
 const THREAD_QUIET = "(It says that this needs nothing of you: you were not woken, and nobody waits for a word on it.)";
-const JOINED_QUIET =
-	"(You were not woken for this, and nothing is to be done: it is for you to know. It was said to that thread, never to " +
-	`you. ${toolName("read")} has all of it, ${toolName("message")} one message whole.)`;
+const JOINED_QUIET = "(You were not woken for this, and nothing is to be done: it is for you to know.)";
+
+/** What stands under a report of before, woken for it or not. */
+const JOINED_READ =
+	`(It was said to that thread, never to you. ${toolName("read")} has all of it, ${toolName("message")} one message ` +
+	"whole.)";
 
 /** What the coordinator reads when a thread ended a run: how, its answer, and what people said in it meanwhile. */
 export function reportText(report: {
@@ -126,9 +131,10 @@ export function reportText(report: {
 			: `\n\nWhat people said in this thread, as the app recorded it (it counts as if they had said it to you):\n${said}`;
 	const things =
 		made.length === 0 ? "" : `\n\nIts report shows people links to: ${made.map((thing) => thing.name).join(", ")}.`;
-	const why = outcome === "joined" ? JOINED_QUIET : THREAD_QUIET;
-	const nothing = quiet === true ? `\n\n${why}` : "";
-	return `Thread "${name}" (${thread}) ${how}.${answer}${things}${people}${nothing}`;
+	const isJoined = outcome === "joined";
+	const before = isJoined ? `\n\n${JOINED_READ}` : "";
+	const nothing = quiet === true ? `\n\n${isJoined ? JOINED_QUIET : THREAD_QUIET}` : "";
+	return `Thread "${name}" (${thread}) ${how}.${answer}${things}${people}${before}${nothing}`;
 }
 
 /** The most kept of what people said in a thread between two reports. */
@@ -182,7 +188,8 @@ export function pastText(past: Pick<Past, "began" | "asked" | "answer"> | undefi
 	const { began, asked, answer } = past;
 	const parts = [
 		"What was done in this session before it was a thread here, in short.",
-		...(began === null ? [] : [`It began with [${began.entry}] ${began.by}:`, quote(began)]),
+		`It began with [${began.entry}] ${began.by}:`,
+		quote(began),
 		...(asked.length === 0
 			? []
 			: ["What people wrote there since, the newest last:", asked.map(lineOfPast).join("\n")]),
@@ -194,13 +201,13 @@ export function pastText(past: Pick<Past, "began" | "asked" | "answer"> | undefi
 const START = " (only its start)";
 
 /** A message of the past, each of its lines marked as quoted. */
-const quote = ({ text, cut }: ThreadMessage) => `> ${text.split("\n").join("\n> ")}${cut ? `\n\n${START.trim()}` : ""}`;
+const quote = ({ text, cut }: ThreadMessage) => `${linesQuoted(text)}${cut ? `\n\n${START.trim()}` : ""}`;
 
 /** How much of a message a line of the past holds. */
 const PAST_LINE_MAX = 500;
 
 function lineOfPast({ entry, by, text, cut: isCut }: ThreadMessage): string {
-	const whole = text.replace(/\s+/g, " ");
+	const whole = inOneLine(text);
 	const line = cut(whole, PAST_LINE_MAX);
 	return `- [${entry}] ${by}: ${line}${isCut || line !== whole ? START : ""}`;
 }

@@ -6,8 +6,6 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
 import { callAnswer } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace } from "../contract.ts";
-import { sweep } from "../reports.ts";
-import { Turns } from "../turns.ts";
 import {
 	coordinatingAs,
 	coordinatorAnswering,
@@ -24,6 +22,7 @@ import {
 	script,
 	setPrivate,
 	steering,
+	swept,
 	type Tea,
 	TOOLS,
 	type World,
@@ -41,12 +40,6 @@ afterEach(async () => {
 	await world.t.close(context);
 	assert.deepEqual(errors, []);
 });
-
-/** One sweep to which all that was said counts as told or missed. */
-function swept(): Promise<void> {
-	const looks = { workers: () => world.t.workers(context), started: new Map(), arrivesMs: -1_000 };
-	return world.t.host.root((ctx) => sweep(world.t.host, new Turns(), looks, ctx), context);
-}
 
 /** A session "Green tea" at `place` whose model gives `answers`, the first of them given to "Compare the shops". */
 async function worked(place: World["pi"], ...answers: readonly string[]): Promise<SessionId> {
@@ -70,7 +63,7 @@ const isNew = (chat: string) => chat.split("is new here").length - 1;
 /** Sweeps until the coordinator's chat holds a first report: a session's row says a moment too long that it is busy. */
 async function firstReport(tea: Tea): Promise<string> {
 	await eventually(async () => {
-		await swept();
+		await swept(world);
 		return isNew(await chatOf(tea)) > 0;
 	}, "the first report");
 	return chatOf(tea);
@@ -91,7 +84,7 @@ describe("a session with work of before", () => {
 		assert.equal((await noticesFor(world, world.owner, tea, () => true, "no alert")).length, 0);
 
 		// From then on it is a thread like any other.
-		await swept();
+		await swept(world);
 		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread: session, message: "Make a table" }, ctx));
 		const after = await chatOf(tea, (text) => text.includes("assistant: Heard."), "its report");
 		assert.match(after, /is new here[\s\S]*finished a run[\s\S]*A table, too\./);
@@ -109,7 +102,7 @@ describe("a session with work of before", () => {
 		const chat = await chatOf(tea, (text) => isNew(text) > 0, "the first report");
 		assert.match(chat, /> Compare the shops[\s\S]*> Three shops\./);
 		assert.doesNotMatch(chat, /Add prices|Prices are in/);
-		await swept();
+		await swept(world);
 		assert.equal(isNew(await chatOf(tea)), 1);
 	});
 
@@ -172,8 +165,8 @@ describe("a session with work of before", () => {
 		await answered(session, "Three shops.");
 		await setPrivate(world, session, true);
 		await movedTo(tea, session);
-		await swept();
-		await swept();
+		await swept(world);
+		await swept(world);
 		assert.equal(isNew(await chatOf(tea)), 0);
 		await setPrivate(world, session, false);
 		assert.match(await firstReport(tea), /> Three shops\./);
@@ -185,10 +178,10 @@ describe("a session without any", () => {
 		const tea = await coordinatorAnswering(world, ["Heard."]);
 		const model = await modelAnswering(world, ["Three shops."]);
 		const session = await newSession(world, tea.place, "Green tea", { model });
-		await swept();
+		await swept(world);
 		await say(world, session, "Compare the shops");
 		await notesOf(world, world.owner, tea, ([note]) => note?.line === "Three shops.", "its line");
-		await swept();
+		await swept(world);
 		assert.equal(await chatOf(tea), "");
 	});
 
@@ -200,7 +193,7 @@ describe("a session without any", () => {
 			ref.tell({ thread: session, message: "Only tea", steer: true }, ctx),
 		);
 		const chat = await chatOf(tea, (text) => text.includes("assistant: Heard."), "its report");
-		await swept();
+		await swept(world);
 		assert.equal(isNew(chat) + isNew(await chatOf(tea)), 0);
 	});
 });

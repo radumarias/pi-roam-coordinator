@@ -343,7 +343,7 @@ export async function give(
 	const folder = await folderOf(work, thread, root);
 	if (folder?.took === requestId) return;
 	await giveModel(own, thread, root);
-	const from = await heardFrom(acting, own, thread, root);
+	const from = await seenFrom(acting, own, thread, true, root);
 	if (folder !== undefined && mustPrepare(folder)) {
 		const row = { resolved: false, line: lineOf(message), ...from };
 		await store.setThread({ coordinator, session: thread, ...row }, root);
@@ -366,24 +366,17 @@ export async function give(
 }
 
 /**
- * From when on a thread is followed that gets its first work from the coordinator, which hears first what it did before.
- * Of one that a person has at work both are left to its run's end.
+ * From when on a thread is followed that gets its first work (`isWork`) or mark; nothing for one followed already. What
+ * it did before isn't the coordinator's, though it hears of that with the first work. Should anything after be missed,
+ * that is noticed. Of one that a person has at work both are left to its run's end, but not when it is marked.
  */
-async function heardFrom(known: Known, own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>) {
+async function seenFrom(known: Known, own: Own, thread: SessionId, isWork: boolean, root: Ctx<PiRoamPrincipal>) {
 	if (await isFollowed(known, thread, root)) return {};
 	const live = (await sessionsAt(own, root)).find(({ session }) => session === thread);
-	if (live !== undefined && isBusy(live)) return {};
-	if (live !== undefined) await keepFirst(known, live, root);
-	return { touchedAt: live?.touchedAt ?? BEFORE_ALL };
-}
-
-/**
- * From when on a thread is followed that gets its first mark: what it did before isn't the coordinator's, but
- * should anything after be missed, that is noticed. Nothing for one followed already.
- */
-async function seenFrom(known: Known, own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>) {
-	if (await isFollowed(known, thread, root)) return {};
-	const live = (await sessionsAt(own, root)).find(({ session }) => session === thread);
+	if (isWork && live !== undefined) {
+		if (isBusy(live)) return {};
+		await keepFirst(known, live, root);
+	}
 	return { touchedAt: live?.touchedAt ?? BEFORE_ALL };
 }
 
@@ -676,7 +669,7 @@ export async function marked(
 	{ thread, resolved }: { readonly thread: SessionId; readonly resolved: boolean },
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<null> {
-	const seen = await seenFrom(known, own, thread, root);
+	const seen = await seenFrom(known, own, thread, false, root);
 	return known.store.setThread({ coordinator: known.coordinator, session: thread, resolved, ...seen }, root);
 }
 

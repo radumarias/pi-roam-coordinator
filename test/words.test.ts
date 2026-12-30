@@ -70,8 +70,13 @@ describe("a report", () => {
 
 	it("of what a thread did before says that nothing is to be done, not that its thread said so", () => {
 		const text = reportText({ ...TEA, outcome: "joined", text: "Before.", said: "", made: [], quiet: true });
-		assert.match(text, /^Thread "Tea" \(s1\) is new here\.\n\nBefore\.\n\n\(You were not woken for this/);
-		assert.match(text, /said to that thread, never to you[^\n]*__read/);
+		assert.match(
+			text,
+			/^Thread "Tea" \(s1\) is new here\.\n\nBefore\.\n\n\(It was said to that thread, never to you[^\n]*__read/,
+		);
+		assert.match(text, /\n\n\(You were not woken for this[^\n]*$/);
+		const woken = reportText({ ...TEA, outcome: "joined", text: "Before.", said: "", made: [] });
+		assert.match(woken, /never to you[^\n]*$/);
 	});
 
 	it("names what people can open from it", () => {

@@ -5,7 +5,7 @@ import { arr, nul, obj, type Static, union } from "@earendil-works/pi-roam/v1";
 import { inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/worker";
 import { ThreadMessage } from "./contract.ts";
-import { raisedIn, type Source, settledBy, spokenIn } from "./history.ts";
+import { raisedBy, raisedIn, type Source, settledBy, spokenIn, wordsOf } from "./history.ts";
 import { Question } from "./run.ts";
 import { cut } from "./words.ts";
 
@@ -14,7 +14,7 @@ import { cut } from "./words.ts";
  * oldest first), its newest `answer`, and the questions it asked people lately that nobody had settled then (`asks`).
  */
 export const Past = obj({
-	began: union([ThreadMessage, nul()]),
+	began: ThreadMessage,
 	asked: arr(ThreadMessage),
 	answer: union([ThreadMessage, nul()]),
 	asks: arr(Question),
@@ -36,22 +36,24 @@ export const PART_MAX = 4_000;
 const PAGE = 100;
 const LOOKED_MAX = 2_000;
 
-/** Reads what was said in `history` before entry `until`, all of it when left out. */
-export async function readPast(history: History, until = Number.MAX_SAFE_INTEGER): Promise<Past> {
+/** Reads what was said in `history` before entry `until`, all of it when left out; `null` where nobody gave it anything. */
+export async function readPast(history: History, until = Number.MAX_SAFE_INTEGER): Promise<Past | null> {
 	const began = await beginningOf(history, until);
-	if (began === null) return { began, asked: [], answer: null, asks: [] };
+	if (began === null) return null;
 	const asked: ThreadMessage[] = [];
 	const asks: Question[] = [];
-	const settled = new Set<string | undefined>();
+	const settled = new Set<string>();
 	let answer: ThreadMessage | null = null;
 	let last = until - 1;
 	for (let left = LOOKED_MAX; left > 0 && (asked.length < ASKED_MAX || answer === null); left -= PAGE) {
 		const entries = await history.back(last, PAGE);
 		for (const entry of entries) {
-			settled.add(settledBy(entry));
-			const ask = await raisedIn(entry, history);
-			if (ask !== undefined && !settled.has(ask.request)) asks.push(ask);
-			else if (isAnswer(entry)) answer ??= await messageIn(entry, history);
+			const [end, raised] = [settledBy(entry), raisedBy(entry)];
+			if (end !== undefined) settled.add(end);
+			else if (raised !== undefined) {
+				const ask = settled.has(raised) ? undefined : await raisedIn(entry, history);
+				if (ask !== undefined) asks.push(ask);
+			} else if (isAnswer(entry)) answer ??= await messageIn(entry, history);
 			else if (entry.id > began.entry && asked.length < ASKED_MAX && inputAuthor(entry)?.kind === "person") {
 				const message = await messageIn(entry, history);
 				if (message !== null) asked.push(message);
@@ -79,10 +81,9 @@ async function beginningOf(history: History, until: number): Promise<ThreadMessa
 }
 
 /** Whether `entry` is what the agent ended a run with: words that weren't cut off, and nothing it called. */
-function isAnswer({ model }: EntryRecord): boolean {
-	const message = model?.[0];
-	if (message?.role !== "assistant" || message.stopReason !== "stop") return false;
-	return message.content.some((part) => part.type === "text" && part.text.trim() !== "");
+function isAnswer(entry: EntryRecord): boolean {
+	const message = entry.model?.[0];
+	return message?.role === "assistant" && message.stopReason === "stop" && wordsOf(entry) !== "";
 }
 
 /** What `entry` says, `PART_MAX` of it at most; `null` for one that says nothing. */

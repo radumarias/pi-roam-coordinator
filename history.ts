@@ -66,6 +66,11 @@ export async function raisedIn(entry: EntryRecord, source: Source): Promise<Ques
 	return { request: requestIn(entry).request, text, cut };
 }
 
+/** The question `entry` raised, by its request alone; `undefined` for any other entry. */
+export function raisedBy(entry: EntryRecord): string | undefined {
+	return entry.kind === RAISED ? requestIn(entry).request : undefined;
+}
+
 /** The question whose end `entry` is; `undefined` for any other entry. */
 export function settledBy(entry: EntryRecord): string | undefined {
 	return entry.kind === SETTLED ? requestIn(entry).request : undefined;

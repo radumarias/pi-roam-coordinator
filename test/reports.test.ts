@@ -779,13 +779,13 @@ describe("what happened unseen", () => {
 	});
 
 	it("is told of a session whose worker died as it worked, before anything else is known of it", async () => {
-		const model = await modelAnswering(world, ["First.", callAnswer("bash", { command: "sleep 60" })]);
+		const model = await modelAnswering(world, ["First.", ...WORKING]);
 		const tea = await coordinatorAnswering(world, ["Heard."]);
 		const session = await newSession(world, world.pi, "Green tea", { model });
 		await say(world, session, "Hello");
 		await saidIn(world, session, (text) => text.includes("assistant: First."), "its answer");
 		await say(world, session, "Wait");
-		await saidIn(world, session, (text) => text.includes("sleep 60"), "it at work");
+		await saidIn(world, session, (text) => text.includes("sleep 3"), "it at work");
 		const worker = (await world.t.workers(context))[session];
 		assert.ok(worker !== undefined && "pid" in worker);
 		process.kill(worker.pid, "SIGKILL");

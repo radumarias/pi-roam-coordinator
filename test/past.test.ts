@@ -69,20 +69,20 @@ describe("what was done before", () => {
 	});
 
 	it("is nothing where nobody wrote anything", async () => {
-		assert.deepEqual(await readPast(history({ kind: "x" })), { began: null, asked: [], answer: null, asks: [] });
+		assert.equal(await readPast(history({ kind: "x" })), null);
 	});
 
 	it("ends before the entry given: what follows is told by itself", async () => {
 		const all = history(mario("One"), says("First."), mario("Two"), says("Second."));
-		const { asked, answer } = await readPast(all, 3);
-		assert.deepEqual([asked, answer?.text], [[], "First."]);
-		assert.equal((await readPast(all, 1)).began, null);
+		const past = await readPast(all, 3);
+		assert.deepEqual([past?.asked, past?.answer?.text], [[], "First."]);
+		assert.equal(await readPast(all, 1), null);
 	});
 
 	it("holds the newest of many messages, in order, and of a long one its start", async () => {
 		const many = Array.from({ length: 300 }, (_, at) => [mario(`Step ${at}`), says(`Done ${at}.`)]).flat();
-		const { began, asked, answer } = await readPast(history(mario("x".repeat(9_000)), ...many));
-		assert.deepEqual([began!.text.length, began!.cut], [PART_MAX, true]);
+		const { began, asked, answer } = (await readPast(history(mario("x".repeat(9_000)), ...many)))!;
+		assert.deepEqual([began.text.length, began.cut], [PART_MAX, true]);
 		assert.deepEqual(
 			asked.map(({ text }) => text),
 			Array.from({ length: ASKED_MAX }, (_, at) => `Step ${300 - ASKED_MAX + at}`),
@@ -92,12 +92,12 @@ describe("what was done before", () => {
 
 	it("takes no words that were cut off for an answer", async () => {
 		const all = history(mario("One"), says("First."), mario("Two"), ended("aborted", "I will now"));
-		assert.equal((await readPast(all)).answer?.text, "First.");
+		assert.equal((await readPast(all))?.answer?.text, "First.");
 	});
 
 	it("knows the questions it asked that nobody answered yet", async () => {
 		const all = [mario("Clean up"), raised("r1"), says("Asked."), settled("r1"), raised("r2")];
-		const asked = async (until?: number) => (await readPast(history(...all), until)).asks;
+		const asked = async (until?: number) => (await readPast(history(...all), until))?.asks;
 		assert.deepEqual(await asked(), [{ request: "r2", text: "", cut: true }]);
 		assert.deepEqual(await asked(4), [{ request: "r1", text: "", cut: true }]);
 	});

@@ -26,7 +26,7 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
-import { type CoordinatorId, ReportEntry } from "./contract.ts";
+import { ReportEntry } from "./contract.ts";
 import { firstReport, isNew, keepFirst } from "./joined.ts";
 import { limited, limitsMoved, limitUnknown } from "./limits.ts";
 import { madeIn } from "./made.ts";
@@ -54,7 +54,7 @@ import {
 	rowsOf,
 	sessionsAt,
 } from "./standing.ts";
-import { CoordinatorStore, type StoredReport, type StoredThread, UNKNOWN } from "./store.ts";
+import { CoordinatorStore, type NewReport, type StoredReport, type StoredThread, UNKNOWN } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { lineOf, missedText, reportText, saidText, settledLine, wroteLine } from "./words.ts";
 import { askSoon } from "./worktrees.ts";
@@ -88,6 +88,9 @@ export function serveReports(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 	});
 }
 
+/** Of how many sessions one sweep reads what they did before: each one's worker stays up until it is over. */
+const FIRSTS_MAX = 10;
+
 /** Looks after every Coordinator once; what fails for one is reported and tried again at the next sweep. */
 export async function sweep(host: Root, turns: Turns, looks: Looks, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
 	let after: string | undefined;
@@ -119,14 +122,16 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 	const rows = await rowsOf(known, sessions, root);
 	const { store, coordinator } = known;
 	await limitsMoved(coordinator, sessions, root);
+	let firsts = 0;
 	for (const one of live) {
 		const row = rows.get(one.session);
 		if (row?.here === false) await store.setThread({ coordinator, session: one.session, here: true }, root);
 		if (isBusy(one)) await refreshed(one, looks, root);
 		else if (!unseen(one.touchedAt, row?.touchedAt ?? NO_TIME, looks)) continue;
 		// `line`: known to a version that didn't note what it saw.
-		else if (row === undefined || (isNew(row) && row.line === "")) await keepFirst(known, one, root);
-		else await missed(known, one, looks, root);
+		else if (row === undefined || (isNew(row) && row.line === "")) {
+			if (firsts < FIRSTS_MAX && (await keepFirst(known, one, root))) firsts += 1;
+		} else await missed(known, one, looks, root);
 	}
 	await markAbsent(known, own, new Set(sessions), root);
 	await deliver(known, root);
@@ -220,8 +225,6 @@ function missedReport(
 	return { run, at: to, outcome: "missed", text, said };
 }
 
-type NewReport = Omit<StoredReport, "coordinator" | "session">;
-
 /** The row of a thread with what people said there. */
 async function wholeOf(
 	store: Known["store"],
@@ -274,7 +277,7 @@ export function ended(host: Root, known: Known, session: SessionId, ended: Run):
 			const { store, coordinator, turns } = known;
 			await turns.in(`thread:${coordinator}:${session}`, async () => {
 				const row = await wholeOf(store, { coordinator, session }, root);
-				const news = await told(run, row, known.coordinator, session, explored, root);
+				const news = await told(run, row, { coordinator, session }, explored, root);
 				// First: it would be told loudly otherwise if this stopped in between.
 				const isQuiet = needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === "");
 				if (isQuiet) await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
@@ -329,8 +332,7 @@ const QUESTIONS_KEPT = 20;
 async function told(
 	run: Run,
 	row: StoredThread | undefined,
-	coordinator: CoordinatorId,
-	session: SessionId,
+	thread: Pick<StoredThread, "coordinator" | "session">,
 	explored: boolean,
 	root: Ctx<PiRoamPrincipal>,
 ) {
@@ -344,8 +346,8 @@ async function told(
 	}
 	// Named the same way. A run told of without its first entry is of a worker of before.
 	const isLater = isNew(row) && run.before !== NO_TIME && run.first !== undefined;
-	const named = { run: run.run - 1, at: run.before, until: run.first };
-	const first = isLater ? await firstReport(coordinator, session, named, root) : undefined;
+	const named = { run: run.run - 1, at: run.before, until: run.first, explored };
+	const first = isLater ? await firstReport(thread, named, root) : undefined;
 	reports.push(...(first?.reports ?? []));
 	// A run going on with a failed one begins with what was told of that.
 	const lately = run.said.filter(({ entry }) => entry > taken);

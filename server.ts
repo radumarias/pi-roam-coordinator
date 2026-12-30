@@ -7,6 +7,7 @@ import {
 	BACKGROUND_CONTEXT,
 	defineFacet,
 	forbidden,
+	invalid,
 	type SessionId,
 	Workspace,
 } from "@earendil-works/pi-roam/v1";
@@ -39,6 +40,7 @@ import {
 	SessionDefaultsKind,
 } from "@earendil-works/pi-roam/v1/sessions";
 import { Bell } from "./bell.ts";
+import { cloned, cloneTarget, serveCloner } from "./cloning.ts";
 import {
 	COORDINATOR_SWITCHES,
 	CoordinatedWorkspace,
@@ -87,6 +89,7 @@ export default defineFacet((host, self) => {
 	/** Rung when there is a pull request to ask about. */
 	const pulls = new Bell();
 	serveStore(host);
+	serveCloner(host);
 	serveQueueStore(host);
 	serveWorkStore(host);
 	servePullStore(host);
@@ -110,8 +113,11 @@ export default defineFacet((host, self) => {
 			const caller = callerOf(by);
 			const requires: Requirement[] = [];
 			let location: LocationChoiceOrNull = above.location;
-			if (input.location !== undefined) {
-				const chosen = input.location;
+			const { clone } = input;
+			if (clone !== undefined && input.location !== undefined)
+				throw invalid("args", "coordinator: name a project to clone or a location, not both");
+			const chosen = clone === undefined ? input.location : await cloneTarget(clone, ctx);
+			if (chosen !== undefined) {
 				const machine: MachineId = chosen.kind === "folder" ? chosen.location.machine : chosen.machine;
 				// A person or agent must pass the machine rule there, now and at the commit.
 				if (caller.kind !== "server")
@@ -126,6 +132,7 @@ export default defineFacet((host, self) => {
 					chosen.kind === "scratch"
 						? chosen
 						: { kind: "folder", location: await placedLocation(parent, chosen.location, ctx) };
+				if (clone !== undefined) location = await cloned(parent, clone.repository, location, ctx);
 			}
 			if (location === null && (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value === "")
 				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });

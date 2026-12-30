@@ -562,4 +562,14 @@ describe("without `gh` signed in", () => {
 		await seen(one, pullNode("open"), "open");
 		await ghOf(one.tea, (gh) => gh === "", "no trouble");
 	});
+
+	it("nothing is asked of a server only named like GitHub's", async () => {
+		await git(repo.root, "remote", "set-url", "origin", "https://github.example.com/ann/tea.git");
+		const one = await oneThread([WRITE], ["Opened."]);
+		await ghOf(one.tea, (gh) => gh === "signedOut", "the trouble");
+		assert.equal(
+			ghAsked().some((line) => line.includes("graphql") && line.includes("github.example.com")),
+			false,
+		);
+	});
 });

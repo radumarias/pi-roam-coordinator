@@ -13,12 +13,39 @@ mkdirSync(join(FOLDER, "bin"));
 writeFileSync(
 	join(FOLDER, "bin", "gh"),
 	`#!${process.execPath}
-const { appendFileSync, readFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
 const given = (key) => process.argv.find((one) => one.startsWith(key + "="))?.slice(key.length + 1);
 const branches = process.argv.flatMap((one) => /^b\\d+=(.*)$/.exec(one)?.slice(1) ?? []);
 appendFileSync(${JSON.stringify(ASKED)}, JSON.stringify(process.argv.slice(2).filter((one) => !one.startsWith("query="))) + "\\n");
-const { signedOut, unreadable, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
+const { signedOut, signedInAt, unreadable, renamed, fails, fork, waitsFor, pulls } = JSON.parse(readFileSync(${JSON.stringify(ANSWERS)}, "utf8"));
 if (signedOut) { console.error("To get started with GitHub CLI, please run:  gh auth login"); process.exit(4); }
+if (process.argv[2] === "auth") {
+	const host = process.argv.at(-1);
+	// As where a second account's sign-in there ran out, or the server doesn't answer now.
+	const known = host + "\\n  X Failed to log in to " + host + " account ann";
+	console.error(signedInAt.includes(host) ? known : "You are not logged into any accounts on " + host);
+	process.exit(1);
+}
+const nowNamed = (name) => renamed[name] ?? name;
+const of = process.argv.find((one) => one.startsWith("repos/"));
+if (of !== undefined) {
+	console.log(nowNamed(of.slice("repos/".length)));
+	process.exit(0);
+}
+if (process.argv[2] === "repo") {
+	const [, , , , asked, folder, , ...more] = process.argv;
+	while (waitsFor !== "" && !existsSync(waitsFor)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+	const host = asked.split("/")[0];
+	const whole = host + "/" + nowNamed(asked.slice(host.length + 1));
+	const args = ["clone", ...more, "https://" + whole + ".git", folder];
+	const git = (...words) => require("node:child_process").spawnSync("git", words, { encoding: "utf8" });
+	const { status, stderr } = git(...args);
+	// As of a fork: what it was forked from.
+	if (fork) git("-C", folder, "remote", "add", "upstream", "https://github.com/leo/tea.git");
+	if (fails !== "") { console.error(fails); process.exit(1); }
+	if (status !== 0) console.error(stderr.includes("filter") || stderr.includes("already exists") ? stderr : "GraphQL: Could not resolve to a Repository with the name '" + whole.replace(/^[^/]+[/]/, "") + "'. (repository)");
+	process.exit(status === 0 ? 0 : 1);
+}
 const nameWithOwner = given("owner") + "/" + given("name");
 if (unreadable.includes(nameWithOwner)) {
 	console.log(JSON.stringify({ data: { repository: null } }));
@@ -37,10 +64,28 @@ export function ghAnswers(
 	pulls: Readonly<Record<string, readonly object[]>>,
 	{
 		signedOut = false,
+		signedInAt = [],
 		unreadable = [],
-	}: { readonly signedOut?: boolean; readonly unreadable?: readonly string[] } = {},
+		renamed = {},
+		fails = "",
+		fork = true,
+		waitsFor = "",
+	}: {
+		readonly signedOut?: boolean;
+		/** The servers of GitHub's kind someone signed in to, besides its own; `gh` finds fault with one account there. */
+		readonly signedInAt?: readonly string[];
+		readonly unreadable?: readonly string[];
+		/** What GitHub calls a project by now, by a name it had. */
+		readonly renamed?: Readonly<Record<string, string>>;
+		/** What it says of any clone, after it was made. */
+		readonly fails?: string;
+		/** Whether what it clones is a fork. */
+		readonly fork?: boolean;
+		/** A file there has to be before it clones anything. */
+		readonly waitsFor?: string;
+	} = {},
 ): void {
-	writeFileSync(ANSWERS, JSON.stringify({ signedOut, unreadable, pulls }));
+	writeFileSync(ANSWERS, JSON.stringify({ signedOut, signedInAt, unreadable, renamed, fails, fork, waitsFor, pulls }));
 }
 
 /** What `gh` was asked so far, its question's text left out. */

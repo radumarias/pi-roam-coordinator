@@ -59,7 +59,7 @@ import {
 	removeFolder,
 	repositoryOf,
 } from "./git.ts";
-import { hostIn, isGitHub, pullText, type Repository, repositoryAt } from "./github.ts";
+import { hostIn, isGitHub, isGitHubs, pullText, type Repository, repositoryAt } from "./github.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { NO_PULLS_SET, PullStore, type StoredPull } from "./pull-store.ts";
 import { isBusy, type Known, type Own, ownOf, placed, pullsOf, rowsOf, sessionsAt } from "./standing.ts";
@@ -89,7 +89,7 @@ export type Working = { readonly work: Store; readonly keep: () => MachineKeep; 
 
 /** How long git may take, how long it may wait for the remote's answer, and for all that is new there, in seconds. */
 const GIT_SECONDS = 300;
-const ASK_SECONDS = 60;
+export const ASK_SECONDS = 60;
 const FETCH_SECONDS = 1_800;
 
 /** How long the set-up command may take, in seconds, and how much of the end of what it says is kept. */
@@ -122,10 +122,34 @@ export async function ranOn(
 	return { code: missing ? 127 : -1, out, err: err || message };
 }
 
-/** Git on machine `at`: it never asks for a password, as nobody would see it. */
-export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS): Run {
-	const env = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", LC_ALL: "C" };
+/** Git on machine `at`, `more` added to its environment: it never asks for a password, as nobody would see it. */
+export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS, more: Record<string, string> = {}): Run {
+	const env = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", LC_ALL: "C", ...more };
 	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, SAID_MAX, ctx);
+}
+
+/** What `gh` answers someone who isn't signed in. */
+const SIGNED_OUT = 4;
+
+/**
+ * `gh` on machine `at` for what is on server `host`, and the git it runs itself. One GitHub doesn't run it asks only
+ * where someone signed in to it there, else it answers as signed out.
+ */
+export function ghOn(
+	at: MachineHost,
+	host: string,
+	ctx: Root,
+	timeout: number,
+	more: Record<string, string> = {},
+): Run {
+	const run = gitOn(at, ctx, timeout, { GH_PROMPT_DISABLED: "1", NO_COLOR: "1", ...more });
+	if (isGitHubs(host)) return run;
+	return async (argv, cwd) => {
+		const known = await run(["gh", "auth", "status", "--hostname", host], cwd);
+		// It names the server before what it finds of each account there; one that is of no use fails that, too.
+		if (`${known.err}\n${known.out}`.split("\n").some((line) => line.trim() === host)) return run(argv, cwd);
+		return known.code === -1 || known.code === 127 ? known : { ...known, code: SIGNED_OUT };
+	};
 }
 
 /**
@@ -592,14 +616,15 @@ export async function repositoryOfRemote(at: MachineHost, root: string, remote: 
 	for (const url of await addressesOf(gitOn(at, ctx), root, remote)) {
 		const found = repositoryAt(url);
 		if (found === undefined) continue;
-		const host = found.ssh ? await hostOf(at, found, ctx) : found.host;
+		const host = await hostOf(at, found, ctx);
 		if (isGitHub(host)) return { ...found, host };
 	}
 	return undefined;
 }
 
 /** The server a repository is at: people give one other names in ssh's settings. */
-async function hostOf(at: MachineHost, { host }: Repository, ctx: Root): Promise<string> {
+export async function hostOf(at: MachineHost, { host, ssh }: Repository, ctx: Root): Promise<string> {
+	if (!ssh) return host;
 	if (host.toLowerCase() === "github.com") return "github.com";
 	const ran = await ranOn(at, ["ssh", "-G", host], { cwd: at.home, timeout: ASK_SECONDS, env: {} }, SAID_MAX, ctx);
 	if (ran.code === -1) throw new Error(`ssh: ${ran.err}`);

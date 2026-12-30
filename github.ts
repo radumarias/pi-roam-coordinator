@@ -55,6 +55,14 @@ export function isGitHub(host: string): boolean {
 	return /^github\.|\.ghe\.com$/.test(host);
 }
 
+/**
+ * Whether GitHub itself runs server `host`. Any other may only be named like one of its kind, and `gh` would give it the
+ * sign-in in `GH_ENTERPRISE_TOKEN`, whosever it is.
+ */
+export function isGitHubs(host: string): boolean {
+	return /^github\.com$|\.ghe\.com$/.test(host);
+}
+
 /** The host `ssh -G` says a name stands for. */
 export function hostIn(said: string): string | undefined {
 	// GitHub's own, for networks that let no other port through.
@@ -96,6 +104,11 @@ export function askFor({ host, owner, name }: Repository, branches: readonly str
 	const names = branches.map((branch, at) => `b${at}=${branch}`);
 	const fields = [`query=${question(branches.length)}`, `owner=${owner}`, `name=${name}`, ...names];
 	return ["gh", "api", "graphql", "--hostname", host, ...fields.flatMap((field) => ["-f", field])];
+}
+
+/** The command that asks what a repository is called now: GitHub answers to the names it had, too. */
+export function nameOf({ host, owner, name }: Repository): readonly string[] {
+	return ["gh", "api", "--hostname", host, `repos/${owner}/${name}`, "--jq", ".full_name"];
 }
 
 /** What may be missing: GitHub leaves out what someone may not read. */
@@ -195,7 +208,7 @@ function pullOf(nodes: readonly Node[]): Found | null {
 }
 
 /** Whether two names of repositories are the same: GitHub doesn't tell large letters from small. */
-const isSame = (one: string | undefined, other: string) => one?.toLowerCase() === other.toLowerCase();
+export const isSame = (one: string | undefined, other: string) => one?.toLowerCase() === other.toLowerCase();
 
 /** The one thing about a pull request that matters most now. */
 function stateOf(node: Node): PullState {

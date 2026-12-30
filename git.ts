@@ -66,6 +66,13 @@ export async function repositoryOf(run: Run, folder: string): Promise<Repository
 	return kept ? { root, inside } : undefined;
 }
 
+/** Whether `folder` is the top of a repository's working copy, also of one without a commit. */
+export async function isTop(run: Run, folder: string): Promise<boolean> {
+	const ran = await git(run, folder, ["rev-parse", "--is-inside-work-tree", "--show-prefix"]);
+	if (ran.code !== 0 && !NO_REPOSITORY.test(ran.err)) throw new Error(wordsOf(ran));
+	return ran.out.trim() === "true";
+}
+
 /** The commit `name` names; none where there is no such. */
 async function commitOf(run: Run, root: string, name: string): Promise<string | undefined> {
 	const { code, out } = await git(run, root, [
@@ -78,8 +85,16 @@ async function commitOf(run: Run, root: string, name: string): Promise<string | 
 	return code === 0 ? out.trim() : undefined;
 }
 
-async function remotesOf(run: Run, root: string): Promise<readonly string[]> {
-	return (await said(run, root, ["remote"])).split("\n").filter((name) => name !== "");
+/**
+ * The remotes there are, or that the settings `where` have: those with an address. `git remote` names others, too, that
+ * someone's own settings only say how to use.
+ */
+async function remotesOf(run: Run, root: string, where: readonly string[] = []): Promise<readonly string[]> {
+	const ran = await answered(run, root, ["config", ...where, "--name-only", "--get-regexp", "^remote\\..*\\.url$"]);
+	// 1: there is none.
+	if (ran.code > 1) throw new Error(`git config: ${wordsOf(ran)}`);
+	const names = ran.out.split("\n").filter((line) => line !== "");
+	return [...new Set(names.map((name) => name.slice("remote.".length, -".url".length)))].toSorted();
 }
 
 /** What `name`, a remote's branch as git names it here, is called there; `""` for one that is only here. */
@@ -214,6 +229,47 @@ export async function addressesOf(run: Run, root: string, wanted: string): Promi
 	const found = answers.flatMap(({ code, out }) => (code === 0 ? [out.trim()] : []));
 	if (found.length > 0 || !remote.includes(":")) return found;
 	return [await said(run, root, ["ls-remote", "--get-url", remote]), remote];
+}
+
+/** What git, or ssh under it, says to someone it doesn't know, or can't ask. */
+const NO_SIGN_IN =
+	/could not read (Username|Password)|Authentication failed|Permission denied \(|Host key verification failed|Repository not found/i;
+
+/** Why a clone failed, in git's words or ssh's; `isUnknown`: for want of a sign-in, also where there is no such one. */
+export type Unclonable = { readonly why: string; readonly isUnknown: boolean };
+
+/**
+ * Clones `address` into `folder`, with `settings` set there from the start; gives why it couldn't, and throws where it
+ * was cut off.
+ */
+export async function cloneInto(
+	run: Run,
+	cwd: string,
+	address: string,
+	folder: string,
+	settings: readonly string[],
+): Promise<Unclonable | undefined> {
+	const ran = await answered(run, cwd, ["clone", "--quiet", ...settings, "--", address, folder]);
+	if (ran.code === 0) return undefined;
+	const unknown = ran.err.split("\n").find((line) => NO_SIGN_IN.test(line));
+	return { why: unknown ?? wordsOf(ran), isUnknown: unknown !== undefined };
+}
+
+/**
+ * What has `git clone` set the clone to sign in to `host` as `gh` does, which lends that only the git it runs itself:
+ * `alone`, or after what else signs git in on that machine.
+ */
+export function asGh(host: string, alone: boolean): readonly string[] {
+	// The empty one drops those set elsewhere, as `gh auth setup-git` has it.
+	const helpers = [...(alone ? [""] : []), "!gh auth git-credential"];
+	return helpers.flatMap((helper) => ["-c", `credential.https://${host}.helper=${helper}`]);
+}
+
+/** Drops the remote `gh` adds to the clone of a fork, for what that was forked from: pull requests would go there. */
+export async function withoutUpstream(run: Run, root: string): Promise<void> {
+	const remotes = await remotesOf(run, root, ["--local"]);
+	// Git may be set to call the one it cloned from like that.
+	if (remotes.length > 1 && remotes.includes("upstream")) await said(run, root, ["remote", "remove", "upstream"]);
 }
 
 /** Whether a remote has the branch wanted: `there` (also with none wanted), `gone`, or `away`: it can't be reached now. */

@@ -217,6 +217,8 @@ describe("a coordinator made with a project from GitHub", () => {
 		await writeFile(SETTINGS, '[clone]\n\tdefaultRemoteName = upstream\n[remote "origin"]\n\tprune = true\n');
 		await make(cloneOf("ann/tea"));
 		assert.equal(await remotes(), "remote.upstream.url");
+		// The clone is known again.
+		await make(cloneOf("ann/tea"));
 	});
 
 	it("is cloned without gh, and signed in nowhere, from a server only named like GitHub's", async () => {

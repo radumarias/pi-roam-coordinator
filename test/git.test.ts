@@ -343,6 +343,13 @@ it("says no word of where branches are pushed when git was cut off: that is no a
 	await assert.rejects(branchAt(slow("symbolic-ref"), repo.root, repo.root), /took too long/);
 });
 
+it("takes for a remote only what has an address, not what settings only say how to use", async () => {
+	await git(repo.root, "remote", "rename", "origin", "tea");
+	await git(repo.root, "config", "remote.origin.prune", "true");
+	assert.equal(await remoteOf(run, repo.root, ""), "tea");
+	assert.deepEqual(await addressesOf(run, repo.root, ""), [repo.origin, repo.origin]);
+});
+
 it("names what a branch began at as its remote does, and nothing for one that is only here", async () => {
 	assert.equal(await atRemote(run, repo.root, "origin/main"), "main");
 	assert.equal(await atRemote(run, repo.root, "main"), "");

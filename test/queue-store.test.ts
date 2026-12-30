@@ -55,6 +55,17 @@ it("keeps the order work came in, one put first before all, and still does after
 	assert.equal(await store.remove(of("c"), context), false);
 	assert.equal(await store.first(of("c"), context), false);
 	await add("d");
+	// It is there already: added again, as after a stop, it neither moves nor starts anew.
+	await store.made({ id: "b", thread: "s1", folder: "" }, context);
+	assert.equal(await add("b"), "b");
+	assert.deepEqual(
+		(await rows()).map(({ id, thread }) => [id, thread]),
+		[
+			["b", "s1"],
+			["a", ""],
+			["d", ""],
+		],
+	);
 	await close();
 	await open();
 	assert.deepEqual(await items(), ["b", "a", "d"]);

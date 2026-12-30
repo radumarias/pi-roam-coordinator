@@ -132,10 +132,14 @@ export async function followsOf(sessions: readonly SessionId[], root: Ctx<PiRoam
 	return bySession(sessions, (some) => follows.ofSessions.page({ sessions: some }, ROWS, root));
 }
 
-/** Those of threads `sessions` that only read, by thread. */
-export async function readOnlyOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
+/** Those of threads `sessions` that only read for `coordinator`, by thread. */
+export async function readOnlyOf(
+	coordinator: CoordinatorId,
+	sessions: readonly SessionId[],
+	root: Ctx<PiRoamPrincipal>,
+) {
 	const { marks } = await root.get(ReadOnlyStore, {});
-	return bySession(sessions, (some) => marks.ofSessions.page({ sessions: some }, ROWS, root));
+	return bySession(sessions, (some) => marks.ofSessions.page({ coordinator, sessions: some }, ROWS, root));
 }
 
 /** Whether all work of `coordinator` is paused. */

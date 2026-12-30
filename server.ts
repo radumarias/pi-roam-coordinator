@@ -333,7 +333,7 @@ export default defineFacet((host, self) => {
 				},
 				onlyReads: () => {
 					const sessions = caller.kind === "agent" ? [caller.session] : [];
-					const kept = self.liveQuery(readers.marks.ofSessions, { sessions }, { first: 1 });
+					const kept = self.liveQuery(readers.marks.ofSessions, { coordinator, sessions }, { first: 1 });
 					return self.derive([kept], ([{ rows }]) => rows.length > 0);
 				},
 				paused: () => {
@@ -354,7 +354,7 @@ export default defineFacet((host, self) => {
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
 				suggest: (args, ctx) => suggest({ ...acting, suggestions }, args, ctx),
 				decide: (args, ctx) => decide({ ...acting, suggestions }, workspace, args, ctx),
-				letWrite: ({ thread }, ctx) => letWrite(acting, thread, ctx),
+				letWrite: ({ thread }, ctx) => letWrite(acting, workspace, thread, ctx),
 				setWork: (changes, ctx) =>
 					host().root(
 						async (root) => setWork({ coordinator, work, caller }, await ownOf(known, root), changes, root),

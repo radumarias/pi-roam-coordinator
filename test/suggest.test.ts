@@ -23,6 +23,7 @@ import {
 	eventually,
 	limitTo,
 	modelAnswering,
+	moving,
 	pluginCopy,
 	queueOf,
 	saidIn,
@@ -104,13 +105,19 @@ describe("what the coordinator suggests", () => {
 		const { suggested } = await coordinatingAs(world, tea, (ref, ctx) =>
 			ref.suggest({ threads: [{ title: "Two", brief: "Do Two" }] }, ctx),
 		);
+		const other = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "Reads", brief: "Look", model, readOnly: true }, ctx),
+		);
 		const guest = await person(world.t, { name: "Gu", in: [thread!], role: "editor" }, context);
 		await coordinating(world, guest, { ...tea, place: thread! }, async (ref, ctx) => {
 			assert.deepEqual(await until(withTicks(ref, "read")!.suggested, () => true, ctx), []);
-			const mark = withTicks(ref, "mark");
-			if (mark !== undefined)
-				await assert.rejects(mark.decide({ ids: [suggested[0]!.id], to: "start" }, ctx), /workspace/);
+			const mark = withTicks(ref, "mark")!;
+			await assert.rejects(mark.decide({ ids: [suggested[0]!.id], to: "start" }, ctx), /workspace/);
+			await assert.rejects(mark.letWrite({ thread: other.thread! }, ctx), /no thread/);
+			await mark.letWrite({ thread: thread! }, ctx);
 		});
+		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+		assert.equal(threads.find(({ name }) => name === "Reads")?.readOnly, true);
 		assert.equal((await suggestedOf(tea, () => true, "it")).length, 1);
 	});
 });
@@ -147,6 +154,30 @@ describe("a thread that only reads", () => {
 		);
 		await letWrite(tea, thread!);
 		await eventually(async () => (await look()).readOnly === undefined, "it may write");
+		await say(world, thread!, "Now write it");
+		await saidIn(world, thread!, (text) => text.includes("Written."), "its work");
+		assert.equal(existsSync(file), true);
+	});
+
+	it("is none any more in another coordinator's workspace, where nobody would see why", async () => {
+		const file = join(world.t.home, "tea.txt");
+		const model = await modelAnswering(world, [
+			"Looked.",
+			callAnswer("write", { path: file, content: "Tea" }),
+			"Written.",
+		]);
+		const from = await coordinatorAnswering(world, ["Heard."]);
+		const to = await coordinatorAnswering(world, ["Heard."]);
+		const { thread } = await coordinatingAs(world, from, (ref, ctx) =>
+			ref.start({ title: "Look", brief: "Look into tea", model, readOnly: true }, ctx),
+		);
+		await saidIn(world, thread!, (text) => text.includes("Looked."), "its report");
+		await moving(world, from.place, (at, ctx) => at.moveWorkspace({ workspace: thread!, to: to.place }, ctx));
+		const { threads } = await coordinatingAs(world, to, (ref, ctx) => ref.look({}, ctx));
+		assert.deepEqual(
+			threads.map(({ name, readOnly }) => [name, readOnly]),
+			[["Look", undefined]],
+		);
 		await say(world, thread!, "Now write it");
 		await saidIn(world, thread!, (text) => text.includes("Written."), "its work");
 		assert.equal(existsSync(file), true);

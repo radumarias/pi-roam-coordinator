@@ -2,6 +2,7 @@
 // start goes through the queue like all else, so the limit and a pause hold for it.
 
 import {
+	BACKGROUND_CONTEXT,
 	type Ctx,
 	invalid,
 	type PiRoamPrincipal,
@@ -50,11 +51,18 @@ export function decide(
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<null> {
 	const { suggestions, coordinator, turns, next } = acting;
-	const act = async (root: Ctx<PiRoamPrincipal>) => {
-		const tasks = to === "start" ? await suggestions.tasks({ coordinator, ids }, root) : [];
-		for (const task of tasks) await enqueue(acting, "", task, root);
-		if (!(await suggestions.remove({ coordinator, ids }, root)))
-			throw invalid("args", "coordinator: that was started or dismissed already");
+	const act = async () => {
+		// To its end, though whoever asked is gone: a thread that waits to start is suggested no more.
+		const isAny = await acting.host().root(async (kept) => {
+			if (to === "dismiss") return suggestions.remove({ coordinator, ids }, kept);
+			const tasks = await suggestions.tasks({ coordinator, ids }, kept);
+			for (const task of tasks) {
+				await enqueue(acting, "", task, kept);
+				await suggestions.remove({ coordinator, ids: [task.id] }, kept);
+			}
+			return tasks.length > 0;
+		}, BACKGROUND_CONTEXT);
+		if (!isAny) throw invalid("args", "coordinator: that was started or dismissed already");
 		next.ring();
 		return null;
 	};

@@ -1,6 +1,8 @@
-// The store of which threads only read (`ReadOnlyStore`): a row each. A table of its own, beside the others.
+// The store of which threads only read (`ReadOnlyStore`): a row each, by the Coordinator that started it. In another's
+// workspace it is no such thread. A table of its own, beside the others.
 
 import {
+	and,
 	arr,
 	eq,
 	type FacetHost,
@@ -28,7 +30,7 @@ export const ReadOnlyStore = coordinatorPlugin.local("read-only", {
 			/** A Coordinator's. */
 			of: Of,
 			/** Those among some threads. */
-			ofSessions: obj({ sessions: arr(str()) }),
+			ofSessions: obj({ coordinator: CoordinatorId, sessions: arr(str()) }),
 		}),
 		mark: method(obj({ coordinator: CoordinatorId, session: SessionId }), nul()),
 		/** It may change files, or is deleted. */
@@ -59,8 +61,10 @@ export function serveReadOnlyStore(host: FacetHost<PiRoamPrincipal>): void {
 							.where((row) => eq(row.coordinator, coordinator))
 							.orderBy((row) => row.session),
 					// The key. Cast: ids compared as the text they are.
-					ofSessions: ({ sessions }: { sessions: string[] }) =>
-						query(ReadOnly).where((row) => inArray(row.session, sessions as SessionId[])),
+					ofSessions: ({ coordinator, sessions }: { coordinator: CoordinatorId; sessions: string[] }) =>
+						query(ReadOnly).where((row) =>
+							and(inArray(row.session, sessions as SessionId[]), eq(row.coordinator, coordinator)),
+						),
 				},
 			),
 			mark: (row, ctx) =>

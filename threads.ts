@@ -434,7 +434,7 @@ export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<
 			const [pulls, follows, readOnly, suggested] = await Promise.all([
 				pullsOf(sessions, root),
 				followsOf(sessions, root),
-				readOnlyOf(sessions, root),
+				readOnlyOf(acting.coordinator, sessions, root),
 				suggestedOf(acting, root),
 			]);
 			const looks = threads
@@ -521,11 +521,21 @@ export function resolve(
 	}, ctx);
 }
 
-/** Lets a thread that only read change files: a person's to do, of any thread they see, and no agent's. */
-export function letWrite(acting: Acting, thread: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<null> {
+/**
+ * Lets a thread that only read change files: a person's to do, and no agent's. `opened`: where they hold the
+ * Coordinator, its workspace or that very thread.
+ */
+export function letWrite(
+	acting: Acting,
+	opened: WorkspaceId,
+	thread: SessionId,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<null> {
 	return acting.host().root(async (root) => {
 		if (acting.caller.kind === "agent") throw forbidden("coordinator: people say whether a thread may change files");
-		await below(await ownOf(acting, root), thread, root);
+		const own = await ownOf(acting, root);
+		if (opened !== own.place && opened !== thread) throw notThread(thread);
+		await below(own, thread, root);
 		return (await root.get(ReadOnlyStore, {})).forget({ session: thread }, root);
 	}, ctx);
 }

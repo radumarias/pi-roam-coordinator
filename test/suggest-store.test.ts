@@ -73,8 +73,8 @@ it("keeps which threads only read", async () => {
 	const of = async (coordinator = one) =>
 		(await store.marks.of.page({ coordinator }, 100, context)).items.map(({ session }) => session);
 	assert.deepEqual(await of(), [read, more]);
-	const sessions = [more!, other!, "gone"];
-	assert.equal((await store.marks.ofSessions.page({ sessions }, 100, context)).items.length, 2);
+	const among = { coordinator: one, sessions: [more!, other!, "gone"] };
+	assert.deepEqual((await store.marks.ofSessions.page(among, 100, context)).items, [{ session: more }]);
 	await store.forget({ session: read! }, context);
 	assert.deepEqual([await of(), await of(two)], [[more], [other]]);
 	await store.clear({ coordinator: two }, context);

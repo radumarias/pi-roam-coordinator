@@ -249,9 +249,13 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 /** Refuses the tools that change files in a thread that only reads, to its subagents too. */
 function writing(held: HeldCoordinator): Hook {
 	return hook(ToolTask, {
-		beforeTool: ({ name }) => {
-			const why = isReading(held) ? onlyReads(name) : undefined;
-			return why === undefined ? undefined : { block: why };
+		beforeTool: async ({ name }, _api, context) => {
+			const why = onlyReads(name);
+			const read = withTicks(held.ref, "read");
+			if (why === undefined || read === undefined) return undefined;
+			// Right after a start it may not be known yet.
+			const reads = await chord((ctx) => until(read.onlyReads, () => true, ctx), context);
+			return reads ? { block: why } : undefined;
 		},
 	});
 }

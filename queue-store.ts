@@ -203,7 +203,8 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 							tx.update(queue, { id: waits.id }, { text: `${waits.text}\n\n${added.text}` });
 							return waits.id;
 						}
-					await atEnd(tx, added);
+					// Asked again after a stop, it is there already, and may have begun.
+					if ((await tx.get(queue, { id: added.id })) === undefined) await atEnd(tx, added);
 					return added.id;
 				}, ctx),
 			put: (added, ctx) =>

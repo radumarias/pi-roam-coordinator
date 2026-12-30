@@ -33,6 +33,9 @@ import { setWork } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
+/** What someone who reads a text doesn't see, or not where it stands: control and format characters, and gaps of many lines. */
+const UNSEEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}]|\n(?:[^\S\n]*\n){4}/u;
+
 /** Has a thread look through the workspace's project as soon as there is room; refused while one is about to or at it. */
 export function explore(acting: Acting, opened: WorkspaceId, ctx: Root): Promise<null> {
 	const { coordinator, next } = acting;
@@ -49,12 +52,9 @@ export function explore(acting: Acting, opened: WorkspaceId, ctx: Root): Promise
 				const asked = await bySession(sessions, (some) =>
 					explorers.ofSessions.page({ coordinator, sessions: some }, ROWS, root),
 				);
-				// Paused, its word to go on waits; asking, it waits for a person's.
-				const isAtIt = (session: SessionId) => {
-					const row = found.rows.get(session);
-					const isAsking = row?.asking === true && !row.resolved;
-					return found.working.has(session) || isAsking || waits.some(({ thread }) => thread === session);
-				};
+				// Paused, its word to go on waits.
+				const isAtIt = (session: SessionId) =>
+					found.working.has(session) || waits.some(({ thread }) => thread === session);
 				if (
 					waits.some(({ id, thread }) => thread === "" && explores(id)) ||
 					sessions.some((session) => asked.has(session) && isAtIt(session))
@@ -90,6 +90,16 @@ export function propose(
 		if (caller.kind !== "agent" || items.length === 0)
 			throw forbidden("coordinator: only a thread asked for a setup proposes one");
 		await threadAt(await ownOf(acting, root), caller.session, root);
+		for (const { title = "", text } of [
+			{ text: command ?? "" },
+			{ text: instructions ?? "" },
+			...[...schedules, ...tasks].map(({ title, brief }) => ({ title, text: brief })),
+		])
+			if (UNSEEN.test(title) || UNSEEN.test(text))
+				throw invalid(
+					"args",
+					"coordinator: people can't see all of that: leave out control characters and long gaps",
+				);
 		const none = { title: "", when: null, zone: "", readOnly: false };
 		const advice: Omit<Advice, "id">[] = [
 			...(command === undefined ? [] : [{ ...none, kind: "command" as const, text: command }]),
@@ -169,5 +179,6 @@ async function instruct(place: WorkspaceId, text: string, ctx: Root): Promise<vo
 	if (edit === undefined) throw notYours();
 	const before = (await until(edit.text, () => true, ctx)).trim();
 	// Written before, but not settled then.
-	if (!before.includes(text.trim())) await edit.set({ text: before === "" ? text : `${before}\n\n${text}` }, ctx);
+	const isThere = `\n\n${before}\n\n`.includes(`\n\n${text.trim()}\n\n`);
+	if (!isThere) await edit.set({ text: before === "" ? text : `${before}\n\n${text}` }, ctx);
 }

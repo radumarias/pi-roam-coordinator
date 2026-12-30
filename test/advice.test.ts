@@ -114,6 +114,9 @@ describe("a setup proposed for a workspace", () => {
 		);
 		const thread = await explorer(tea);
 		await saidIn(world, thread, (text) => text.includes("Looked."), "its report");
+		// What it makes of the project may be someone's trap: the coordinator hears only that it looked.
+		const [note] = await notesOf(world, world.owner, tea, ([note]) => note?.line !== "", "its line");
+		assert.match(note!.line, /Looked through the project/);
 		await coordinating(world, world.owner, tea, async (ref, ctx) => {
 			const now = withTicks(ref, "read")!;
 			assert.deepEqual(await until(now.readOnly, () => true, ctx), [thread]);
@@ -180,37 +183,32 @@ describe("a setup proposed for a workspace", () => {
 
 	it("is refused where it can't be, and nothing of it is kept", async () => {
 		const wrong = { ...PROPOSAL, schedules: [{ ...PROPOSAL.schedules![0]!, zone: "Mars/Base" }] };
-		const model = [
-			script(`return await ${TOOLS}propose(${JSON.stringify(wrong)});`),
-			script(
-				"return await tools.pi__things__workspace__ask({ question: 'Which part?', choices: ['Shop', 'Site'] });",
-			),
-			"I asked.",
-			"Heard.",
-		];
+		const model = [script(`return await ${TOOLS}propose(${JSON.stringify(wrong)});`), "Looked.", "Heard."];
 		const tea = await coordinatorAnswering(world, model, { folder, explore: true });
 		const thread = await explorer(tea);
 		await saidIn(world, thread, (text) => text.includes("Mars/Base") && text.includes("time zone"), "the refusal");
 		assert.deepEqual(await adviceOf(tea, () => true), []);
-		// It waits for a person's answer: it isn't done.
-		await notesOf(world, world.owner, tea, ([note]) => note?.asking === true, "the thread asking");
-		await assert.rejects(explore(tea), /already/);
+		// Nor what isn't shown as what it is.
+		for (const command of ["npm ci\u202e", "npm ci\u200b", "npm ci\r", `npm ci${"\n".repeat(9)}make`])
+			await assert.rejects(
+				reportingAs(world, tea, thread, (ref, ctx) => ref.propose({ command }, ctx)),
+				/can't see/,
+			);
+		assert.deepEqual(await adviceOf(tea, () => true), []);
 		// Another proposal takes the place of the one nobody decided on.
 		const propose = (more: object) =>
 			reportingAs(world, tea, thread, (ref, ctx) => ref.propose({ command: "make", ...more }, ctx));
 		await propose({ instructions: "Be brief.", tasks: PROPOSAL.tasks });
 		await settle(tea, (await adviceOf(tea, ({ length }) => length === 3))[1]!, "accept");
-		await propose({ instructions: "Run `make` first." });
+		// The same words in another sentence don't stand for them.
+		await propose({ instructions: "Be brief." });
 		await settle(tea, (await adviceOf(tea, ({ length }) => length === 2))[1]!, "accept");
-		assert.equal(await instructionsOf(tea), "Be brief.\n\nRun `make` first.");
+		await propose({ instructions: "brief." });
+		await settle(tea, (await adviceOf(tea, ({ length }) => length === 2))[1]!, "accept");
+		assert.equal(await instructionsOf(tea), "Be brief.\n\nbrief.");
 		await propose({});
 		const [only] = await adviceOf(tea, ({ length }) => length === 1);
 		assert.equal(only!.text, "make");
-		// Resolved, nobody waits for it any more.
-		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			withTicks(ref, "mark")!.setResolved({ thread, resolved: true }, ctx),
-		);
-		await explore(tea);
 	});
 
 	it("runs nothing of the project, and lists its files instead", async () => {

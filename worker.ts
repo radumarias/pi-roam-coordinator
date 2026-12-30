@@ -40,7 +40,7 @@ import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, Coordinato
 import { makeTool } from "./make-tool.ts";
 import { serveOwnChat } from "./own-chat.ts";
 import { heldBack, onlyReads } from "./own-work.ts";
-import { coordinatorText, filesText, memoryText, privateText, threadText } from "./prompts.ts";
+import { coordinatorText, exploringText, filesText, memoryText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, listTool, memoryTools, noteTool, proposeTool, quietTool, recallTool } from "./tools.ts";
@@ -146,7 +146,8 @@ function partOf(
 	);
 	switch (role) {
 		case "none":
-			return { again };
+			// Those that keep a thread from doing what it may not stay while the coordinator's session is made again.
+			return { again, hooks: before };
 		case "private":
 			// Its runs too: the coordinator hears of them once the session is shared again.
 			return { again, prompt: [sectionOf(held, objects), added(held, objects)], hooks: [asked, ...before, ending] };
@@ -165,11 +166,9 @@ function partOf(
 				description:
 					"The workspace's coordinator: note in one line where your work stands, or say that a report needs nothing of it. And the workspace's notes: read, keep, drop one.",
 				tools: [
-					noteTool(held.thing),
-					quietTool(),
 					...(explores.value === true
 						? [listTool(), proposeTool(held.thing), recallTool(held.thing)]
-						: memoryTools(held.thing)),
+						: [noteTool(held.thing), quietTool(), ...memoryTools(held.thing)]),
 				],
 				prompt: [sectionOf(held, objects), added(held, objects), remembered(held, objects)],
 				hooks: [asked, ...before, ending],
@@ -205,6 +204,7 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 				case "coordinator":
 					return coordinatorText({ goal });
 				case "thread":
+					if (read.explores.value === true) return exploringText({ goal });
 					return threadText({
 						goal,
 						isBeside: isMadeFor(read.session.value, objects.agent.location.value?.folder),

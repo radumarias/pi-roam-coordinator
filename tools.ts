@@ -349,7 +349,7 @@ export function listTool(): HarnessTool {
 		name: toolName("list"),
 		description:
 			"Lists the files and folders (`/` at their end) in your folder and all below, without what git ignores; `path` a folder in it. " +
-			`Answers \`{ files, cut }\`, \`cut: true\` where only the first ${LISTED_MAX} are there: ask for a folder then.`,
+			`Answers \`{ files, cut }\`, \`cut: true\` where not all below are there, only what is right in the folder and the first below: ask for a folder in it then.`,
 		parameters: obj({ path: opt(str({ max: 4_096 })) }),
 		structuredOutputSchema: obj({ files: arr(str()), cut: opt(bool()) }),
 		direct: true,
@@ -357,16 +357,19 @@ export function listTool(): HarnessTool {
 			const at = env === undefined ? undefined : await env.absolutePath(path, context);
 			if (env === undefined || at === undefined || !at.ok) throw new Error(`coordinator: can't list ${path}`);
 			const options = { exclude: ["node_modules"], maxEntries: LISTED_MAX };
+			let below: string[] = [];
 			const all = await env.listFiles?.(at.value, options, context);
 			if (all?.ok) {
-				const files = all.value.entries.map(({ path, kind }) => (kind === "directory" ? `${path}/` : path));
-				return answered({ files, ...(all.value.truncated ? { cut: true } : {}) });
+				below = all.value.entries.map(({ path, kind }) => (kind === "directory" ? `${path}/` : path));
+				if (!all.value.truncated) return answered({ files: below });
 			}
-			// A machine that can't list all below: the folder alone.
+			// Cut in the middle of a large folder, or on a machine that can't list all below: first what is right in it.
 			const here = await env.listDir(at.value, context);
 			if (!here.ok) throw new Error(`coordinator: can't list ${path}: ${here.error.message}`);
-			const files = here.value.map(({ name, kind }) => (kind === "directory" ? `${name}/` : name));
-			return answered({ files: files.slice(0, LISTED_MAX), ...(files.length > LISTED_MAX ? { cut: true } : {}) });
+			const right = here.value
+				.filter(({ name }) => name !== ".git")
+				.map(({ name, kind }) => (kind === "directory" ? `${name}/` : name));
+			return answered({ files: [...new Set([...right.toSorted(), ...below])].slice(0, LISTED_MAX), cut: true });
 		},
 	});
 }

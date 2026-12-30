@@ -237,13 +237,14 @@ const BESIDE_MS = 5_000;
 
 /**
  * Where a thread without a folder of its own works: `shared` with others there, at `location` where Roam doesn't put it
- * there by itself, which is with the coordinator. In an empty one where that can't be told now: that does for what
- * changes no code.
+ * there by itself, which is with the coordinator. In an empty one where that can't be told now, which does for most of
+ * what changes no code; refused then where it `needs` what is there.
  */
 export async function besideOwn(
 	{ keep }: Pick<Working, "keep">,
 	own: Own,
 	ctx: Root,
+	needs = false,
 ): Promise<{ readonly shared: boolean; readonly location?: LocationChoiceInput }> {
 	const found = await workPlace(own, ctx);
 	if (found?.own !== true) return { shared: found !== undefined };
@@ -254,6 +255,7 @@ export async function besideOwn(
 	};
 	// Whatever else is started or told waits for this.
 	const shared = (await Promise.race([isThere(), sleep(BESIDE_MS, ctx)])) === true;
+	if (needs && !shared) throw invalid("args", `coordinator: the folder ${location.folder} can't be reached now`);
 	return shared ? { shared, location: { kind: "folder", location } } : { shared };
 }
 

@@ -48,14 +48,16 @@ it("runs nothing in a thread asked for a setup, as long as it only reads", () =>
 		"mcp__shop__order",
 		// What every session here reads.
 		toolName("remember"),
+		// What the coordinator hears.
+		toolName("note"),
+		"pi__things__workspace__ask",
 	];
 	for (const name of doing) {
 		assert.match(onlyReads(name, true)!, new RegExp(toolName("list")), name);
 		assert.equal(onlyReads(name, false), undefined, name);
 	}
-	const own = (["list", "propose", "note", "quiet", "recall"] as const).map(toolName);
-	for (const name of ["read", "codemode", "reply", "pi__things__workspace__ask", ...own])
-		assert.equal(onlyReads(name, true), undefined, name);
+	const own = (["list", "propose", "recall"] as const).map(toolName);
+	for (const name of ["read", "codemode", "reply", ...own]) assert.equal(onlyReads(name, true), undefined, name);
 	assert.match(onlyReads("write", true)!, /only reads/);
 });
 

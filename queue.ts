@@ -213,7 +213,7 @@ async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root)
 			? await make(
 					acting,
 					own,
-					{ ...item, readOnly: onlyReads(id) },
+					{ ...item, readOnly: onlyReads(id), needs: explores(id) },
 					async (thread, folder, kept) => {
 						const { coordinator } = acting;
 						// Before it is told anything: from then on it runs nothing.

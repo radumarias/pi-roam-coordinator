@@ -25,6 +25,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { AdviceStore } from "./advice-store.ts";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
@@ -32,6 +33,7 @@ import { notifyMissed, notifyRun } from "./notify.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { EXPLORED } from "./prompts.ts";
 import { QueueStore } from "./queue-store.ts";
 import { QuietStore } from "./quiet-store.ts";
 import type { Question, Run, Said } from "./run.ts";
@@ -244,8 +246,9 @@ async function markAbsent(
  * It takes no context of its caller's: a worker with nothing left to do stops by itself, which may be while the
  * coordinator's is still starting, and must not take this with it.
  */
-export function ended(host: Root, known: Known, session: SessionId, run: Run): Promise<null> {
+export function ended(host: Root, known: Known, session: SessionId, ran: Run): Promise<null> {
 	return host.root(async (root) => {
+		const run = await heardOf(known, session, ran, root);
 		const own = await ownOf(known, root);
 		if ((await placed(session, root))?.parent !== own.place) return null;
 		await touched(own.place, root);
@@ -274,6 +277,14 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 		void scoped(host, goes, "delivering reports", BACKGROUND_CONTEXT);
 		return null;
 	}, BACKGROUND_CONTEXT);
+}
+
+/** What of a run is told on: of an answer in a thread that was asked for a setup only that there is one (`EXPLORED`). */
+async function heardOf({ coordinator }: Known, session: SessionId, run: Run, root: Ctx<PiRoamPrincipal>): Promise<Run> {
+	if (run.outcome !== "answered") return run;
+	const { explorers } = await root.get(AdviceStore, {});
+	const { items } = await explorers.ofSessions.page({ coordinator, sessions: [session] }, 1, root);
+	return items.length === 0 ? run : { ...run, text: EXPLORED, quiet: true };
 }
 
 /**

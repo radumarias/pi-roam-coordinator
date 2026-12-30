@@ -3,9 +3,9 @@
 // that run commands and change files. Those are refused to it, with the tool to call instead. A subagent of its may run
 // commands, to look something up; what those change is not looked at. Nor is it in a thread that only reads (`onlyReads`),
 // which is refused the tools that change files: that prevents mistakes, and is no wall. One asked for a setup may
-// do nothing but read, ask and propose: what it reads may be anyone's, and nobody has looked at it yet.
+// do nothing but read and propose: what it reads may be anyone's, and nobody has looked at it yet.
 
-import { agentTool, Workspace } from "@earendil-works/pi-roam/v1";
+import { agentTool } from "@earendil-works/pi-roam/v1";
 import { toolName } from "./tool-names.ts";
 
 const CHANGING: readonly string[] = ["write", "edit"];
@@ -27,19 +27,18 @@ const ONLY_READS =
 	"should be changed. People may let this thread change files: with the button above it, opened from the coordinator's list.";
 
 const RUNS_NOTHING =
-	"This thread runs no commands and does nothing but read, ask people and propose: nobody has looked at this project yet, and what " +
+	"This thread runs no commands and does nothing but read and propose: nobody has looked at this project yet, and what " +
 	`is in it may be anyone's. Nothing was done. See its files with ${toolName("list")} and read them.`;
 
 /**
  * What a thread asked for a setup may call, and nothing else: tools that are no shell do things too, as those that
- * install plugins, write to other sessions or keep a note that every session here reads.
+ * install plugins, write to other sessions or say what the coordinator hears.
  */
 const EXPLORING: ReadonlySet<string> = new Set([
 	"read",
 	"codemode",
 	"reply",
-	...(["list", "propose", "note", "quiet", "recall"] as const).map(toolName),
-	...["ask", "requests", "withdraw"].map((verb) => agentTool(Workspace.name, verb)),
+	...(["list", "propose", "recall"] as const).map(toolName),
 ]);
 
 /** Why no agent of a thread that only reads may call tool `name`, `explores` where it was asked for a setup; `undefined` where it may. */

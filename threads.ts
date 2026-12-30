@@ -196,7 +196,16 @@ function mayBegin(own: Own, found: Standing, waits: readonly StoredQueued[]): bo
 export async function make(
 	acting: Acting,
 	own: Own,
-	{ title, model, code, readOnly = false }: Pick<Waiting, "title" | "model" | "code" | "readOnly">,
+	{
+		title,
+		model,
+		code,
+		readOnly = false,
+		needs = false,
+	}: Pick<Waiting, "title" | "model" | "code" | "readOnly"> & {
+		/** It is about what is in the folder where the others work. */
+		readonly needs?: boolean;
+	},
 	made: ((thread: SessionId, folder: string, root: Ctx<PiRoamPrincipal>) => Promise<unknown>) | undefined,
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<{
@@ -208,7 +217,7 @@ export async function make(
 	const { work, bell } = acting;
 	const plan = code ? await planned(acting, own, title, root) : undefined;
 	const on = model ?? (await modelFor(own, root));
-	const { location, shared } = plan ? { ...plan, shared: false } : await besideOwn(acting, own, root);
+	const { location, shared } = plan ? { ...plan, shared: false } : await besideOwn(acting, own, root, needs);
 	const input = {
 		// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
 		shared: true,

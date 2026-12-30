@@ -104,7 +104,7 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 	const untold: Held[] = [];
 	/**
 	 * What keeps every new thread that changes code from starting, by the repositories it works in (see `troubleWith`);
-	 * none until that was asked: once for all.
+	 * asked once for each set of them.
 	 */
 	const troubles = new Map<string, { readonly error?: unknown }>();
 	const keyOf = (item: StoredQueued) => JSON.stringify(item.repositories);
@@ -166,10 +166,11 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 	for (;;) {
 		const next = await giving(known, one);
 		if (next === false) break;
+		if (next === true) continue;
 		// Outside the turn: a machine that takes its time would hold up what the coordinator and people do meanwhile.
-		if (next !== true && !explores(next.id)) troubles.set(keyOf(next), await troubleWith(known, next, root));
-		else if (next !== true && (await hasModel(known, root))) modelled = next.id;
-		else if (next !== true) {
+		if (!explores(next.id)) troubles.set(keyOf(next), await troubleWith(known, next, root));
+		else if (await hasModel(known, root)) modelled = next.id;
+		else {
 			tried.add(next.id);
 			if (next.why !== NO_MODEL) await known.queue.held({ id: next.id, why: NO_MODEL }, root);
 		}
@@ -222,7 +223,7 @@ async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root)
 			? await make(
 					acting,
 					own,
-					{ ...item, readOnly: onlyReads(id), ...(explores(id) ? { needs: true } : {}) },
+					{ ...item, readOnly: onlyReads(id), needs: explores(id) },
 					async (thread, folder, kept) => {
 						const { coordinator } = acting;
 						// Before it is told anything: from then on it runs nothing.

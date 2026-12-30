@@ -1,7 +1,7 @@
 // The repositories threads may work in, in the Coordinator's settings (`RepositoriesPart`): each with where it is, opening
 // in a sheet where who may says how threads work in it or takes it off the list, and Add, by a folder or from GitHub.
 
-import { Button, Field, Input, Stack, Text, TextArea } from "@earendil-works/elanor-react";
+import { Button, Field, Input, Stack, Text } from "@earendil-works/elanor-react";
 import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -20,10 +20,11 @@ import {
 import { LocationPicker } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useState } from "react";
 import styles from "./app.module.css";
-import { CLONE_MAX, type CoordinatorKind, type ProjectRepository, SETUP_MAX } from "./contract.ts";
+import { CLONE_MAX, type CoordinatorKind, type ProjectRepository } from "./contract.ts";
 import { useCloseWhileShown } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { Part } from "./part.tsx";
+import { BaseField, SetupField } from "./work-fields.tsx";
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -114,6 +115,17 @@ function NewRepository({
 	};
 	return (
 		<Stack align="stretch" gap="medium" inert={action.pending}>
+			<Field.Root>
+				<Field.Label>{t("repositoryClone")}</Field.Label>
+				<Input
+					data-coordinator-repository-clone=""
+					maxLength={CLONE_MAX}
+					onValueChange={setProject}
+					placeholder="owner/repository"
+					value={project}
+				/>
+				<Field.Description>{t("repositoryCloneUse")}</Field.Description>
+			</Field.Root>
 			{clones ? null : (
 				<RowList>
 					<ValueRow
@@ -131,17 +143,6 @@ function NewRepository({
 					/>
 				</RowList>
 			)}
-			<Field.Root>
-				<Field.Label>{t("repositoryClone")}</Field.Label>
-				<Input
-					data-coordinator-repository-clone=""
-					maxLength={CLONE_MAX}
-					onValueChange={setProject}
-					placeholder="owner/repository"
-					value={project}
-				/>
-				<Field.Description>{t("repositoryCloneUse")}</Field.Description>
-			</Field.Root>
 			<ErrorLine text={action.error} />
 			<Button
 				data-coordinator-repository-save=""
@@ -179,30 +180,18 @@ function WholeRepository({
 	return (
 		<Stack align="stretch" gap="medium">
 			<code className={styles.path}>{folder}</code>
-			<Field.Root>
-				<Field.Label>{t("workBase")}</Field.Label>
-				<Input
-					data-coordinator-repository-base=""
-					disabled={isOff}
-					onValueChange={setBase}
-					placeholder={t("workBaseNone")}
-					value={base}
-				/>
-				<Field.Description>{t("workBaseUse")}</Field.Description>
-			</Field.Root>
-			<Field.Root>
-				<Field.Label>{t("workSetup")}</Field.Label>
-				<TextArea
-					data-coordinator-repository-setup=""
-					disabled={isOff}
-					maxLength={SETUP_MAX}
-					onValueChange={setSetup}
-					placeholder="npm ci"
-					rows={2}
-					value={setup}
-				/>
-				<Field.Description>{t("workSetupUse")}</Field.Description>
-			</Field.Root>
+			<BaseField
+				data={{ "data-coordinator-repository-base": "" }}
+				disabled={isOff}
+				onValueChange={setBase}
+				value={base}
+			/>
+			<SetupField
+				data={{ "data-coordinator-repository-setup": "" }}
+				disabled={isOff}
+				onValueChange={setSetup}
+				value={setup}
+			/>
 			<ErrorLine text={action.error} />
 			{configure === undefined ? null : (
 				<>
@@ -223,7 +212,7 @@ function WholeRepository({
 					>
 						{t("repositoryDrop")}
 					</Button>
-					<Text className={styles.line}>{t("repositoryDropHint")}</Text>
+					<Text>{t("repositoryDropHint")}</Text>
 				</>
 			)}
 		</Stack>

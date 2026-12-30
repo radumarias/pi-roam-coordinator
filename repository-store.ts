@@ -68,10 +68,7 @@ const Repositories = coordinatorPlugin.table("project-repository", {
 });
 
 /** The repositories in the list of `coordinator`. */
-export async function listedBy(
-	coordinator: CoordinatorId,
-	ctx: Ctx<PiRoamPrincipal>,
-): Promise<readonly ProjectRepository[]> {
+async function listedBy(coordinator: CoordinatorId, ctx: Ctx<PiRoamPrincipal>): Promise<readonly ProjectRepository[]> {
 	const { repositories } = await ctx.get(RepositoryStore, {});
 	return (await repositories.of.page({ coordinator }, REPOSITORIES_MAX, ctx)).items;
 }

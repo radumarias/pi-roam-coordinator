@@ -3,28 +3,19 @@
 // it and drop it again. The set-up command runs on that computer with Pi's rights: adding and changing is for who may use it.
 
 import { type Ctx, invalid, lastName, type PiRoamPrincipal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { Things } from "@earendil-works/pi-roam/v1/server";
-import { checkMachine, machineAnswer, placedLocation } from "@earendil-works/pi-roam/v1/server/environments";
+import { placedLocation } from "@earendil-works/pi-roam/v1/server/environments";
 import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { cloned, cloneTarget } from "./cloning.ts";
 import { type AddRepository, REPOSITORIES_MAX, type SetRepository } from "./contract.ts";
 import { repositoryOf } from "./git.ts";
 import { messages } from "./messages.ts";
 import { RepositoryStore } from "./repository-store.ts";
-import type { Own } from "./standing.ts";
 import { type Acting, asPerson } from "./threads.ts";
-import { isRefText } from "./work.ts";
-import { gitOn, reached } from "./worktrees.ts";
+import { gitOn, mustBeBranch, mustUse, reached } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
 const ONLY_PEOPLE = "people say which repositories threads work in";
-
-/** Refuses a person who may not use `machine` in the workspace. */
-async function mustUse({ caller }: Acting, { place }: Own, machine: MachineId, root: Root): Promise<void> {
-	checkMachine(machine, caller, await machineAnswer(await root.get(Things, {}), place, machine, caller, root));
-}
 
 /** Adds a repository (see `CoordinatorKind.addRepository`). */
 export function addRepository(
@@ -45,7 +36,7 @@ export function addRepository(
 			const wanted: LocationChoiceInput =
 				clone === undefined ? { kind: "folder", location: chosen! } : await cloneTarget(clone, root);
 			const { machine } = wanted.kind === "folder" ? wanted.location : wanted;
-			await mustUse(acting, own, machine, root);
+			await mustUse(acting.caller, own, machine, root);
 			let at: LocationChoice =
 				wanted.kind === "folder"
 					? { kind: "folder", location: await placedLocation(place, wanted.location, root) }
@@ -87,12 +78,11 @@ export function setRepository(acting: Acting, opened: WorkspaceId, changes: SetR
 		opened,
 		ONLY_PEOPLE,
 		async (own, root) => {
-			if (base !== undefined && base !== "" && !isRefText(base))
-				throw invalid("args", `coordinator: "${base}" is no name for a branch`);
+			mustBeBranch(base);
 			const store = await root.get(RepositoryStore, {});
 			const kept = await store.one({ id }, root);
 			if (kept === null) throw gone();
-			await mustUse(acting, own, kept.machine, root);
+			await mustUse(acting.caller, own, kept.machine, root);
 			if (!(await store.change({ coordinator, ...changes }, root))) throw gone();
 		},
 		ctx,

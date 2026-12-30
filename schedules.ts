@@ -30,6 +30,7 @@ import { isHome, type Known, ownOf, type Standing, standing } from "./standing.t
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, inWorkspace, taskOf } from "./threads.ts";
 import type { Turns } from "./turns.ts";
+import { firstOf } from "./work-store.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
@@ -220,7 +221,7 @@ async function runAll(known: Known, due: readonly { readonly id: string }[], roo
 function lastRun(thread: SessionId, { threads, rows, folders, working }: Standing): LastRun {
 	if (working.has(thread)) return "works";
 	if (!threads.some(({ session }) => session === thread)) return "away";
-	const [row, folder] = [rows.get(thread), folders.get(thread)];
+	const [row, folder] = [rows.get(thread), firstOf(folders.get(thread))];
 	const waits = row?.asking === true || folder?.due === true;
 	return waits && row?.resolved !== true ? "works" : "rests";
 }

@@ -20,9 +20,9 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineHost, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import type { Bell } from "./bell.ts";
-import { isOver, isReady, REPOSITORIES_EACH } from "./contract.ts";
+import { isOver, isReady } from "./contract.ts";
 import { followsSet, followUp, type Open } from "./following.ts";
-import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs } from "./git.ts";
+import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs, type Run } from "./git.ts";
 import { askFor, type Found, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
 import { NoticeStore } from "./notice-store.ts";
 import { notify } from "./notify.ts";
@@ -38,7 +38,8 @@ import type { Turns } from "./turns.ts";
 import { RETRY_MS } from "./work.ts";
 import { type StoredFolder, WorkStore } from "./work-store.ts";
 import {
-	askSoon,
+	allFoldersOf,
+	askOf,
 	ghOn,
 	gitOn,
 	reached,
@@ -192,7 +193,7 @@ async function askAbout(seeing: Seeing, rows: readonly StoredPull[], root: Root)
 		const folder = kept.get(row.id);
 		if (folder === undefined) await known.pulls.drop({ id: row.id }, root);
 		// Its thread was moved to another coordinated workspace.
-		else if (folder.coordinator !== known.coordinator) await askSoon(row.session, root);
+		else if (folder.coordinator !== known.coordinator) await askOf(folder, root);
 		else folders.set(row.id, folder);
 	}
 	const threads = await threadsOf(known, [...folders.values()], root);
@@ -272,15 +273,10 @@ async function askedOf(
 		const at = await reached(seeing.keep(), folder.place, folder.machine, root);
 		if (at === undefined) throw new Error("out of reach");
 		const git = gitOn(at, root);
-		const now = await branchAt(git, folder.root, folder.folder);
-		// The one it began on, the one its folder had last, the one it is on.
-		const names = new Set([folder.branch, folder.on, now].filter((name) => name !== ""));
-		const since = await beganAt(git, folder.root, folder.branch);
-		const isOwn = async (name: string, remote: string, head: string) =>
-			head === folder.branch || !(await isTaken(git, folder.root, { name, remote, since }, head));
+		const { now, names, since, isOwn } = await branchesOf(git, folder);
 		// A branch only here, or a remote's.
 		const base = [folder.base, await atRemote(git, folder.root, folder.base)];
-		const heads = (await pushedAs(git, folder.root, [...names])).flatMap(({ name, remote, heads }) =>
+		const heads = (await pushedAs(git, folder.root, names)).flatMap(({ name, remote, heads }) =>
 			heads.filter((head) => !base.includes(head)).map((head) => ({ branch: name, remote, head })),
 		);
 		// The one a pull request was found of, where it was: here the branch may be gone since, as after a merge.
@@ -308,6 +304,19 @@ async function askedOf(
 		await later(known, row, RETRY_MS, "", root);
 		return undefined;
 	}
+}
+
+/**
+ * The branches of a thread's folder: the one it is on `now` (`""`: none), the `names` of that, the one it began on and the
+ * one it had last, `since` when it works there, and which of them, as pushed, is its own (`isOwn`).
+ */
+async function branchesOf(git: Run, { root, folder, branch, on }: StoredFolder) {
+	const now = await branchAt(git, root, folder);
+	const names = [...new Set([branch, on, now])].filter((name) => name !== "");
+	const since = await beganAt(git, root, branch);
+	const isOwn = async (name: string, remote: string, head: string) =>
+		head === branch || !(await isTaken(git, root, { name, remote, since }, head));
+	return { now, names, since, isOwn };
 }
 
 /** Where `remote` of the repository a folder is of is at GitHub, if it is. */
@@ -420,33 +429,30 @@ function nextOf(atGitHub: boolean, pull: Pull | undefined, row: StoredPull, { to
  * requests is open, or what it did in another repository is in none. Else its other ones, all over.
  */
 async function othersOf(seeing: Seeing, known: Asking, { id, session }: StoredPull, root: Root) {
-	const { items } = await known.work.folders.allOf.page({ session }, REPOSITORIES_EACH, root);
+	const others = (await allFoldersOf(known.work, session, root)).filter((folder) => folder.id !== id);
+	if (others.length === 0) return [];
 	const pulls = (await pullsOf([session], root)).get(session)?.filter((pull) => pull.id !== id) ?? [];
 	if (pulls.some(({ state }) => !isOver(state))) return "open";
-	for (const folder of items) {
-		if (folder.id === id) continue;
-		const pull = pulls.find((one) => one.id === folder.id);
-		if (await hasMore(seeing, folder, pull, root)) return "open";
-	}
-	return pulls;
+	const pullOf = (folder: StoredFolder) => pulls.find((one) => one.id === folder.id);
+	const more = await Promise.all(others.map((folder) => hasMore(seeing, folder, pullOf(folder), root)));
+	return more.includes(true) ? "open" : pulls;
 }
 
-/** Whether a folder's branches have commits that neither where it began nor its `pull` request has; so also where that can't be told. */
+/** Whether a folder's own branches have commits that neither where it began nor its `pull` request has; so also where that can't be told. */
 async function hasMore(
 	seeing: Seeing,
-	{ place, machine, root: repository, folder, branch, on, base }: StoredFolder,
+	folder: StoredFolder,
 	pull: StoredPull | undefined,
 	root: Root,
 ): Promise<boolean> {
-	const at = await reached(seeing.keep(), place, machine, root);
+	const at = await reached(seeing.keep(), folder.place, folder.machine, root);
 	if (at === undefined) return true;
 	const git = gitOn(at, root);
-	const now = await branchAt(git, repository, folder);
-	const names = [...new Set([branch, on, now])].filter((name) => name !== "");
+	const { names, isOwn } = await branchesOf(git, folder);
 	// As it was pushed last: its last commit isn't kept.
-	const last = { commit: "", remote: pull?.remote ?? "", head: pull?.head ?? "", base };
-	const more = await Promise.all(names.map((name) => goesOn(git, repository, name, last)));
-	return more.includes(true);
+	const last = { commit: "", remote: pull?.remote ?? "", head: pull?.head ?? "", base: folder.base };
+	const more = names.map(async (name) => (await isOwn(name, "", name)) && goesOn(git, folder.root, name, last));
+	return (await Promise.all(more)).includes(true);
 }
 
 /** Resolves a thread whose pull request was merged, once it rests: at work, it may have more to come. */

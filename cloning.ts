@@ -98,7 +98,7 @@ export async function cloned(
 	repository: string,
 	target: LocationChoice,
 	ctx: Root,
-): Promise<LocationChoice> {
+): Promise<LocationChoice & { readonly kind: "folder" }> {
 	const { machine, folder: into } =
 		target.kind === "folder" ? target.location : { machine: target.machine, folder: undefined };
 	const asked = { workspace, machine, repository, ...(into === undefined ? {} : { into }) };

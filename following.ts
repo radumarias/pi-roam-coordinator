@@ -34,7 +34,7 @@ import { followsOf, type Known, ownOf, pullsOf, rowsOf, type Standing, settles, 
 import { CoordinatorStore } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { cut } from "./words.ts";
-import type { StoredFolder } from "./work-store.ts";
+import { firstOf, type StoredFolder } from "./work-store.ts";
 import { askSoon, ghOn, reached } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
@@ -222,7 +222,7 @@ async function whysOf(ask: Asks, pull: Place, { failed }: News): Promise<Readonl
 
 /** Whether a thread that rests may hear something: not while it asks a person, was stopped by one or is done with. */
 function mayHear({ threads, rows, folders }: Standing, session: SessionId): boolean {
-	const folder = folders.get(session);
+	const folder = firstOf(folders.get(session));
 	// Stopped before it began: what it was to hear waits until it is told more.
 	if (folder !== undefined && folder.texts.length > 0 && !folder.due) return false;
 	const live = threads.find((one) => one.session === session);

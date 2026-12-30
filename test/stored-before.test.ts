@@ -172,7 +172,7 @@ it("a folder made before a thread could have several is its thread's first", asy
 	await close();
 	const now = await storeHost(folder, serveWorkStore);
 	const store = await now.host.get(WorkStore, {}, context);
-	const [row] = (await store.folders.ofSession.page({ session: "t1" }, 9, context)).items;
+	const [row] = (await store.folders.ofSessions.page({ sessions: ["t1"] }, 9, context)).items;
 	assert.deepEqual([row?.id, row?.beside, row?.repository, row?.took], ["f1", "", "", ""]);
 	await now.close();
 });

@@ -13,6 +13,7 @@ import {
 	inArray,
 	int,
 	json,
+	lastName,
 	method,
 	ne,
 	nul,
@@ -39,7 +40,7 @@ import { FIRST_WORK } from "./work.ts";
  * is `due`, else once there is more; `saying` how much of it is being said (0: none), `sent` how much it heard before, `took` the
  * name of the last it was given to hear, `news` what it is to know of its folder; `why`
  * the reason in state `kept` or `failed`, `at` when the state last changed. `repository`: which of the workspace's list it
- * is of (`repository-store.ts`; `""`: its own). A thread that works in several has a row of each: the others are `beside`
+ * is of (`repository-store.ts`; `""`: its own), `called` its name there. A thread that works in several has a row of each: the others are `beside`
  * the first (its id; `""`: it is the first), which alone hears what is said, and are made ready with it.
  */
 export const StoredFolder = obj({
@@ -71,6 +72,7 @@ export const StoredFolder = obj({
 	at: EpochMs,
 	beside: str(),
 	repository: str(),
+	called: str(),
 });
 
 /** A thread's folder as stored (see `StoredFolder`). */
@@ -83,6 +85,12 @@ export type StoredFolder = Static<typeof StoredFolder>;
 export function toSay({ texts, saying }: StoredFolder): readonly string[] {
 	return saying === 0 ? texts : texts.slice(0, saying);
 }
+
+/** The one of a thread's folders it works in, which hears for all of them. */
+export const firstOf = (folders: readonly StoredFolder[] = []) => folders.find(({ beside }) => beside === "");
+
+/** What the repository of a folder is called: as its folder, or by its name in the list. */
+export const calledIn = ({ called, root }: Pick<StoredFolder, "called" | "root">) => called || lastName(root);
 
 /** How a Coordinator's threads work on code (see `WorkSettings`); `setupMachine`: where its set-up command may run. */
 const StoredWork = obj({ coordinator: CoordinatorId, base: str(), prefix: str(), setup: str(), setupMachine: str() });
@@ -114,14 +122,8 @@ export const WorkStore = coordinatorPlugin.local("work", {
 	members: {
 		folders: queries(StoredFolder, {
 			one: One,
-			/** A thread's first. */
-			ofSession: obj({ session: str() }),
-			/** The first ones of some threads. */
-			of: obj({ sessions: arr(str()) }),
-			/** Those beside the first ones of some threads. */
-			besideOf: obj({ sessions: arr(str()) }),
-			/** All of a thread, the first before those beside it. */
-			allOf: obj({ session: str() }),
+			/** Those of some threads, a thread's first before those beside it. */
+			ofSessions: obj({ sessions: arr(str()) }),
 			/** Those with `ids`. */
 			named: obj({ ids: arr(str()) }),
 			/** What its people see: all but the ones gone. */
@@ -202,7 +204,10 @@ const FoldersV2 = evolveTable(FoldersV1, (table) => table.add("took", str({ defa
 
 /** Version 3: a thread may work in several repositories. */
 const Folders = evolveTable(FoldersV2, (table) =>
-	table.add("beside", str({ default: "" })).add("repository", str({ default: "" })),
+	table
+		.add("beside", str({ default: "" }))
+		.add("repository", str({ default: "" }))
+		.add("called", str({ default: "" })),
 );
 
 const Settings = coordinatorPlugin.table("work-settings", {
@@ -228,21 +233,10 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 				{
 					// The key.
 					one: ({ id }: { id: string }) => query(Folders).where((row) => eq(row.id, id)),
-					// Index `by_session`.
-					ofSession: ({ session }: { session: string }) =>
-						query(Folders).where((row) => and(eq(row.session, session), ne(row.session, ""), eq(row.beside, ""))),
-					// Index `by_session`.
-					of: ({ sessions }: { sessions: string[] }) =>
-						query(Folders).where((row) => and(inArray(row.session, sessions), eq(row.beside, ""))),
-					// Index `by_session`.
-					besideOf: ({ sessions }: { sessions: string[] }) =>
+					// Index `by_session`; `""` is none yet.
+					ofSessions: ({ sessions }: { sessions: string[] }) =>
 						query(Folders)
-							.where((row) => and(inArray(row.session, sessions), ne(row.beside, "")))
-							.orderBy((row) => row.id),
-					// Index `by_session`.
-					allOf: ({ session }: { session: string }) =>
-						query(Folders)
-							.where((row) => and(eq(row.session, session), ne(row.session, "")))
+							.where((row) => and(inArray(row.session, sessions), ne(row.session, "")))
 							.orderBy((row) => row.beside)
 							.orderBy((row) => row.id),
 					// The key.

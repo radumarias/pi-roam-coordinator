@@ -13,7 +13,6 @@ import {
 	forbidden,
 	type Host,
 	invalid,
-	lastName,
 	NO_TIME,
 	type obj,
 	type PiRoamPrincipal,
@@ -28,6 +27,7 @@ import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil
 import { giveModel, modelFor } from "./beginning.ts";
 import {
 	type Brief,
+	OWN_REPOSITORY,
 	SCHEDULES_MAX,
 	type Started,
 	SUGGESTED_MAX,
@@ -46,7 +46,6 @@ import { mustKnow } from "./repository-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, type Waiting, wait, waiting } from "./room.ts";
 import { lookOfSchedule } from "./schedule.ts";
 import {
-	besideOf,
 	exploredBy,
 	followsOf,
 	isHome,
@@ -63,7 +62,7 @@ import {
 } from "./standing.ts";
 import type { Task } from "./task.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
-import { WorkStore } from "./work-store.ts";
+import { firstOf, WorkStore } from "./work-store.ts";
 import { besideOwn, folderOf, givenUp, mustPrepare, planned, type Working } from "./worktrees.ts";
 
 /** What acting for a Coordinator needs: it, the server's host and who calls. */
@@ -208,7 +207,7 @@ export async function make(
 		code,
 		readOnly = false,
 		repositories,
-		needs = repositories.length > 0,
+		needs = false,
 	}: Pick<Waiting, "title" | "model" | "code" | "readOnly" | "repositories"> & {
 		/** It is about what is in the folder where the others work. */
 		readonly needs?: boolean;
@@ -501,19 +500,18 @@ export function look(acting: Acting, all: boolean, ctx: Ctx<PiRoamPrincipal>): P
 			const found = await standing(acting, own, root);
 			const { threads, rows, folders, working } = found;
 			const sessions = threads.map(({ session }) => session);
-			const [pulls, follows, others, readOnly, suggested, schedules] = await Promise.all([
+			const [pulls, follows, readOnly, suggested, schedules] = await Promise.all([
 				pullsOf(sessions, root),
 				followsOf(sessions, root),
-				besideOf(sessions, root),
 				readOnlyOf(acting.coordinator, sessions, root),
 				suggestedOf(acting, root),
 				schedulesOf(acting, root),
 			]);
 			const looks = threads.map(({ session, name, summary, touchedAt }): ThreadLook => {
 				const row = rows.get(session);
-				const folder = folders.get(session);
+				const all = folders.get(session) ?? [];
+				const folder = firstOf(all);
 				const its = pulls.get(session)?.map((pull) => lookOf(pull, follows.get(session)));
-				const beside = others.get(session);
 				const works = folder?.state === "preparing" ? "preparing" : "working";
 				const calledOff = folder !== undefined && folder.texts.length > 0 && !folder.due;
 				const rests = folder?.state === "failed" ? "failed" : calledOff ? "stopped" : stateOf(summary);
@@ -524,9 +522,7 @@ export function look(acting: Acting, all: boolean, ctx: Ctx<PiRoamPrincipal>): P
 					line: row?.line ?? "",
 					...(folder === undefined ? {} : { branch: folder.on }),
 					...(readOnly.has(session) ? { readOnly: true } : {}),
-					...(folder === undefined || beside === undefined
-						? {}
-						: { repositories: [folder, ...beside].map((one) => lastName(one.root)) }),
+					...(all.length > 1 ? { repositories: all.map(({ called }) => called || OWN_REPOSITORY) } : {}),
 					...(its === undefined ? {} : { pulls: its }),
 					resolved: row?.resolved ?? false,
 					startedBy: row?.started === true ? "coordinator" : "person",

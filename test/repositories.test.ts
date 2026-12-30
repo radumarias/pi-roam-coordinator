@@ -167,7 +167,7 @@ describe("a thread that works in several repositories", () => {
 		assert.equal(said.split("Write the note.").length, 2, said);
 		assert.ok(said.indexOf(store.folder) < said.indexOf("toolResult"), said);
 		const { threads } = await coordinatingAs(world, at, (ref, ctx) => ref.look({}, ctx));
-		assert.deepEqual([threads[0]!.branch, threads[0]!.repositories], [own.branch, ["tea", "store"]]);
+		assert.deepEqual([threads[0]!.branch, threads[0]!.repositories], [own.branch, ["own", "store"]]);
 		await archive(at, thread);
 		await allGone();
 		assert.deepEqual([await there(own.folder), await there(store.folder)], [false, false]);

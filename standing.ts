@@ -26,7 +26,7 @@ import { PullStore } from "./pull-store.ts";
 import { ReadOnlyStore } from "./read-only-store.ts";
 import type { CoordinatorStore, NotedThread, StoredCoordinator } from "./store.ts";
 import type { Turns } from "./turns.ts";
-import { WorkStore } from "./work-store.ts";
+import { firstOf, WorkStore } from "./work-store.ts";
 
 /** A Coordinator as the server knows it: its id, the store it is kept in, and the turns its work takes. */
 export type Known = {
@@ -145,16 +145,10 @@ async function allBySession<T extends { readonly session: string }>(
 	return Map.groupBy(rows, (row) => row.session as string);
 }
 
-/** The own folders of threads `sessions`, by thread: of several the first. */
+/** The own folders of threads `sessions`, by thread: of several the one it works in first. */
 export async function foldersOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
 	const { folders } = await root.get(WorkStore, {});
-	return bySession(sessions, (some) => folders.of.page({ sessions: some }, ROWS, root));
-}
-
-/** The other folders of those of threads `sessions` that work in several repositories, by thread. */
-export async function besideOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
-	const { folders } = await root.get(WorkStore, {});
-	return allBySession(sessions, (some, from) => folders.besideOf.page({ sessions: some }, ROWS, root, from));
+	return allBySession(sessions, (some, from) => folders.ofSessions.page({ sessions: some }, ROWS, root, from));
 }
 
 /** The pull requests of threads `sessions`, by thread: one of each repository it works in. */
@@ -229,7 +223,7 @@ export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal
 	const since = epochNow() - GIVEN_MS;
 	const isResolved = ({ session }: Live) => rows.get(session)?.resolved === true;
 	const waits = (one: Live) => {
-		const folder = folders.get(one.session);
+		const folder = firstOf(folders.get(one.session));
 		// Ready, it is told its work, unless someone made it Private, resolved it or paused all work meanwhile.
 		const isTold = !one.private && !isResolved(one) && !paused;
 		return folder?.due === true && (folder.state === "preparing" || (folder.state === "ready" && isTold));

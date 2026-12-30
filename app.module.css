@@ -565,9 +565,3 @@ a.goal:hover {
 	justify-content: flex-end;
 	gap: var(--semantic-dimension-space-gap-small);
 }
-
-.use {
-	margin: 0;
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-secondary);
-}

@@ -5,15 +5,7 @@
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import {
-	type Ctx,
-	BACKGROUND_CONTEXT as context,
-	type PiRoamPrincipal,
-	type SessionId,
-	until,
-	Workspace,
-	withTicks,
-} from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind, type MemoryHead } from "../contract.ts";
@@ -24,6 +16,7 @@ import {
 	modelAnswering,
 	newSession,
 	pluginCopy,
+	reportingAs,
 	saidIn,
 	say,
 	script,
@@ -59,19 +52,6 @@ const listed = (tea: Tea, test: (list: readonly MemoryHead[]) => boolean, what: 
 	coordinating(world, world.owner, tea, async (ref, ctx) =>
 		until(withTicks(ref, "read")!.memory, (list) => test(list), within(what, ctx)),
 	);
-
-/** Runs `fn` on the Coordinator of `tea` as the agent of `session`. */
-async function reportingAs<T>(
-	tea: Tea,
-	session: SessionId,
-	fn: (ref: Awaited<ReturnType<typeof reportAt>>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
-): Promise<T> {
-	const client = await world.t.client({ kind: "worker", session }, context);
-	return client.root(async (ctx) => fn(await reportAt(tea, session, ctx), ctx), context);
-}
-
-const reportAt = async ({ coordinator }: Tea, workspace: SessionId, ctx: Ctx<PiRoamPrincipal>) =>
-	withTicks(await ctx.get(CoordinatorKind.contract, { workspace, thing: coordinator }), "report")!;
 
 describe("what a workspace remembers", () => {
 	it("is noted by one thread, read by the next and by the coordinator, corrected and forgotten", async () => {
@@ -114,14 +94,14 @@ describe("what a workspace remembers", () => {
 			withTicks(ref, "read")!.recall({ name: "Leaves" }, ctx),
 		);
 		assert.deepEqual([text, by], ["From Darjeeling.", "thread"]);
-		await reportingAs(tea, second, (ref, ctx) => ref.forget({ name: "Leaves" }, ctx));
+		await reportingAs(world, tea, second, (ref, ctx) => ref.forget({ name: "Leaves" }, ctx));
 		await listed(tea, (list) => list.length === 0, "it forgotten");
 	});
 
 	it("is a Viewer's to read, an Editor's to change, and nothing of a guest's", async () => {
 		const tea = await coordinatorAnswering(world, ["Hi."]);
 		const thread = await newSession(world, tea.place, "Green tea");
-		await reportingAs(tea, thread, (ref, ctx) => ref.remember(LEAVES, ctx));
+		await reportingAs(world, tea, thread, (ref, ctx) => ref.remember(LEAVES, ctx));
 		const may = async (role: "viewer" | "participant" | "editor") => {
 			const who = await person(world.t, { name: role, in: [tea.place], role }, context);
 			return coordinating(world, who, tea, async (ref, ctx) => {
@@ -151,11 +131,11 @@ describe("what a workspace remembers", () => {
 			await place.setPrivate({ private: true }, ctx);
 		});
 		await assert.rejects(
-			reportingAs(tea, thread, (ref, ctx) => ref.remember(LEAVES, ctx)),
+			reportingAs(world, tea, thread, (ref, ctx) => ref.remember(LEAVES, ctx)),
 			/Private/,
 		);
 		await assert.rejects(
-			reportingAs(tea, thread, (ref, ctx) => ref.forget({ name: "Leaves" }, ctx)),
+			reportingAs(world, tea, thread, (ref, ctx) => ref.forget({ name: "Leaves" }, ctx)),
 			/Private/,
 		);
 	});

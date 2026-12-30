@@ -6,7 +6,7 @@ import { type Ctx, forbidden, invalid, type PiRoamPrincipal } from "@earendil-wo
 import { MEMORY_MAX, type MemoryChange, type MemoryNote } from "./contract.ts";
 import { type Kept, MemoryStore, nameOf } from "./memory-store.ts";
 import { messages } from "./messages.ts";
-import { isHome, ownOf, placed } from "./standing.ts";
+import { ownOf, placed } from "./standing.ts";
 import type { Acting } from "./threads.ts";
 import { toolName } from "./tool-names.ts";
 
@@ -22,15 +22,12 @@ export function recall(acting: Acting, name: string, ctx: Ctx<PiRoamPrincipal>):
 }
 
 /** Keeps a note (see `CoordinatorKind.remember`). */
-export function remember(acting: Acting, { version, ...note }: MemoryChange, ctx: Ctx<PiRoamPrincipal>): Promise<null> {
+export function remember(acting: Acting, note: MemoryChange, ctx: Ctx<PiRoamPrincipal>): Promise<null> {
 	const { coordinator } = acting;
 	return acting.host().root(async (root) => {
 		const by = await keeper(acting, root);
-		if (Object.values(note).some((text) => text.trim() === ""))
-			throw invalid("args", "coordinator: a note needs a name, a summary and a text");
 		const store = await root.get(MemoryStore, {});
-		const over = version === undefined ? {} : { over: version };
-		const kept = await store.keep({ coordinator, ...note, by, ...over }, root);
+		const kept = await store.keep({ coordinator, ...note, by }, root);
 		if (kept !== "kept") throw refused(kept, note.name);
 		return null;
 	}, ctx);
@@ -51,10 +48,9 @@ async function keeper(acting: Acting, root: Ctx<PiRoamPrincipal>): Promise<Memor
 	const { caller } = acting;
 	if (caller.kind !== "agent") return "person";
 	const own = await ownOf(acting, root);
-	if (caller.session === own.session && (await isHome(own, root))) return "coordinator";
 	const at = await placed(caller.session, root);
-	if (caller.session === own.session || at?.parent !== own.place)
-		throw forbidden("coordinator: only the coordinator and its threads keep notes here");
+	if (at?.parent !== own.place) throw forbidden("coordinator: only the coordinator and its threads keep notes here");
+	if (caller.session === own.session) return "coordinator";
 	if (at.private)
 		throw forbidden("coordinator: this session is Private: nothing of it goes into the workspace's notes");
 	return "thread";
@@ -69,6 +65,8 @@ const none = (name: string) =>
 function refused(why: Exclude<Kept, "kept">, name: string) {
 	const again = `${toolName("recall")} it and give its \`version\` back with the whole new text`;
 	switch (why) {
+		case "blank":
+			return invalid("args", "coordinator: a note needs a name, a summary and a text");
 		case "there":
 			return invalid(
 				"args",

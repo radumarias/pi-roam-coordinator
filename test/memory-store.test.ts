@@ -31,7 +31,7 @@ async function opened() {
 	const { host, close } = await storeHost(folder, serveMemoryStore);
 	const store = await host.get(MemoryStore, {}, context);
 	const names = async (of = coordinator) =>
-		(await store.notes.of.page({ coordinator: of }, 100, context)).items.map(({ name }) => name);
+		(await store.heads.of.page({ coordinator: of }, 100, context)).items.map(({ name }) => name);
 	const one = async (name: string) => (await store.notes.one.page({ coordinator, name }, 1, context)).items[0];
 	return { store, close, names, one };
 }
@@ -54,22 +54,33 @@ it("keeps notes by name, however that is written, also after a restart", async (
 	await close();
 });
 
+it("takes no note that says nothing, and keeps the name of one that is corrected", async () => {
+	const { store, close, names, one } = await opened();
+	for (const blank of [{ name: "  " }, { summary: " " }, { text: "\n" }])
+		assert.equal(await store.keep({ ...NOTE, ...blank }, context), "blank");
+	await store.keep(NOTE, context);
+	const { version } = (await one("Leaves"))!;
+	assert.equal(await store.keep({ ...NOTE, name: "léaves", version }, context), "kept");
+	assert.deepEqual(await names(), ["Leaves"]);
+	await close();
+});
+
 it("replaces a note only for who knows it as it is now", async () => {
 	const { store, close, one } = await opened();
 	await store.keep(NOTE, context);
 	const { version } = (await one("Leaves"))!;
 	assert.equal(await store.keep({ ...NOTE, text: "Mine." }, context), "there");
 	assert.equal((await one("Leaves"))?.text, "From Assam.");
-	const corrected = { ...NOTE, text: "From Darjeeling.", over: version, by: "person" } as const;
+	const corrected = { ...NOTE, text: "From Darjeeling.", version: version, by: "person" } as const;
 	assert.equal(await store.keep(corrected, context), "kept");
 	assert.equal(await store.keep({ ...corrected, text: "Late." }, context), "changed");
 	const now = (await one("Leaves"))!;
 	assert.deepEqual([now.text, now.by], ["From Darjeeling.", "person"]);
 	// One forgotten and noted again is another note.
 	await store.drop({ coordinator, name: "Leaves" }, context);
-	assert.equal(await store.keep({ ...corrected, over: now.version }, context), "changed");
+	assert.equal(await store.keep({ ...corrected, version: now.version }, context), "changed");
 	await store.keep(NOTE, context);
-	assert.equal(await store.keep({ ...corrected, over: version }, context), "changed");
+	assert.equal(await store.keep({ ...corrected, version: version }, context), "changed");
 	await close();
 });
 
@@ -80,6 +91,6 @@ it("holds only so many, but still takes corrections", async () => {
 	assert.equal(await store.keep(NOTE, context), "full");
 	assert.equal(await store.keep({ ...NOTE, coordinator: ids.thing("c2", CoordinatorKind) }, context), "kept");
 	const { version } = (await one("Note 3"))!;
-	assert.equal(await store.keep({ ...NOTE, name: "Note 3", over: version }, context), "kept");
+	assert.equal(await store.keep({ ...NOTE, name: "Note 3", version: version }, context), "kept");
 	await close();
 });

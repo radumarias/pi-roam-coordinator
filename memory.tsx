@@ -2,7 +2,7 @@
 // instructions written at the place, which are Roam's own and edited as it does (`InstructionsPart`), and the notes the
 // workspace remembers (`MemoryPart`).
 
-import { Button, Field, Heading, Input, Stack, Text, TextArea } from "@earendil-works/elanor-react";
+import { Button, Field, Input, Stack, Text, TextArea } from "@earendil-works/elanor-react";
 import { idOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import {
@@ -11,6 +11,7 @@ import {
 	AddIcon,
 	ConfirmPopover,
 	ErrorLine,
+	RowHeading,
 	RowList,
 	RowNote,
 	SheetFrame,
@@ -52,7 +53,7 @@ export function InstructionsPart({
 	const write = () =>
 		action.run((ctx) => makeIn(workspace, InstructionsKind, { name: t("instructions"), input: {} }, ctx));
 	return (
-		<Part name="instructions" title={t("instructions")} use={t("instructionsUse")}>
+		<Part title={t("instructions")} use={t("instructionsUse")}>
 			{things.rows.map((row) => {
 				const thing = idOf(InstructionsKind, row);
 				return thing === undefined ? null : (
@@ -90,7 +91,7 @@ export function MemoryPart({ notes, read, configure }: MemoryPartProps) {
 	const sheet = useSheet();
 	const open = notes.find(({ name }) => sheet.isOpen(`note:${name}`));
 	return (
-		<Part name="memory" title={t("memory")} use={t("memoryUse")}>
+		<Part title={t("memory")} use={t("memoryUse")}>
 			<RowList>
 				{notes.length === 0 ? <RowNote>{t("memoryNone")}</RowNote> : null}
 				{notes.map(({ name, summary }) => (
@@ -248,20 +249,18 @@ function NoteForm({
 
 /** A titled part of the settings with what it is for. */
 function Part({
-	name,
 	title,
 	use,
 	children,
 }: {
-	readonly name: string;
 	readonly title: string;
 	readonly use: string;
 	readonly children: ReactNode;
 }) {
 	return (
-		<section className={styles.goalField} {...{ [`data-coordinator-${name}`]: "" }}>
-			<Heading level={3}>{title}</Heading>
-			<p className={styles.use}>{use}</p>
+		<section>
+			<RowHeading>{title}</RowHeading>
+			<RowNote>{use}</RowNote>
 			{children}
 		</section>
 	);

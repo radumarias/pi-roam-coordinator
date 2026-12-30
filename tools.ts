@@ -16,7 +16,7 @@ import {
 	EntryText,
 	Line,
 	MemoryChange,
-	MemoryInput,
+	MemoryNamed,
 	MemoryNote,
 	MessagesFrom,
 	Started,
@@ -34,16 +34,20 @@ const THREAD_FROM = `\`thread\` from ${toolName("start")}'s answer, ${toolName("
 const coordinating = (coordinator: CoordinatorId, ctx: Ctx<PiRoamPrincipal>) =>
 	getThingWith(CoordinatorKind, coordinator, "coordinate", ctx);
 
-/** The tools for what the workspace remembers, the coordinator's and every thread's; `tick`: how it holds the Coordinator. */
-export function memoryTools(coordinator: CoordinatorId, tick: "coordinate" | "report"): readonly HarnessTool[] {
-	const held = (ctx: Ctx<PiRoamPrincipal>) => getThingWith(CoordinatorKind, coordinator, tick, ctx);
+/** The Coordinator `coordinator` with Report, for one call. */
+const reporting = (coordinator: CoordinatorId, ctx: Ctx<PiRoamPrincipal>) =>
+	getThingWith(CoordinatorKind, coordinator, "report", ctx);
+
+/** The tools for what the workspace remembers, the coordinator's and every thread's. */
+export function memoryTools(coordinator: CoordinatorId): readonly HarnessTool[] {
+	const held = (ctx: Ctx<PiRoamPrincipal>) => reporting(coordinator, ctx);
 	return [
 		defineTool({
 			name: toolName("recall"),
 			description:
 				"One of the workspace's notes whole, by its `name` from the list you were given. Answers " +
 				"`{ name, summary, text, by, at, version }`: `by` who kept it, a person, the coordinator or a thread.",
-			parameters: obj({ name: MemoryInput.name }),
+			parameters: MemoryNamed,
 			structuredOutputSchema: MemoryNote,
 			scope: "main",
 			replay: "safe",
@@ -67,7 +71,7 @@ export function memoryTools(coordinator: CoordinatorId, tick: "coordinate" | "re
 		defineTool({
 			name: toolName("forget"),
 			description: "Drops one of the workspace's notes by its `name`: it is wrong or no longer so. Answers `{}`.",
-			parameters: obj({ name: MemoryInput.name }),
+			parameters: MemoryNamed,
 			structuredOutputSchema: obj({}),
 			scope: "main",
 			execute: async (args, _api, context) => {
@@ -260,10 +264,7 @@ export function noteTool(coordinator: CoordinatorId): HarnessTool {
 		structuredOutputSchema: obj({}),
 		scope: "main",
 		execute: async ({ line }, _api, context) => {
-			await chord(
-				async (ctx) => (await getThingWith(CoordinatorKind, coordinator, "report", ctx)).note({ line }, ctx),
-				context,
-			);
+			await chord(async (ctx) => (await reporting(coordinator, ctx)).note({ line }, ctx), context);
 			return answered({});
 		},
 	});

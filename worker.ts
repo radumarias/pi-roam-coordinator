@@ -144,7 +144,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 				again,
 				description:
 					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room. And its notes: read, keep, drop one.",
-				tools: [...coordinatorTools(held.thing), ...memoryTools(held.thing, "coordinate")],
+				tools: [...coordinatorTools(held.thing), ...memoryTools(held.thing)],
 				prompt: [sectionOf(held, objects), remembered(held, objects)],
 				hooks: [handingOn(objects), ending],
 			};
@@ -153,7 +153,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 				again,
 				description:
 					"The workspace's coordinator: note in one line where your work stands, or say that a report needs nothing of it. And the workspace's notes: read, keep, drop one.",
-				tools: [noteTool(held.thing), quietTool(), ...memoryTools(held.thing, "report")],
+				tools: [noteTool(held.thing), quietTool(), ...memoryTools(held.thing)],
 				prompt: [sectionOf(held, objects), remembered(held, objects)],
 				hooks: [...before, ending],
 			};

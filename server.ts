@@ -307,10 +307,8 @@ export default defineFacet((host, self) => {
 					});
 				},
 				memory: () => {
-					const kept = self.liveQuery(memory.notes.of, { coordinator }, { first: MEMORY_MAX });
-					return self.derive([theRow(), kept], ([own, { rows }]) =>
-						own === null ? [] : rows.map(({ name, summary, by, at }) => ({ name, summary, by, at })),
-					);
+					const kept = self.liveQuery(memory.heads.of, { coordinator }, { first: MEMORY_MAX });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
 				recall: async ({ name }, ctx) => {
 					if ((await until(theRow(), () => true, ctx)) === null)

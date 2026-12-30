@@ -253,14 +253,15 @@ export const MEMORY_MAX = 50;
 /** How long what is kept of a note may be. */
 export const MEMORY_LONGEST = { name: 80, summary: 160, text: 8_000 };
 
-const MemoryName = str({ min: 1, max: MEMORY_LONGEST.name });
-
 /** A note as it is kept: found by its `name`, `summary` says in a line what it tells, `text` is what it says. */
 export const MemoryInput = {
-	name: MemoryName,
+	name: str({ min: 1, max: MEMORY_LONGEST.name }),
 	summary: str({ min: 1, max: MEMORY_LONGEST.summary }),
 	text: str({ min: 1, max: MEMORY_LONGEST.text }),
 };
+
+/** Names a note. */
+export const MemoryNamed = obj({ name: MemoryInput.name });
 
 /** A note to keep: a new one, or in place of the one of its name whose `version` is given. */
 export const MemoryChange = obj({ ...MemoryInput, version: opt(str()) });
@@ -271,14 +272,16 @@ export type MemoryChange = Static<typeof MemoryChange>;
 /** Who kept a note as it is now. */
 export const MemoryBy = oneOf("person", "coordinator", "thread");
 
+const Head = { name: str(), summary: str(), by: MemoryBy, at: EpochMs };
+
 /** What a list shows of a note: who kept it as it is, and when. */
-export const MemoryHead = obj({ name: str(), summary: str(), by: MemoryBy, at: EpochMs });
+export const MemoryHead = obj(Head);
 
 /** What a list shows of a note (see `MemoryHead`). */
 export type MemoryHead = Static<typeof MemoryHead>;
 
 /** A note whole; who gives its `version` back may replace it, unless someone else did meanwhile. */
-export const MemoryNote = obj({ name: str(), summary: str(), text: str(), by: MemoryBy, at: EpochMs, version: str() });
+export const MemoryNote = obj({ ...Head, text: str(), version: str() });
 
 /** A note whole (see `MemoryNote`). */
 export type MemoryNote = Static<typeof MemoryNote>;
@@ -349,11 +352,11 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 			nul(),
 		),
 		/** A note whole, by its name. */
-		recall: method(obj({ name: MemoryName }), MemoryNote),
+		recall: method(MemoryNamed, MemoryNote),
 		/** Keeps a note. */
 		remember: method(MemoryChange, nul()),
 		/** Drops a note. */
-		forget: method(obj({ name: MemoryName }), nul()),
+		forget: method(MemoryNamed, nul()),
 		/** Marks a thread resolved, or opens it again. */
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
 		/** Puts queued work before all others, or takes it out. */
@@ -392,7 +395,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		coordinate: {
 			label: messages.message("tickCoordinate"),
 			for: "agents",
-			gives: ["mark", "start", "tell", "stop", "look", "answers", "messages", "message", "remember", "forget"],
+			gives: ["mark", "start", "tell", "stop", "look", "answers", "messages", "message"],
 			atLeast: participant,
 		},
 		report: {

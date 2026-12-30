@@ -61,7 +61,7 @@ import { MemoryStore, serveMemoryStore } from "./memory-store.ts";
 import { messages } from "./messages.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { PauseStore, servePauseStore } from "./pause-store.ts";
-import { setPaused } from "./pausing.ts";
+import { servePauses, setPaused } from "./pausing.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { PullStore, servePullStore } from "./pull-store.ts";
 import { servePulls } from "./pulls.ts";
@@ -119,6 +119,7 @@ export default defineFacet((host, self) => {
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
 	serveQueue(host, { turns, bell, next });
+	servePauses(host, { turns, bell, next });
 	servePulls(host, { turns, bell, next, pulls });
 	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 

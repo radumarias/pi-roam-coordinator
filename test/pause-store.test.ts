@@ -35,6 +35,12 @@ it("keeps each Coordinator paused until its work goes on", async () => {
 	await first.close();
 	const { store, isPaused, close } = await opened();
 	assert.deepEqual([await isPaused(one), await isPaused(two)], [true, false]);
+	// Until all is stopped, as after a restart between.
+	assert.deepEqual(await store.stopping({}, context), [one]);
+	await store.stopped({ coordinator: one }, context);
+	await store.stopped({ coordinator: two }, context);
+	assert.deepEqual(await store.stopping({}, context), []);
+	assert.deepEqual([await isPaused(one), await isPaused(two)], [true, false]);
 	await store.pause({ coordinator: two }, context);
 	await store.clear({ coordinator: one }, context);
 	await store.clear({ coordinator: one }, context);

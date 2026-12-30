@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { PauseStore } from "../pause-store.ts";
 import { testRepo } from "./repo.ts";
 import {
 	coordinating,
@@ -22,6 +23,7 @@ import {
 	eventually,
 	foldersOf,
 	modelAnswering,
+	moving,
 	pluginCopy,
 	queueOf,
 	saidIn,
@@ -174,6 +176,50 @@ describe("all work paused", () => {
 		assert.doesNotMatch(await saidIn(world, thread!, () => true, "nothing"), /Do One/);
 		await pause(tea, false);
 		assert.match(await saidIn(world, thread!, (text) => text.includes("Done."), "its work"), /Do One/);
+	});
+
+	it("finishes a pause that a restart cut off", async () => {
+		const slow = callAnswer("bash", { command: "sleep 120" });
+		const model = await modelAnswering(world, [slow, "Went on.", "And that."]);
+		const tea = await coordinatorAnswering(world, ["Heard.", "Heard."]);
+		const { thread } = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "One", brief: "Do One", model }, ctx),
+		);
+		await saidIn(world, thread!, (text) => text.includes("sleep 120"), "it at work");
+		// As if the server stopped before the thread did.
+		await world.t.host.root(
+			async (ctx) => (await ctx.get(PauseStore, {})).pause({ coordinator: tea.coordinator }, ctx),
+			context,
+		);
+		world = { ...world, t: await world.t.restart(context) };
+		await queueOf(world, world.owner, tea, ([one]) => one?.thread === thread, "its word to go on");
+		await eventually(async () => (await look(tea)).working === 0, "it stopped");
+		await pause(tea, false);
+		await saidIn(world, thread!, (text) => text.includes("Went on."), "it going on");
+	});
+
+	it("has one go on that a person wrote in after it was resolved, once the coordinator is back", async () => {
+		const slow = callAnswer("bash", { command: "sleep 120" });
+		const model = await modelAnswering(world, ["Done.", slow, "Went on.", "And that."]);
+		const tea = await coordinatorAnswering(world, ["Heard.", "Heard."]);
+		const { thread } = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "One", brief: "Do One", model }, ctx),
+		);
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.setResolved({ thread: thread!, resolved: true }, ctx),
+		);
+		await say(world, thread!, "The docs, too");
+		await saidIn(world, thread!, (text) => text.includes("sleep 120"), "at work for a person");
+		await pause(tea, true);
+		assert.equal((await queueOf(world, world.owner, tea, () => true, "it")).length, 1);
+		const archive = (archived: boolean) =>
+			moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: tea.session, archived }, ctx));
+		await archive(true);
+		await assert.rejects(pause(tea, false), /archived or elsewhere/);
+		await archive(false);
+		await pause(tea, false);
+		await saidIn(world, thread!, (text) => text.includes("Went on."), "it going on");
 	});
 
 	it("leaves what is resolved so, and asked again stops what a person began, once told to go on", async () => {

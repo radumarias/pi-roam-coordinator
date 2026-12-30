@@ -11,6 +11,7 @@ import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
 	epochPlus,
+	NO_TIME,
 	Request,
 	until,
 	Workspace,
@@ -83,7 +84,8 @@ afterEach(async () => {
 });
 
 const ASK = script(`return await tools.pi__things__workspace__ask({ question: 'Oak?', choices: ['Yes', 'No'] });`);
-const ORIGIN = "https://pi.example";
+/** Behind another host, Pi may be at a path there. */
+const BASE = "https://relay.example/my-pi/";
 
 const set = (tea: Tea, alerts: SetAlerts, who = world.owner) =>
 	coordinating(world, who, tea, (ref, ctx) => withTicks(ref, "configure")!.setAlerts(alerts, ctx));
@@ -124,12 +126,12 @@ async function asking(alerts?: SetAlerts) {
 
 describe("a thread that asks people something", () => {
 	it("is told of once, with a link to it, and listed for the page", async () => {
-		const { tea, thread } = await asking({ address, form: "ntfy", origin: ORIGIN });
+		const { tea, thread } = await asking({ address, form: "ntfy", base: BASE });
 		await eventually(async () => got.length > 0, "the alert");
 		const [{ path, headers, body }] = got as [Got];
 		assert.equal(path, "/hidden-topic");
 		assert.equal(headers.title, "Tea: Green asks you something");
-		assert.equal(headers.click, `${ORIGIN}/at/w/${thread}`);
+		assert.equal(headers.click, `${BASE}at/w/${thread}`);
 		assert.match(body, /Oak\?/);
 		const [notice] = await noticesOf(tea, ({ length }) => length === 1, "the notice");
 		assert.deepEqual([notice!.event, notice!.session, notice!.name], ["asks", thread, "Green"]);
@@ -154,7 +156,7 @@ describe("a thread that asks people something", () => {
 
 	it("is told of again while the service is away, but not where it refuses", async () => {
 		answers = 503;
-		const { tea } = await asking({ address, form: "json", origin: ORIGIN });
+		const { tea } = await asking({ address, form: "json", base: BASE });
 		await alertsOf(tea, ({ trouble }) => trouble === "503", "what is in the way");
 		assert.equal(got.length, 1);
 		answers = 200;
@@ -212,7 +214,7 @@ it("tells of a thread that failed, of the coordinator's own question, and of one
 
 	const thread = done!.session;
 	const run = { run: 99, outcome: "failed" as const, text: "No answer from the model.", said: [], asks: [] };
-	const times = { endedAt: epochNow(), before: epochNow() };
+	const times = { endedAt: epochNow(), before: NO_TIME };
 	await reportingAs(world, tea, thread, (ref, ctx) => ref.ended({ ...run, ...times, work: true, news: true }, ctx));
 	const [failed] = await noticesOf(tea, ({ length }) => length === 3, "its failure");
 	assert.deepEqual([failed!.event, failed!.session, failed!.text], ["fails", thread, "No answer from the model."]);
@@ -294,6 +296,29 @@ it("is no longer sent of a question that was answered meanwhile", async () => {
 			ctx,
 		);
 	});
+	answers = 200;
+	await dueNow(tea);
+	await eventually(async () => (await waitingOf(tea)) === 0, "nothing waiting");
+	assert.equal(got.length, 1);
+});
+
+it("is no longer sent of a failure once its thread is resolved", async () => {
+	answers = 503;
+	const model = await modelAnswering(world, ["All green."]);
+	const tea = await coordinatorAnswering(world, ["Heard."]);
+	await set(tea, { address, form: "json" });
+	const { thread } = await coordinatingAs(world, tea, (ref, ctx) =>
+		ref.start({ title: "Green", brief: "Write", model }, ctx),
+	);
+	await notesOf(world, world.owner, tea, ([note]) => note?.line === "All green.", "it done");
+	const run = { run: 99, outcome: "failed" as const, text: "No answer.", said: [], asks: [], work: true, news: true };
+	await reportingAs(world, tea, thread!, (ref, ctx) =>
+		ref.ended({ ...run, endedAt: epochNow(), before: NO_TIME }, ctx),
+	);
+	await alertsOf(tea, ({ trouble }) => trouble === "503", "what is in the way");
+	await coordinating(world, world.owner, tea, (ref, ctx) =>
+		withTicks(ref, "mark")!.setResolved({ thread: thread!, resolved: true }, ctx),
+	);
 	answers = 200;
 	await dueNow(tea);
 	await eventually(async () => (await waitingOf(tea)) === 0, "nothing waiting");

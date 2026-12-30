@@ -18,7 +18,7 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { checkMachine, machineAnswer, machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
+import { machineAnswer, machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { type Address, addressIn, type Message, messageOf, triesAgainIn, writtenAs } from "./alert-message.ts";
 import { openOf } from "./asked.ts";
 import { Bell } from "./bell.ts";
@@ -29,7 +29,7 @@ import { type AlertSetting, NO_ALERTS_SET, NoticeStore, type Waiting } from "./n
 import { coordinatorPlugin } from "./plugin.ts";
 import { whenDue } from "./scope.ts";
 import { send } from "./send.ts";
-import { type Known, namedAt, type Own, ownOf, placed, pullsOf } from "./standing.ts";
+import { followsOf, type Known, namedAt, type Own, ownOf, placed, pullsOf, rowsOf } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, inWorkspace } from "./threads.ts";
 import type { Turns } from "./turns.ts";
@@ -76,14 +76,7 @@ async function sendAll(known: Known, root: Root): Promise<void> {
 	const rows = await store.waiting({ coordinator, at: epochNow() }, root);
 	const setting = await store.setting({ coordinator }, root);
 	const own = await ownOf(known, root);
-	const pulls = await pullsOf([...new Set(rows.filter(({ url }) => url !== "").map(({ session }) => session))], root);
-	/** What its thread is called; `undefined` where nobody is waited for there any more, or not everyone may see it. */
-	const nameOf = async ({ session, requests, url }: Waiting) => {
-		if (requests.length > 0 && (await openOf(requests, root)).length === 0) return undefined;
-		const pull = pulls.get(session);
-		if (pull !== undefined && pull.url === url && isOver(pull.state)) return undefined;
-		return namedAt(own, session, root);
-	};
+	const nameOf = await waitedFor(known, own, rows, root);
 	const names = await Promise.all(rows.map(nameOf));
 	const told = rows.flatMap((row, at) => (names[at] === undefined ? [] : [{ ...row, name: names[at] }]));
 	const gone = rows.filter((_, at) => names[at] === undefined).map(({ id }) => id);
@@ -104,8 +97,39 @@ async function sendAll(known: Known, root: Root): Promise<void> {
 	}
 }
 
+/**
+ * What the thread of one of `rows` is called; `undefined` where nobody is waited for there any more, as its question was
+ * answered or someone saw to it, or where not everyone may see it.
+ */
+async function waitedFor(known: Known, own: Own, rows: readonly Waiting[], root: Root) {
+	const sessions = [...new Set(rows.map(({ session }) => session))];
+	const [threads, pulls, follows] = await Promise.all([
+		rowsOf(known, sessions, root),
+		pullsOf(sessions, root),
+		followsOf(sessions, root),
+	]);
+	const isSettled = async ({ event, session, requests, url }: Waiting) => {
+		if (requests.length > 0)
+			return (
+				(
+					await openOf(
+						requests.map((request) => ({ request })),
+						root,
+					)
+				).length === 0
+			);
+		// People want to hear that one is done, resolved or not.
+		if (event === "done") return false;
+		if (threads.get(session)?.resolved === true) return true;
+		const [pull, follow] = [pulls.get(session), follows.get(session)];
+		if (url === "" || pull?.url !== url) return false;
+		return isOver(pull.state) || (event === "fails" && follow?.url === url && !follow.isStuck);
+	};
+	return async (row: Waiting) => ((await isSettled(row)) ? undefined : namedAt(own, row.session, root));
+}
+
 /** The addresses of sessions and workspaces as people open them; `""` where nobody said where that is. */
-const linkTo = ({ origin }: AlertSetting, workspace: string) => (origin === "" ? "" : `${origin}/at/w/${workspace}`);
+const linkTo = ({ base }: AlertSetting, workspace: string) => (base === "" ? "" : `${base}/at/w/${workspace}`);
 
 /** The project as an alert names it. */
 async function projectOf({ place }: Own, setting: AlertSetting, root: Root) {
@@ -136,7 +160,7 @@ export function shownAlerts({ events, address, trouble } = NO_ALERTS_SET): Alert
 /** Changes what people are told of, and where: a person's to do, in the workspace. */
 export function setAlerts(acting: Acting, opened: Own["place"], changes: SetAlerts, ctx: Root): Promise<null> {
 	const { coordinator, caller } = acting;
-	const { address, form, origin, events } = changes;
+	const { address, form, base, events } = changes;
 	const act = async (own: Own, root: Root) => {
 		if (caller.kind !== "person") throw forbidden("coordinator: a person sets what people are told of");
 		const store = await root.get(NoticeStore, {});
@@ -147,12 +171,12 @@ export function setAlerts(acting: Acting, opened: Own["place"], changes: SetAler
 				message: messages.message("alertAddressNone"),
 			});
 		const isAnywhere = goes !== undefined && (await mayGoInside(acting, own, goes, root));
-		const page = origin === undefined ? undefined : addressIn(origin)?.url.origin;
+		const page = base === undefined ? undefined : addressIn(base)?.url;
 		const set = {
 			...(events === undefined ? {} : { events: [...new Set(events)] }),
 			...(address === undefined ? {} : { address: goes?.url.href ?? "", isAnywhere }),
 			...(form === undefined ? {} : { form }),
-			...(page === undefined ? {} : { origin: page }),
+			...(page === undefined ? {} : { base: `${page.origin}${page.pathname}`.replace(/\/+$/, "") }),
 		};
 		return store.set({ coordinator, ...set }, root);
 	};
@@ -168,7 +192,6 @@ async function mayGoInside({ caller }: Acting, { place }: Own, { isPublic }: Add
 	const answer = machine && (await machineAnswer(await root.get(Things, {}), place, machine, caller, root));
 	if (answer !== undefined && machineAvailable(caller, answer)) return true;
 	if (isPublic) return false;
-	if (machine !== undefined && answer !== undefined) checkMachine(machine, caller, answer);
 	throw forbidden("coordinator: only an https address on the internet", {
 		message: messages.message("alertAddressInside"),
 	});
@@ -185,7 +208,7 @@ export function testAlert(acting: Acting, opened: Own["place"], ctx: Root): Prom
 		const { project, link } = await projectOf(own, setting, root);
 		const message = { title: `${project}: this is a test`, text: "Alerts arrive here.", link };
 		const { trouble } = await post(setting, message, root);
-		await store.set({ coordinator, trouble }, root);
+		await store.sent({ coordinator, ids: [], tried: setting.address, trouble }, root);
 		if (trouble !== "")
 			throw invalid("args", `coordinator: the alert did not arrive: ${trouble}`, {
 				message: messages.message("alertTrouble", trouble),

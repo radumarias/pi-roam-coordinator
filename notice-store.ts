@@ -38,7 +38,7 @@ const Of = { coordinator: CoordinatorId };
 
 /**
  * What a Coordinator's people chose; `address` where alerts go (`""`: nowhere), `isAnywhere` whether that may lead into
- * the server's own network, `origin` the address they open Pi at, `trouble` what kept the last alert from arriving (`""`: nothing).
+ * the server's own network, `base` the address they open Pi at, `trouble` what kept the last alert from arriving (`""`: nothing).
  */
 export const AlertSetting = obj({
 	...Of,
@@ -46,7 +46,7 @@ export const AlertSetting = obj({
 	address: str(),
 	isAnywhere: bool(),
 	form: AlertForm,
-	origin: str(),
+	base: str(),
 	trouble: str(),
 });
 
@@ -59,7 +59,7 @@ export const NO_ALERTS_SET: Omit<AlertSetting, "coordinator"> = {
 	address: "",
 	isAnywhere: false,
 	form: "ntfy",
-	origin: "",
+	base: "",
 	trouble: "",
 };
 
@@ -79,7 +79,7 @@ const AT_ONCE = 100;
 const KEPT_MS = 7 * 24 * 3_600_000;
 
 /** How long after it was opened or changed a pull request isn't called ready yet: its checks may be about to begin. */
-export const SETTLED_MS = 2 * 60_000;
+const SETTLED_MS = 2 * 60_000;
 
 export const NoticeStore = coordinatorPlugin.local("notices", {
 	version: 1,
@@ -102,11 +102,11 @@ export const NoticeStore = coordinatorPlugin.local("notices", {
 		/** Has `ids` be tried again at `at`, for `trouble` with address `tried`; nothing where that is no longer it. */
 		later: method(obj({ ...Of, ids: arr(str()), tried: str(), at: EpochMs, trouble: str() }), nul()),
 		/**
-		 * Whether people are to be told that `commit` of pull request `url` is ready, as it was found at `at`: not until
-		 * `toldReady`, and at first sight only where it `isSettled`, else some while later.
+		 * Whether people are to be told that `commit` of pull request `url` is ready, as it was found at `at`: not again
+		 * after `toldReady`, nor just after it was first seen or, where that is longer ago, the pull request changed.
 		 */
 		ready: method(
-			obj({ ...Of, session: SessionId, url: str(), commit: str(), at: EpochMs, isSettled: bool() }),
+			obj({ ...Of, session: SessionId, url: str(), commit: str(), at: EpochMs, changedAt: EpochMs }),
 			bool(),
 		),
 		/** Notes that they were. */
@@ -122,8 +122,7 @@ export const NoticeStore = coordinatorPlugin.local("notices", {
 				address: opt(str()),
 				isAnywhere: opt(bool()),
 				form: opt(AlertForm),
-				origin: opt(str()),
-				trouble: opt(str()),
+				base: opt(str()),
 			}),
 			nul(),
 		),
@@ -165,7 +164,7 @@ const Settings = coordinatorPlugin.table("alert-setting", {
 		address: str(),
 		isAnywhere: bool(),
 		form: str(),
-		origin: str(),
+		base: str(),
 		trouble: str(),
 	},
 	key: ["coordinator"],
@@ -281,14 +280,14 @@ export function serveNoticeStore(host: FacetHost<PiRoamPrincipal>): void {
 						);
 					return null;
 				}, ctx),
-			ready: ({ at, isSettled, ...found }, ctx) =>
+			ready: ({ at, changedAt, ...found }, ctx) =>
 				self.tx(async (tx) => {
-					const { coordinator, url } = found;
+					const { coordinator, url, commit } = found;
 					const row = await tx.get(ready, { coordinator, url });
-					const isKnown = row?.commit === found.commit;
-					if (!isKnown) tx.put(ready, { ...found, since: at, isTold: false });
-					const since = isKnown ? row.since : at;
-					return !(isKnown && row.isTold) && (isSettled || at >= epochPlus(since, SETTLED_MS));
+					if (row?.commit === commit) return !row.isTold && at >= epochPlus(row.since, SETTLED_MS);
+					const since = changedAt < at ? changedAt : at;
+					tx.put(ready, { ...found, since, isTold: false });
+					return at >= epochPlus(since, SETTLED_MS);
 				}, ctx),
 			toldReady: ({ commit, ...key }, ctx) =>
 				self.tx(async (tx) => {

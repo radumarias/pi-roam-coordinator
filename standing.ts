@@ -77,7 +77,10 @@ export type Live = {
 };
 
 /** The sessions right below the workspace, but the coordinator's own. */
-export async function sessionsAt({ place, session: own }: Own, root: Ctx<PiRoamPrincipal>): Promise<readonly Live[]> {
+export async function sessionsAt(
+	{ place, session: own }: Pick<Own, "place" | "session">,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<readonly Live[]> {
 	const children = await (await root.get(Workspace, { workspace: place })).children.watch(root);
 	const { rows } = children.value;
 	await children.stop();

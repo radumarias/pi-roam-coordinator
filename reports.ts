@@ -28,7 +28,7 @@ import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
-import { notify, notifyRun } from "./notify.ts";
+import { notifyMissed, notifyRun } from "./notify.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -160,9 +160,6 @@ function unseen(touchedAt: EpochMs, seen: EpochMs, { arrivesMs }: Looks): boolea
 	return touchedAt > seen && touchedAt < epochNow() - arrivesMs;
 }
 
-/** What people are told of a thread that did something unseen. */
-const MISSED = "Something happened there that nobody heard of. It may have asked something: have a look.";
-
 /** Records that thread `live` did something unseen. */
 async function missed(
 	{ store, coordinator, turns }: Known,
@@ -174,15 +171,14 @@ async function missed(
 	await turns.in(`thread:${coordinator}:${session}`, async () => {
 		const row = await wholeOf(store, { coordinator, session }, root);
 		if (row === undefined || !unseen(touchedAt, row.touchedAt, looks)) return;
-		const asking = (await openOf(row.questions.map(requestOf), root)).length > 0;
+		const asking = (await openOf(row.questions, root)).length > 0;
 		const seen = { coordinator, session, touchedAt, asking, givenAt: NO_TIME };
 		// A row of a version that didn't note what it saw: whether something was missed isn't known, so it is said once,
 		// unless that is long past.
 		if (row.touchedAt === NO_TIME && touchedAt < epochNow() - LONG_PAST_MS) return store.setThread(seen, root);
 		const report = missedReport(row, touchedAt, touchedAt);
 		const line = await newestLine(session, root);
-		const unheard = { event: "fails", session, key: `${session}:missed:${touchedAt}`, text: MISSED } as const;
-		await notify(coordinator, unheard, root);
+		await notifyMissed(coordinator, session, touchedAt, root);
 		await store.record({ ...seen, line, resolved: false, said: "", reports: [report] }, root);
 		// It may have opened a pull request.
 		await askSoon(session, root);
@@ -267,6 +263,8 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 				const done = isRun && isQuiet && !news.asking && (await onlyReads(known, session, root));
 				const isLoud = !isQuiet && !news.asking && news.reports.some((one) => one.run === run.run);
 				// First, as it is once each: what is recorded is not looked at again.
+				if (news.reports.some(({ outcome }) => outcome === "missed"))
+					await notifyMissed(coordinator, session, run.before, root);
 				await notifyRun(coordinator, session, run, isLoud, root);
 				await store.record({ coordinator, session, ...news, ...(done ? { resolved: true } : {}) }, root);
 				if (isRun) await queue.endRun({ thread: session }, root);
@@ -318,7 +316,7 @@ async function told(run: Run, row: StoredThread | undefined, root: Ctx<PiRoamPri
 		here: true,
 		givenAt: NO_TIME,
 		questions,
-		asking: (await openOf(questions.map(requestOf), root)).length > 0,
+		asking: (await openOf(questions, root)).length > 0,
 	};
 	if (run.outcome === "stopped" || !run.news) return { ...seen, said, reports };
 	const line = lineOf(run.text) || row?.line || "";
@@ -342,8 +340,6 @@ async function told(run: Run, row: StoredThread | undefined, root: Ctx<PiRoamPri
 	}
 	return { ...seen, line, resolved: false, said, reports };
 }
-
-const requestOf = ({ request }: Question) => request;
 
 /** What a person did in a thread, as a line for the coordinator; `""` for a question taken back. */
 async function lineSaid(one: Said, questions: readonly Question[], ctx: Ctx<PiRoamPrincipal>): Promise<string> {

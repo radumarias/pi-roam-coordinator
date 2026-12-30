@@ -9,8 +9,11 @@ export async function outcomeOf(request: string, ctx: Ctx<PiRoamPrincipal>) {
 	return (await ctx.get(RequestOutcomeOf, { request: request as RequestId })).outcome.value;
 }
 
-/** Those of `requests` that still wait for a person. */
-export async function openOf(requests: readonly string[], root: Ctx<PiRoamPrincipal>): Promise<readonly string[]> {
-	const outcomes = await Promise.all(requests.map((request) => outcomeOf(request, root)));
-	return requests.filter((_, at) => outcomes[at]!.kind === "open");
+/** Those of `asked` that still wait for a person. */
+export async function openOf<T extends { readonly request: string }>(
+	asked: readonly T[],
+	root: Ctx<PiRoamPrincipal>,
+): Promise<readonly T[]> {
+	const outcomes = await Promise.all(asked.map(({ request }) => outcomeOf(request, root)));
+	return asked.filter((_, at) => outcomes[at]!.kind === "open");
 }

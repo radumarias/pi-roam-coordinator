@@ -396,12 +396,12 @@ export const AlertsShown = obj({ events: arr(AlertEvent), to: str(), trouble: st
 /** What people are told of, and where (see `AlertsShown`). */
 export type AlertsShown = Static<typeof AlertsShown>;
 
-/** Changes to what people are told of; `address` `""` for none, `origin` the address the page is opened at, for links. */
+/** Changes to what people are told of; `address` `""` for none, `base` the address people open Pi at, for links. */
 export const SetAlerts = obj({
 	events: opt(arr(AlertEvent, { max: ALERT_EVENTS.length })),
 	address: opt(str({ max: 2_000 })),
 	form: opt(AlertForm),
-	origin: opt(str({ max: 500 })),
+	base: opt(str({ max: 500 })),
 });
 
 /** Changes to what people are told of (see `SetAlerts`). */

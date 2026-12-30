@@ -20,6 +20,7 @@ import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@ea
 import type { ThreadPull, WorkShown } from "../contract.ts";
 import { FollowStore } from "../follow-store.ts";
 import { PullStore } from "../pull-store.ts";
+import { isBusy, sessionsAt } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { WorkStore } from "../work-store.ts";
 import { ghAnswers, ghAsked, pullNode } from "./gh.ts";
@@ -42,6 +43,7 @@ import {
 	say,
 	script,
 	sessionsIn,
+	setPrivate,
 	steering,
 	type Tea,
 	TOOLS,
@@ -204,35 +206,42 @@ describe("a thread's pull request", () => {
 	});
 
 	it("is told to people once it is ready for review, and again with another commit", async () => {
-		const one = await oneThread([WRITE], ["Opened.", "More.", "More.", "More.", "More.", "More."]);
-		const { tea, thread } = one;
-		const told = (many: number) =>
-			noticesFor(world, world.owner, tea, ({ length }) => length === many, `${many} notices`);
-		await seen(one, pullNode("draft"), "draft");
-		assert.deepEqual(await told(0), []);
-		const checked = (headRefOid: string) =>
-			pullNode("open", 12, { headRefOid, statusCheckRollup: { state: "PENDING", contexts: null } });
-		await seen(one, pullNode("open", 12, { headRefOid: "c1" }), "open");
-		const [ready] = await told(1);
+		const { tea, thread, folder } = await oneThread([WRITE], ["Opened.", "More."]);
+		const ago = (minutes: number) => ({ updatedAt: new Date(Date.now() - minutes * 60_000).toISOString() });
+		let looks = 0;
+		/** Has GitHub answer with commit `headRefOid` and `over` while the thread rests, and `many` be told by then. */
+		const looked = async (headRefOid: string, over: object, many: number) => {
+			const title = `Look ${++looks}`;
+			ghAnswers({ [folder.branch]: [pullNode("open", 12, { headRefOid, title, ...ago(3), ...over })] });
+			// Opened again, it is asked about at once, without a run there.
+			await coordinating(world, world.owner, tea, (ref, ctx) =>
+				withTicks(ref, "mark")!.setResolved({ thread, resolved: false }, ctx),
+			);
+			await pullsOf(tea, ([pull]) => pull?.title === title, title);
+			return noticesFor(world, world.owner, tea, ({ length }) => length === many, `${many} notices`);
+		};
+		const running = { statusCheckRollup: { state: "PENDING", contexts: null } };
+		await eventually(async () => {
+			const live = await world.t.host.root((ctx) => sessionsAt(tea, ctx), context);
+			return !live.some(isBusy);
+		}, "its rest");
+		assert.deepEqual(await looked("c1", { isDraft: true }, 0), []);
+		const [ready] = await looked("c1", {}, 1);
 		assert.deepEqual([ready!.event, ready!.session, ready!.name], ["review", thread, "Green"]);
 		assert.match(ready!.url, /\/pull\/12$/);
-		await seen(one, checked("c1"), "running");
-		await seen(one, pullNode("open", 12, { headRefOid: "c1" }), "open");
-		await told(1);
+		await looked("c1", running, 1);
+		await looked("c1", {}, 1);
 		// Its checks may be about to begin.
-		const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-		await seen(one, pullNode("open", 12, { headRefOid: "c2", updatedAt: ago(0) }), "open");
-		await told(1);
-		await seen(one, checked("c2"), "running");
-		await seen(one, pullNode("open", 12, { headRefOid: "c2", updatedAt: ago(3) }), "open");
-		await told(2);
+		await looked("c2", ago(0), 1);
+		await looked("c2", running, 1);
+		await looked("c3", {}, 2);
 		// Who approved it knows.
-		await seen(one, pullNode("open", 12, { headRefOid: "c2", reviewDecision: "APPROVED" }), "approved");
-		await told(2);
-		// Without checks nothing changes but the time.
-		await seen(one, pullNode("open", 12, { headRefOid: "c3", title: "Third", updatedAt: ago(0) }), "open");
-		await seen(one, pullNode("open", 12, { headRefOid: "c3", title: "Later", updatedAt: ago(3) }), "open");
-		await told(3);
+		await looked("c3", { reviewDecision: "APPROVED" }, 2);
+		// Not while nobody else may see it, but then.
+		await setPrivate(world, thread, true);
+		await looked("c4", {}, 2);
+		await setPrivate(world, thread, false);
+		await looked("c4", {}, 3);
 	});
 
 	it("merged, is no word on another one that could not be asked about", async () => {

@@ -24,7 +24,7 @@ const notice = {
 	requests: ["r1"],
 	at: epochNow(),
 };
-const NTFY = { address: "https://ntfy.sh/tea", form: "ntfy" as const, origin: "https://pi.example" };
+const NTFY = { address: "https://ntfy.sh/tea", form: "ntfy" as const, base: "https://pi.example" };
 
 let folder: string;
 let opened: Awaited<ReturnType<typeof storeHost>>;
@@ -134,21 +134,22 @@ it("sends to a new address what the old one was still being tried for", async ()
 it("knows of each commit of a pull request whether people were told, for as long as its thread is there", async () => {
 	const at = await store();
 	const url = "https://github.com/ann/tea/pull/1";
-	const looked = (commit: string, seconds: number, isSettled: boolean) =>
-		at.ready(
-			{ coordinator: c1, session: notice.session, url, commit, at: epochOf(seconds * 1_000), isSettled },
-			context,
-		);
-	assert.equal(await looked("a", 1_000, false), false);
-	assert.equal(await looked("a", 1_060, false), false);
+	const looked = (commit: string, seconds: number, changed: number) => {
+		const seen = { at: epochOf(seconds * 1_000), changedAt: epochOf(changed * 1_000) };
+		return at.ready({ coordinator: c1, session: notice.session, url, commit, ...seen }, context);
+	};
+	assert.equal(await looked("a", 1_000, 990), false);
+	assert.equal(await looked("a", 1_060, 1_055), false);
 	// However late the next look is, and whatever moved there.
-	assert.equal(await looked("a", 90_000, false), true);
-	assert.equal(await looked("a", 90_001, true), true);
+	assert.equal(await looked("a", 90_000, 89_999), true);
+	assert.equal(await looked("a", 90_001, 80_000), true);
 	await at.toldReady({ coordinator: c1, url, commit: "a" }, context);
-	assert.equal(await looked("a", 900_000, true), false);
-	assert.equal(await looked("b", 900_001, true), true);
+	assert.equal(await looked("a", 900_000, 80_000), false);
+	assert.equal(await looked("b", 900_001, 890_000), true);
+	// GitHub's clock may go before.
+	assert.equal(await looked("c", 900_010, 999_999), false);
 	await at.forget({ session: notice.session }, context);
-	assert.equal(await looked("a", 900_002, false), false);
+	assert.equal(await looked("a", 900_020, 900_019), false);
 });
 
 it("forgets a deleted session's and a deleted Coordinator's", async () => {
@@ -166,7 +167,7 @@ it("forgets a deleted session's and a deleted Coordinator's", async () => {
 		address: "",
 		isAnywhere: false,
 		form: "ntfy",
-		origin: "",
+		base: "",
 		trouble: "",
 	});
 });

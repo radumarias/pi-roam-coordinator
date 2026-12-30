@@ -14,6 +14,7 @@ import {
 	useAction,
 	useMessages,
 	usePageSlot,
+	usePublicHref,
 	useSheet,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
@@ -191,9 +192,11 @@ function AddressForm({
 	const [picked, setPicked] = useState<AlertForm>();
 	const url = addressIn(address)?.url;
 	const form = picked ?? (url === undefined ? "ntfy" : formOf(url));
+	// Where people reach it from elsewhere, once that is known: this page may be open at an address only its computer has.
+	const publicHref = usePublicHref();
+	const base = publicHref?.("/") ?? window.location.origin;
 	const save = async (address: string) => {
-		const { origin } = window.location;
-		const saved = await action.run((ctx) => configure.setAlerts({ address, form, origin }, ctx));
+		const saved = await action.run((ctx) => configure.setAlerts({ address, form, base }, ctx));
 		if (saved.kind === "done") done();
 	};
 	return (

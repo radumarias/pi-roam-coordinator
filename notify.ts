@@ -1,7 +1,7 @@
 // Has people be told of something (`notify`): it is kept (`notice-store.ts`) for the page and for the loop that sends it
 // on (`notices.ts`), once each and only where people want to hear of its kind.
 
-import { type Ctx, epochNow, type PiRoamPrincipal, type SessionId } from "@earendil-works/pi-roam/v1";
+import { type Ctx, type EpochMs, epochNow, type PiRoamPrincipal, type SessionId } from "@earendil-works/pi-roam/v1";
 import { openOf } from "./asked.ts";
 import type { AlertEvent, CoordinatorId } from "./contract.ts";
 import { NoticeStore } from "./notice-store.ts";
@@ -24,11 +24,11 @@ export type News = {
 	readonly requests?: readonly string[];
 };
 
-/** Has people be told of `news`, once, where they want to be. */
-export async function notify(coordinator: CoordinatorId, news: News, root: Root): Promise<void> {
+/** Has people be told of `news`, once, where they want to be; `false` where not everyone may see its session now. */
+export async function notify(coordinator: CoordinatorId, news: News, root: Root): Promise<boolean> {
 	const { event, session, key, text, url = "", requests = [] } = news;
 	const at = await placed(session, root);
-	if (at === undefined || at.private) return;
+	if (at === undefined || at.private) return false;
 	const notice = {
 		id: `${event}:${key}`,
 		event,
@@ -39,6 +39,7 @@ export async function notify(coordinator: CoordinatorId, news: News, root: Root)
 		requests: [...requests],
 	};
 	await (await root.get(NoticeStore, {})).add({ coordinator, ...notice, at: epochNow() }, root);
+	return true;
 }
 
 /**
@@ -52,14 +53,22 @@ export async function notifyRun(
 	isLoud: boolean,
 	root: Root,
 ): Promise<void> {
-	const requests = await openOf(
-		asks.map(({ request }) => request),
-		root,
-	);
+	const open = await openOf(asks, root);
+	const requests = open.map(({ request }) => request);
 	const told = (event: AlertEvent, text: string) =>
 		notify(coordinator, { event, session, key: `${session}:${run}`, text, requests }, root);
-	const open = asks.filter(({ request }) => requests.includes(request));
 	if (open.length > 0) await told("asks", open.map((one) => one.text).join("\n"));
 	else if (outcome === "failed" && news) await told("fails", text);
 	else if (outcome === "answered" && isLoud) await told("done", text);
+}
+
+/** Has people be told that `session` did something nobody heard of, last at `at`. */
+export async function notifyMissed(
+	coordinator: CoordinatorId,
+	session: SessionId,
+	at: EpochMs,
+	root: Root,
+): Promise<void> {
+	const text = "Something happened there that nobody heard of. It may have asked something: have a look.";
+	await notify(coordinator, { event: "fails", session, key: `${session}:missed:${at}`, text }, root);
 }

@@ -8,6 +8,7 @@ import {
 	contribute,
 	type EpochMs,
 	epochNow,
+	epochOf,
 	epochPlus,
 	type FacetHost,
 	NO_TIME,
@@ -23,7 +24,7 @@ import { type CoordinatorId, isOver } from "./contract.ts";
 import { followsSet, followUp, type Open } from "./following.ts";
 import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs } from "./git.ts";
 import { askFor, type Found, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
-import { NoticeStore, SETTLED_MS } from "./notice-store.ts";
+import { NoticeStore } from "./notice-store.ts";
 import { notify } from "./notify.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { PullStore, type StoredPull } from "./pull-store.ts";
@@ -381,26 +382,22 @@ async function keptOf(
 	const { id, next: planned } = row;
 	const { name: head, remote } = one ?? { name: "", remote: "" };
 	const pull = one === undefined ? null : factsOf(one.pull);
-	if (one !== undefined) await tellReady(known.coordinator, one.pull, asked, root);
 	const isMerged = await known.pulls.answered({ id, asked: planned, pull, head, remote, next }, root);
+	// After that: of what is kept as over nobody is told.
+	if (one !== undefined) await tellReady(known.coordinator, one.pull, asked, root);
 	return one === undefined ? [] : [{ ...asked, of: one, next, isMerged }];
 }
 
-/** Has people be told that a pull request is ready for review, once per commit. */
+/** Has people be told that a pull request is ready for review, once per commit and not while its thread is at work. */
 async function tellReady(coordinator: CoordinatorId, pull: Found, { row, thread }: Asked, root: Root): Promise<void> {
 	const { url, number, title, state, commit } = pull;
-	if ((state !== "open" && state !== "approved") || thread.resolved) return;
+	if ((state !== "open" && state !== "approved") || thread.resolved || thread.busy) return;
 	const { session } = row;
-	const at = epochNow();
 	const notices = await root.get(NoticeStore, {});
-	const isSettled = Math.abs(at - Date.parse(pull.updatedAt)) >= SETTLED_MS;
-	if (!(await notices.ready({ coordinator, session, url, commit, at, isSettled }, root))) return;
-	await notify(
-		coordinator,
-		{ event: "review", session, key: `${url}:${commit}`, text: `#${number} ${title}`, url },
-		root,
-	);
-	await notices.toldReady({ coordinator, url, commit }, root);
+	const seen = { at: epochNow(), changedAt: epochOf(Date.parse(pull.updatedAt)) };
+	if (!(await notices.ready({ coordinator, session, url, commit, ...seen }, root))) return;
+	const news = { event: "review", session, key: `${url}:${commit}`, text: `#${number} ${title}`, url } as const;
+	if (await notify(coordinator, news, root)) await notices.toldReady({ coordinator, url, commit }, root);
 }
 
 /** What is kept of a pull request. */

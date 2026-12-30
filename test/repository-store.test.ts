@@ -85,6 +85,8 @@ it("keeps how threads work in each, and is changed by its own Coordinator alone"
 		(await all()).map(({ name, setup }) => [name, setup]),
 		[["shop", ""]],
 	);
+	// Added anew, what is set there now is for them, too: else nobody could set theirs right.
+	assert.equal((await store.one({ id }, context))?.setup, "");
 	await store.clear({ coordinator }, context);
 	assert.deepEqual([await all(), await store.one({ id }, context)], [[], null]);
 	await close();

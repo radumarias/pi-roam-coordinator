@@ -921,19 +921,17 @@ async function besideReady(known: Known & Working, seeing: Seeing, first: Stored
 	const made = all.map(async (row) => {
 		const { id, beside, state, why: before, folder } = row;
 		if (beside !== first.id) return;
-		// What it was told, or is to be told, of one that couldn't be made is over.
-		const wasGone = state === "failed";
-		const news = wasGone ? "" : row.news;
+		const isFirst = first.sent === 0;
+		const wasGone = !isFirst && state === "failed";
+		// Another word takes its place where it is made anew.
+		const news = wasGone ? besideAgainText(calledIn(row), folder) : row.news;
 		if (state !== "preparing") await work.move({ id, from: state, to: "preparing", why: "", news }, ctx);
 		try {
 			await madeReady(known, seeing, { ...row, news }, ctx);
-			const now = (await folderRow(work, id, ctx))?.news ?? "";
-			const again = wasGone && !now.includes(folder) ? { news: besideAgainText(calledIn(row), folder) + now } : {};
-			await work.move({ id, from: "preparing", to: "ready", ...again }, ctx);
+			await work.move({ id, from: "preparing", to: "ready" }, ctx);
 		} catch (error) {
 			ctx.abortSignal?.throwIfAborted();
 			const why = error instanceof Error ? error.message : String(error);
-			const isFirst = first.sent === 0;
 			// It is told once of what stays in the way.
 			const news = wasGone && why === before ? row.news : besideNoneText(calledIn(row), why);
 			const told = isFirst ? {} : { news };
@@ -989,7 +987,7 @@ async function madeReady(known: Known & Working, seeing: Seeing, row: StoredFold
 		await emptied(at, folder, inside, false, ctx);
 		const on = await addFolder(git, { root, folder, base, branch: row.on }, !row.added);
 		// One it never heard of is its first.
-		const back = row.base !== "" && news === "";
+		const back = row.base !== "" && (news === "" || news === besideAgainText(calledIn(row), folder));
 		const facts = { stale, back, instead: on === row.on ? "" : row.on };
 		const place = { folder, root, base, branch: on };
 		news = beside === "" ? folderText(place, facts) : besideText(place, calledIn(row), facts);

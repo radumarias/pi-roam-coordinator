@@ -41,7 +41,10 @@ export const RepositoryStore = coordinatorPlugin.local("repositories", {
 	members: {
 		/** A Coordinator's, by when they were added. */
 		repositories: queries(ProjectRepository, { of: Of }),
-		/** One, whoever's, also one that was dropped: threads begun in it go on as they were. */
+		/**
+		 * One, whoever's, also one that was dropped, as threads begun in it go on as they were; added anew since, it is
+		 * that one.
+		 */
 		one: method(obj({ id: str() }), union([ProjectRepository, nul()])),
 		/** Adds one, unless the same folder is there; under a `name` no other has. */
 		add: method(obj({ coordinator: CoordinatorId, machine, folder, name }), Added),
@@ -127,7 +130,14 @@ export function serveRepositoryStore(host: FacetHost<PiRoamPrincipal>): void {
 			repositories: self.queries(repositories, { map: shown }, { of }),
 			one: async (key, ctx) => {
 				const row = await repositories.get(key, ctx);
-				return row === undefined ? null : shown(row);
+				if (row === undefined) return null;
+				const { coordinator, machine, folder } = row;
+				const anew = row.dropped
+					? (await repositories.page(of({ coordinator }), REPOSITORIES_MAX, ctx)).items.find(
+							(one) => one.machine === machine && one.folder === folder,
+						)
+					: undefined;
+				return shown(anew ?? row);
 			},
 			add: ({ coordinator, machine, folder, name }, ctx) =>
 				self.tx(async (tx) => {

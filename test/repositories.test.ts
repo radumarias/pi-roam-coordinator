@@ -305,7 +305,19 @@ describe("a thread that works in several repositories", () => {
 		await say(world, at.session, "Write both");
 		const heard = await saidIn(world, at.session, (text) => text.includes("Broken."), "the failure");
 		assert.match(heard, /Thread "Both" [^\n]*failed\.[\s\S]*store: there is no branch "release"/);
-		await set({ base: "" });
+		await set({ setup: "false" });
+		// Taken off and added anew: it isn't stuck with what was set before.
+		await coordinating(world, world.owner, at, (ref, ctx) =>
+			withTicks(ref, "configure")!.dropRepository({ id }, ctx),
+		);
+		await add(at, shop.root);
+		const [again] = await listed(at, (all) => all.length === 1 && all[0]!.id !== id);
+		await coordinating(world, world.owner, at, (ref, ctx) =>
+			withTicks(ref, "configure")!.setRepository(
+				{ id: again!.id, setup: 'cat "$PI_MAIN_FOLDER/tea.md" > ready.txt' },
+				ctx,
+			),
+		);
 		await say(world, at.session, "Now");
 		await saidIn(world, at.session, (text) => text.includes("Heard."), "the report");
 		const folder = await foldersIn(at, "ready");

@@ -565,3 +565,17 @@ a.goal:hover {
 	justify-content: flex-end;
 	gap: var(--semantic-dimension-space-gap-small);
 }
+
+.pause {
+	display: flex;
+	justify-content: flex-end;
+}
+
+.paused {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	border: 1px solid var(--semantic-color-border-secondary);
+}

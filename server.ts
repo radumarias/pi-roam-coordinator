@@ -60,6 +60,8 @@ import { forget, recall, remember } from "./memory.ts";
 import { MemoryStore, serveMemoryStore } from "./memory-store.ts";
 import { messages } from "./messages.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
+import { PauseStore, servePauseStore } from "./pause-store.ts";
+import { setPaused } from "./pausing.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { PullStore, servePullStore } from "./pull-store.ts";
 import { servePulls } from "./pulls.ts";
@@ -103,6 +105,7 @@ export default defineFacet((host, self) => {
 	serveFollowStore(host);
 	serveQuietStore(host);
 	serveMemoryStore(host);
+	servePauseStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -112,6 +115,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(PullStore, {})).forget({ session }, ctx);
 		await (await ctx.get(FollowStore, {})).forget({ session }, ctx);
 		await (await ctx.get(QuietStore, {})).forget({ session }, ctx);
+		await (await ctx.get(PauseStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -174,6 +178,7 @@ export default defineFacet((host, self) => {
 			const pullStore = self.get(PullStore, {});
 			const followStore = self.get(FollowStore, {});
 			const memory = self.get(MemoryStore, {});
+			const pauses = self.get(PauseStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -306,6 +311,10 @@ export default defineFacet((host, self) => {
 						return { rows: own === null ? [] : shownQueue(rows, names), moreAfter };
 					});
 				},
+				paused: () => {
+					const kept = self.liveQuery(pauses.pauses.of, { coordinator }, { first: 1 });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? null : (rows[0]?.at ?? null)));
+				},
 				memory: () => {
 					const kept = self.liveQuery(memory.heads.of, { coordinator }, { first: MEMORY_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
@@ -330,6 +339,7 @@ export default defineFacet((host, self) => {
 					next.ring();
 					return null;
 				},
+				setPaused: ({ paused }, ctx) => setPaused(acting, paused, ctx),
 				setResolved: async (args, ctx) => {
 					await resolve(acting, args, ctx);
 					// One resolved before it began leaves its place.
@@ -383,6 +393,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(FollowStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(QuietStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(MemoryStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(PauseStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

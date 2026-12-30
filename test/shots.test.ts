@@ -44,6 +44,7 @@ import { git, testRepo } from "./repo.ts";
 import {
 	as,
 	coordinating,
+	coordinatingAs,
 	coordinatorAnswering,
 	eventually,
 	folderIt,
@@ -349,6 +350,28 @@ describe("the app", () => {
 		await b.click("[data-coordinator-memory-forget]");
 		await b.click("[data-coordinator-memory-forgets] button:last-of-type");
 		await b.wait(`document.querySelector("[data-coordinator-memory-note]") === null`);
+	});
+
+	it("pauses all work and has it go on", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 120" }), "Went on."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const start = (title: string) =>
+			coordinatingAs(world, tea, (ref, ctx) => ref.start({ title, brief: "Write it", model }, ctx));
+		const { thread } = await start("Green tea");
+		await saidIn(world, thread!, (text) => text.includes("sleep 120"), "it at work");
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.click("[data-coordinator-pause]");
+		await b.click("[data-coordinator-pauses] button:last-of-type");
+		await b.wait(shown("[data-coordinator-paused]"));
+		await start("Black tea");
+		await b.wait(shown("[data-coordinator-queued]"));
+		await b.settled("[data-coordinator-overview]");
+		await shot(b, "64-paused");
+		await b.click("[data-coordinator-resume]");
+		await b.wait(shown("[data-coordinator-pause]"));
+		await saidIn(world, thread!, (text) => text.includes("Went on."), "it going on");
 	});
 
 	it("gives the coordinator one model and new threads another", BROWSER, async () => {

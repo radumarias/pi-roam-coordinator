@@ -20,6 +20,7 @@ import {
 import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { CoordinatorId } from "./contract.ts";
 import { FollowStore } from "./follow-store.ts";
+import { PauseStore } from "./pause-store.ts";
 import { PullStore } from "./pull-store.ts";
 import type { CoordinatorStore, NotedThread, StoredCoordinator } from "./store.ts";
 import type { Turns } from "./turns.ts";
@@ -154,11 +155,17 @@ export type Standing = Awaited<ReturnType<typeof standing>>;
  * subagent's too, work just given, or work that waits for its folder. A Private session is no thread; one counts only if
  * the coordinator started it: it knows of that one, and
  * making threads Private mustn't lift the limit. Of any other it would only learn, by being refused, that it is there.
+ * And whether all work is paused.
  */
 export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal>) {
 	const live = await sessionsAt(own, root);
 	const sessions = live.map(({ session }) => session);
-	const [rows, folders] = await Promise.all([rowsOf(known, sessions, root), foldersOf(sessions, root)]);
+	const { coordinator } = known;
+	const [rows, folders, pausedAt] = await Promise.all([
+		rowsOf(known, sessions, root),
+		foldersOf(sessions, root),
+		root.get(PauseStore, {}).then((pauses) => pauses.at({ coordinator }, root)),
+	]);
 	const since = epochNow() - GIVEN_MS;
 	const isResolved = ({ session }: Live) => rows.get(session)?.resolved === true;
 	const waits = (one: Live) => {
@@ -171,5 +178,5 @@ export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal
 		isBusy(one) || (!isResolved(one) && (rows.get(one.session)?.givenAt ?? NO_TIME) > since) || waits(one);
 	const counts = (one: Live) => !one.private || rows.get(one.session)?.started === true;
 	const working = new Set(live.filter((one) => counts(one) && works(one)).map(({ session }) => session));
-	return { threads: live.filter((one) => !one.private), rows, folders, working };
+	return { threads: live.filter((one) => !one.private), rows, folders, working, isPaused: pausedAt !== null };
 }

@@ -1,0 +1,135 @@
+// All work paused and gone on with, on a real server with faux models: threads at work stop, what is given meanwhile
+// waits, also over a restart, and once it goes on each takes up its work again.
+
+import assert from "node:assert/strict";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import {
+	type Ctx,
+	BACKGROUND_CONTEXT as context,
+	type PiRoamPrincipal,
+	until,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { testRepo } from "./repo.ts";
+import {
+	coordinating,
+	coordinatingAs,
+	coordinatorAnswering,
+	eventually,
+	modelAnswering,
+	pluginCopy,
+	queueOf,
+	saidIn,
+	sessionsIn,
+	type Tea,
+	type World,
+	worldOf,
+} from "./world.ts";
+
+let world: World;
+let plugin: string;
+
+beforeEach(async () => {
+	plugin = await pluginCopy();
+	world = await worldOf(await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context));
+});
+
+afterEach(async () => {
+	const { errors } = world.t;
+	await world.t.close(context);
+	await rm(plugin, { recursive: true, force: true });
+	assert.deepEqual(errors, []);
+});
+
+/** Pauses all work of `tea`, or has it go on, as the owner. */
+const pause = (tea: Tea, paused: boolean) =>
+	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setPaused({ paused }, ctx));
+
+const look = (tea: Tea) => coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+
+describe("all work paused", () => {
+	it("stops, holds what is given and goes on where it was, a restart between", async () => {
+		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 120" }), "Went on.", "And that."]);
+		const model = await modelAnswering(world, ["Done."]);
+		const tea = await coordinatorAnswering(world, ["Heard.", "Heard.", "Heard."]);
+		const { thread } = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "One", brief: "Do One", model: slow }, ctx),
+		);
+		await saidIn(world, thread!, (text) => text.includes("sleep 120"), "it at work");
+		await pause(tea, true);
+		await eventually(async () => (await look(tea)).working === 0, "it stopped");
+		assert.equal((await look(tea)).paused, true);
+		const two = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "Two", brief: "Do Two", model }, ctx),
+		);
+		assert.deepEqual([two.thread, two.queued?.paused], [undefined, true]);
+		const told = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.tell({ thread: thread!, message: "In green, too." }, ctx),
+		);
+		assert.equal(told.queued?.paused, true);
+		world = { ...world, t: await world.t.restart(context) };
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			until(withTicks(ref, "read")!.paused, (at) => at !== null, within("still paused", ctx)),
+		);
+		// Longer than the queue takes to give what may go.
+		await new Promise((done) => setTimeout(done, 1_500));
+		assert.equal((await queueOf(world, world.owner, tea, () => true, "it")).length, 2);
+		assert.equal((await look(tea)).working, 0);
+
+		await pause(tea, false);
+		const said = await saidIn(world, thread!, (text) => text.includes("Went on."), "it going on");
+		assert.match(said, /In green, too\./);
+		assert.match(said, /goes on/);
+		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 3, "the second");
+		await saidIn(world, names.get("Two")!, (text) => text.includes("Done."), "the second's work");
+		await queueOf(world, world.owner, tea, (all) => all.length === 0, "nothing left");
+		assert.equal((await look(tea)).paused, undefined);
+		// The coordinator hears of what came of the work, not of the pause.
+		assert.doesNotMatch(
+			await saidIn(world, tea.session, (text) => text.includes("Went on."), "its report"),
+			/stopped/,
+		);
+	});
+
+	it("holds the brief of a thread whose folder was being made ready", async () => {
+		const repo = await testRepo(world.t.home);
+		const model = await modelAnswering(world, ["Done."]);
+		const tea = await coordinatorAnswering(world, ["Heard."], { folder: repo.root });
+		const go = join(world.t.home, "go");
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "configure")!.setWork({ setup: `while [ ! -e '${go}' ]; do sleep 0.1; done` }, ctx),
+		);
+		const { thread } = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "One", brief: "Do One", model }, ctx),
+		);
+		await pause(tea, true);
+		await writeFile(go, "");
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			until(
+				withTicks(ref, "read")!.folders,
+				({ rows }) => rows.length === 1 && rows[0]!.state !== "preparing",
+				within("its folder", ctx),
+			),
+		);
+		assert.doesNotMatch(await saidIn(world, thread!, () => true, "nothing"), /Do One/);
+		await pause(tea, false);
+		assert.match(await saidIn(world, thread!, (text) => text.includes("Done."), "its work"), /Do One/);
+	});
+
+	it("is an Editor's to do, never an agent's", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		for (const role of ["viewer", "participant"] as const) {
+			const who = await person(world.t, { name: role, in: [tea.place], role }, context);
+			await coordinating(world, who, tea, async (ref) => assert.equal(withTicks(ref, "configure"), undefined));
+		}
+		// Coordinate gives it no such call: tried all the same, it is refused.
+		type Pauses = { setPaused(args: { paused: boolean }, ctx: Ctx<PiRoamPrincipal>): Promise<null> };
+		await assert.rejects(
+			coordinatingAs(world, tea, (ref, ctx) => (ref as unknown as Pauses).setPaused({ paused: true }, ctx)),
+		);
+		assert.equal((await look(tea)).paused, undefined);
+	});
+});

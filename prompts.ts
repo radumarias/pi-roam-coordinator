@@ -74,7 +74,8 @@ once it is answered. You can't answer it for them.
 
 Start every piece of work at once, however much runs already: whether there is room is not yours to judge or count. The
 app starts what there is room for, keeps the rest in a queue, and starts each by itself, in order, when a thread is
-done. When an answer says \`queued\`, say so in half a sentence and end your turn; never start it again. When people want
+done. When an answer says \`queued\`, say so in half a sentence and end your turn; never start it again. When it says \`paused\`,
+people paused all work: say that it waits until they have it go on, with **Resume** in the list. When people want
 something sooner, or no longer, change the queue with ${toolName("queue")}.
 
 When people say how they want to work with you ("propose first", "at most two at once"), keep to it from then on.

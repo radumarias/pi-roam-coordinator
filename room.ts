@@ -26,8 +26,8 @@ export function giving<T>(
 	return turns.in(`give:${coordinator}`, act);
 }
 
-/** Whether another thread may work. */
-export const hasRoom = (own: Own, { working }: Standing) => working.size < own.limit;
+/** Whether another thread may work: none while all work is paused. */
+export const hasRoom = (own: Own, { working, isPaused }: Standing) => !isPaused && working.size < own.limit;
 
 /**
  * What waits, in its order. What is for a thread that is archived, Private or elsewhere waits for that to be back: it is
@@ -71,7 +71,8 @@ export async function wait(
 	const id = await queue.add({ id: crypto.randomUUID().slice(0, 8), coordinator, thread, ...task }, root);
 	next.ring();
 	const before = (await waiting(known, found, root)).findIndex((item) => item.id === id);
-	return { queued: { id, before: before < 0 ? QUEUE_MAX : before } };
+	const paused = found.isPaused ? { paused: true } : {};
+	return { queued: { id, before: before < 0 ? QUEUE_MAX : before, ...paused } };
 }
 
 /** What waits as someone sees it who sees the threads `names` names: nothing of any other thread. */

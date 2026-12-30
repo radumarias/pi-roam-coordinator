@@ -35,7 +35,7 @@ import { type ThreadActs, ThreadHead } from "./thread-head.tsx";
 import type { ThreadsHeld } from "./threads-held.ts";
 
 /** What the app reads of the Coordinator. */
-export const COORDINATOR_READ = ["goal", "session", "threads", "folders", "pulls", "queue"] as const;
+export const COORDINATOR_READ = ["goal", "session", "threads", "folders", "pulls", "queue", "paused"] as const;
 
 /** The Coordinator as the app holds it. */
 export type CoordinatorHeld = Held<typeof CoordinatorKind.contract, typeof COORDINATOR_READ>;
@@ -98,7 +98,9 @@ function Lists({ workspace, held, threads, shown }: PanelProps) {
 		<ContextTab workspace={workspace} />
 	) : (
 		<Overview
+			configure={held.can.configure}
 			folders={held.data.folders.rows}
+			paused={held.data.paused !== null}
 			queue={held.data.queue.rows}
 			resolve={held.can.mark}
 			threads={threads}

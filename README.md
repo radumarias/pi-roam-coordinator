@@ -164,7 +164,8 @@ someone the chat's session alone was shared with. Their role in the place decide
   session, and what it had to report is reported. A thread the coordinator started still counts for the
   limit while Private; any other Private session doesn't, as being held back by it would tell that it is there.
 - **Sharing one thread** shows someone that thread and the folder it works in, and nothing else of the place. Its agent
-  knows the place's goal, though, and may repeat it: share a thread only with people who may know it.
+  knows the place's goal, though, and reads and changes its notes, also when these people ask it to: share a thread only
+  with people who may know the goal and the notes, and change them.
 - **Threads without a folder of their own** work in the same one, also a Private one: who may see one of them, or the
   chat, may see all files there.
 - The app's list on Home shows every coordinator you can open, wherever it is.

@@ -316,7 +316,7 @@ export default defineFacet((host, self) => {
 					return recall(acting, name, ctx);
 				},
 				remember: (args, ctx) => remember(acting, args, ctx),
-				forget: ({ name }, ctx) => forget(acting, name, ctx),
+				forget: (args, ctx) => forget(acting, args, ctx),
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
 				setWork: (changes, ctx) =>
 					host().root(

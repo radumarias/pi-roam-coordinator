@@ -3,7 +3,7 @@
 // the threads may, but not a session made Private: nothing of that is to reach the others.
 
 import { type Ctx, forbidden, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
-import { MEMORY_MAX, type MemoryChange, type MemoryNote } from "./contract.ts";
+import { MEMORY_MAX, type MemoryChange, type MemoryNote, type MemoryRead } from "./contract.ts";
 import { type Kept, MemoryStore, nameOf } from "./memory-store.ts";
 import { messages } from "./messages.ts";
 import { ownOf, placed } from "./standing.ts";
@@ -33,12 +33,14 @@ export function remember(acting: Acting, note: MemoryChange, ctx: Ctx<PiRoamPrin
 	}, ctx);
 }
 
-/** Drops note `name`. */
-export function forget(acting: Acting, name: string, ctx: Ctx<PiRoamPrincipal>): Promise<null> {
+/** Drops a note (see `CoordinatorKind.forget`). */
+export function forget(acting: Acting, note: MemoryRead, ctx: Ctx<PiRoamPrincipal>): Promise<null> {
 	const { coordinator } = acting;
 	return acting.host().root(async (root) => {
 		await keeper(acting, root);
-		if (!(await (await root.get(MemoryStore, {})).drop({ coordinator, name }, root))) throw none(name);
+		const dropped = await (await root.get(MemoryStore, {})).drop({ coordinator, ...note }, root);
+		if (dropped === "gone") throw none(note.name);
+		if (dropped === "changed") throw changed(note.name);
 		return null;
 	}, ctx);
 }
@@ -61,22 +63,26 @@ const none = (name: string) =>
 		message: messages.message("memoryGone"),
 	});
 
+const changed = (name: string) =>
+	invalid(
+		"args",
+		`coordinator: note "${nameOf(name)}" was changed or dropped meanwhile: ${toolName("recall")} it and give its \`version\``,
+		{ message: messages.message("memoryChanged") },
+	);
+
 /** Why a note wasn't kept. */
 function refused(why: Exclude<Kept, "kept">, name: string) {
-	const again = `${toolName("recall")} it and give its \`version\` back with the whole new text`;
 	switch (why) {
 		case "blank":
 			return invalid("args", "coordinator: a note needs a name, a summary and a text");
 		case "there":
 			return invalid(
 				"args",
-				`coordinator: there is a note named "${nameOf(name)}" already: to change it, ${again}`,
+				`coordinator: there is a note named "${nameOf(name)}" already: to change it, ${toolName("recall")} it and give its \`version\` back with the whole new text`,
 				{ message: messages.message("memoryThere") },
 			);
 		case "changed":
-			return invalid("args", `coordinator: note "${nameOf(name)}" was changed or dropped meanwhile: ${again}`, {
-				message: messages.message("memoryChanged"),
-			});
+			return changed(name);
 		case "full":
 			return invalid(
 				"args",

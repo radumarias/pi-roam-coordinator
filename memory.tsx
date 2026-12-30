@@ -82,14 +82,16 @@ type MemoryPartProps = {
 	readonly configure: Configure | undefined;
 };
 
-/** The sheet of a new note; the others' are `note:` and their name. */
+/** The sheets of a new note and of one that is there. */
 const NEW = "new";
+const WHOLE = "whole";
 
 /** The notes, each opening whole, and Add for someone who may. */
 export function MemoryPart({ notes, read, configure }: MemoryPartProps) {
 	const { t } = useMessages(messages);
 	const sheet = useSheet();
-	const open = notes.find(({ name }) => sheet.isOpen(`note:${name}`));
+	// The note opened last: its sheet stays when someone drops it, with what is typed there.
+	const [name, setName] = useState("");
 	return (
 		<Part title={t("memory")} use={t("memoryUse")}>
 			<RowList>
@@ -104,7 +106,10 @@ export function MemoryPart({ notes, read, configure }: MemoryPartProps) {
 								<span className={styles.line}>{summary}</span>
 							</span>
 						}
-						onChoose={() => sheet.open(`note:${name}`)}
+						onChoose={() => {
+							setName(name);
+							sheet.open(WHOLE);
+						}}
 						plain
 					/>
 				))}
@@ -122,23 +127,23 @@ export function MemoryPart({ notes, read, configure }: MemoryPartProps) {
 					<NoteForm close={sheet.close} configure={configure} />
 				</SheetFrame>
 			) : null}
-			{open === undefined ? null : (
-				<SheetFrame onClose={sheet.close} title={open.name}>
-					<WholeNote close={sheet.close} configure={configure} head={open} read={read} />
+			{sheet.isOpen(WHOLE) ? (
+				<SheetFrame onClose={sheet.close} title={name}>
+					<WholeNote close={sheet.close} configure={configure} name={name} read={read} />
 				</SheetFrame>
-			)}
+			) : null}
 		</Part>
 	);
 }
 
-/** Note `head` whole, read as it is opened: what someone changes meanwhile doesn't touch what is typed. */
+/** Note `name` whole, read as it is opened: what someone changes meanwhile doesn't touch what is typed. */
 function WholeNote({
-	head,
+	name,
 	read,
 	configure,
 	close,
 }: {
-	readonly head: MemoryHead;
+	readonly name: string;
 	readonly read: Read;
 	readonly configure: Configure | undefined;
 	readonly close: () => void;
@@ -147,7 +152,7 @@ function WholeNote({
 	const action = useAction(read);
 	const [note, setNote] = useState<MemoryNote>();
 	const load = useEffectEvent(async () => {
-		const got = await action.run((ctx) => read.recall({ name: head.name }, ctx));
+		const got = await action.run((ctx) => read.recall({ name }, ctx));
 		if (got.kind === "done") setNote(got.value);
 	});
 	useEffect(() => void load(), []);
@@ -163,9 +168,11 @@ function WholeNote({
 			) : (
 				<NoteForm close={close} configure={configure} note={note} />
 			)}
-			<p className={styles.line}>
-				{t(by[head.by])} <TimeAgo at={head.at} />
-			</p>
+			{note === undefined ? null : (
+				<p className={styles.line}>
+					{t(by[note.by])} <TimeAgo at={note.at} />
+				</p>
+			)}
 		</Stack>
 	);
 }
@@ -222,7 +229,7 @@ function NoteForm({
 						act={t("memoryForget")}
 						data={{ "data-coordinator-memory-forgets": "" }}
 						onConfirm={async (ctx) => {
-							await configure.forget({ name: note.name }, ctx);
+							await configure.forget({ name: note.name, version: note.version }, ctx);
 							close();
 						}}
 						text={t("memoryForgetText")}

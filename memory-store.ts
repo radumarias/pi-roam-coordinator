@@ -3,7 +3,6 @@
 
 import {
 	and,
-	bool,
 	EpochMs,
 	epochNow,
 	eq,
@@ -36,6 +35,9 @@ const Kept = oneOf("kept", "blank", "there", "changed", "full");
 /** What came of keeping a note (see `Kept`). */
 export type Kept = Static<typeof Kept>;
 
+/** What came of dropping a note: it is `gone` already, or it `changed` since it was read. */
+const Dropped = oneOf("dropped", "gone", "changed");
+
 export const MemoryStore = coordinatorPlugin.local("memory", {
 	version: 1,
 	params: {},
@@ -46,8 +48,8 @@ export const MemoryStore = coordinatorPlugin.local("memory", {
 		notes: queries(MemoryNote, { one: One }),
 		/** Keeps a new note, or in place of the one of its name that is `version`, as it was read; that keeps its name. */
 		keep: method(obj({ coordinator: CoordinatorId, ...MemoryInput, by: MemoryBy, version: opt(str()) }), Kept),
-		/** Drops one; `false` where there is none. */
-		drop: method(One, bool()),
+		/** Drops one that is `version` still. */
+		drop: method(obj({ coordinator: CoordinatorId, name: str(), version: str() }), Dropped),
 		clear: method(Of, nul()),
 	},
 });
@@ -127,12 +129,14 @@ export function serveMemoryStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(notes, { coordinator, key, ...kept });
 					return "kept";
 				}, ctx),
-			drop: ({ coordinator, name }, ctx) =>
+			drop: ({ coordinator, name, version }, ctx) =>
 				self.tx(async (tx) => {
 					const key = { coordinator, key: keyOf(name) };
-					if ((await tx.get(notes, key)) === undefined) return false;
+					const before = await tx.get(notes, key);
+					if (before === undefined) return "gone";
+					if (before.version !== version) return "changed";
 					tx.delete(notes, key);
-					return true;
+					return "dropped";
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>
 				self.tx(async (tx) => {

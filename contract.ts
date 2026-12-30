@@ -269,6 +269,12 @@ export const MemoryChange = obj({ ...MemoryInput, version: opt(str()) });
 /** A note to keep (see `MemoryChange`). */
 export type MemoryChange = Static<typeof MemoryChange>;
 
+/** Names a note to drop, as it was read. */
+export const MemoryRead = obj({ name: MemoryInput.name, version: str() });
+
+/** Names a note to drop (see `MemoryRead`). */
+export type MemoryRead = Static<typeof MemoryRead>;
+
 /** Who kept a note as it is now. */
 export const MemoryBy = oneOf("person", "coordinator", "thread");
 
@@ -355,8 +361,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		recall: method(MemoryNamed, MemoryNote),
 		/** Keeps a note. */
 		remember: method(MemoryChange, nul()),
-		/** Drops a note. */
-		forget: method(MemoryNamed, nul()),
+		/** Drops a note, unless someone changed it since it was read. */
+		forget: method(MemoryRead, nul()),
 		/** Marks a thread resolved, or opens it again. */
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
 		/** Puts queued work before all others, or takes it out. */

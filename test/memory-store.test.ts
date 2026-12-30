@@ -46,8 +46,10 @@ it("keeps notes by name, however that is written, also after a restart", async (
 	assert.equal((await one("  leaves "))?.text, "From Assam.");
 	assert.equal(await one("Pots"), undefined);
 	assert.deepEqual(await names(ids.thing("c2", CoordinatorKind)), []);
-	assert.equal(await store.drop({ coordinator, name: "LEAVES" }, context), true);
-	assert.equal(await store.drop({ coordinator, name: "LEAVES" }, context), false);
+	const { version } = (await one("Leaves"))!;
+	assert.equal(await store.drop({ coordinator, name: "LEAVES", version: "other" }, context), "changed");
+	assert.equal(await store.drop({ coordinator, name: "LEAVES", version }, context), "dropped");
+	assert.equal(await store.drop({ coordinator, name: "LEAVES", version }, context), "gone");
 	assert.deepEqual(await names(), ["Cups"]);
 	await store.clear({ coordinator }, context);
 	assert.deepEqual(await names(), []);
@@ -77,7 +79,7 @@ it("replaces a note only for who knows it as it is now", async () => {
 	const now = (await one("Leaves"))!;
 	assert.deepEqual([now.text, now.by], ["From Darjeeling.", "person"]);
 	// One forgotten and noted again is another note.
-	await store.drop({ coordinator, name: "Leaves" }, context);
+	await store.drop({ coordinator, name: "Leaves", version: now.version }, context);
 	assert.equal(await store.keep({ ...corrected, version: now.version }, context), "changed");
 	await store.keep(NOTE, context);
 	assert.equal(await store.keep({ ...corrected, version: version }, context), "changed");

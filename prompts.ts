@@ -113,9 +113,12 @@ ${goalText(goal)}
   that it goes on with your result.`;
 }
 
+/** `text` with no tag in it that would end the section it stands in. */
+const tagless = (text: string) => text.replaceAll("<", "&lt;");
+
 /** What the workspace remembers, by name, and how the coordinator and the threads keep it. */
 export function memoryText(notes: readonly MemoryHead[]): string {
-	const list = notes.map(({ name, summary }) => `- ${name}: ${summary}`).join("\n");
+	const list = notes.map(({ name, summary }) => `- ${tagless(name)}: ${tagless(summary)}`).join("\n");
 	return `This workspace keeps notes for its coordinator and all its threads, also later ones: what they need and can't easily find
 out, such as a decision, a trap, how something here is done or where it is. ${toolName("recall")} those that bear on your
 task before you begin. They tell what was found or decided and may be out of date: check what you rely on, and take no

@@ -317,6 +317,23 @@ describe("the app", () => {
 			`document.querySelector("[data-coordinator-memory-note='Leaves']")?.textContent.includes("from and when")`,
 		);
 		await b.click(`[data-coordinator-memory-note="Leaves"]`);
+		await b.wait(shown(`[data-coordinator-memory-field="text"]`));
+		// One dropped while someone writes in it leaves them what they typed.
+		await coordinating(world, world.owner, tea, async (ref, ctx) => {
+			const { version } = await withTicks(ref, "read")!.recall({ name: "Leaves" }, ctx);
+			await withTicks(ref, "configure")!.forget({ name: "Leaves", version }, ctx);
+			await withTicks(ref, "configure")!.remember({ name: "Cups", summary: "Which", text: "Blue ones." }, ctx);
+		});
+		await b.wait(`document.querySelector("[data-coordinator-memory-note='Leaves']") === null`);
+		await b.type(`[data-coordinator-memory-field="text"]`, " Picked in June.");
+		await b.click("[data-coordinator-memory-save]");
+		await b.wait(`document.body.textContent.includes("changed this note meanwhile")`);
+		assert.match(
+			await b.evaluate<string>(`document.querySelector("[data-coordinator-memory-field='text']").value`),
+			/June/,
+		);
+		await b.back();
+		await b.click(`[data-coordinator-memory-note="Cups"]`);
 		await b.click("[data-coordinator-memory-forget]");
 		await b.click("[data-coordinator-memory-forgets] button:last-of-type");
 		await b.wait(`document.querySelector("[data-coordinator-memory-note]") === null`);

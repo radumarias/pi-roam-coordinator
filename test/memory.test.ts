@@ -81,7 +81,7 @@ describe("what a workspace remembers", () => {
 			model: await modelAnswering(world, [
 				calls("remember", { ...LEAVES, text: "Mine." }),
 				script(corrects),
-				calls("forget", { name: "Cups" }),
+				calls("forget", { name: "Cups", version: "any" }),
 				"Corrected.",
 			]),
 		});
@@ -90,11 +90,11 @@ describe("what a workspace remembers", () => {
 		assert.match(await toldIn(world, second, "workspace_memory"), /Leaves: Where the tea is from/);
 		assert.match(told, /there is a note named \\?"Leaves\\?" already/);
 		assert.match(told, /no note named/);
-		const { text, by } = await coordinating(world, world.owner, tea, (ref, ctx) =>
+		const { text, by, version } = await coordinating(world, world.owner, tea, (ref, ctx) =>
 			withTicks(ref, "read")!.recall({ name: "Leaves" }, ctx),
 		);
 		assert.deepEqual([text, by], ["From Darjeeling.", "thread"]);
-		await reportingAs(world, tea, second, (ref, ctx) => ref.forget({ name: "Leaves" }, ctx));
+		await reportingAs(world, tea, second, (ref, ctx) => ref.forget({ name: "Leaves", version }, ctx));
 		await listed(tea, (list) => list.length === 0, "it forgotten");
 	});
 
@@ -135,7 +135,7 @@ describe("what a workspace remembers", () => {
 			/Private/,
 		);
 		await assert.rejects(
-			reportingAs(world, tea, thread, (ref, ctx) => ref.forget({ name: "Leaves" }, ctx)),
+			reportingAs(world, tea, thread, (ref, ctx) => ref.forget({ name: "Leaves", version: "any" }, ctx)),
 			/Private/,
 		);
 	});

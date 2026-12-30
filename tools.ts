@@ -18,6 +18,7 @@ import {
 	MemoryChange,
 	MemoryNamed,
 	MemoryNote,
+	MemoryRead,
 	MessagesFrom,
 	Started,
 	TextFrom,
@@ -70,8 +71,10 @@ export function memoryTools(coordinator: CoordinatorId): readonly HarnessTool[] 
 		}),
 		defineTool({
 			name: toolName("forget"),
-			description: "Drops one of the workspace's notes by its `name`: it is wrong or no longer so. Answers `{}`.",
-			parameters: MemoryNamed,
+			description:
+				"Drops one of the workspace's notes that is wrong or no longer so: its `name`, and the `version` " +
+				`${toolName("recall")} gave you. Answers \`{}\`.`,
+			parameters: MemoryRead,
 			structuredOutputSchema: obj({}),
 			scope: "main",
 			execute: async (args, _api, context) => {

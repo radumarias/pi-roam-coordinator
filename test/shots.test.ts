@@ -384,7 +384,21 @@ describe("the app", () => {
 		const tea = await coordinatorAnswering(world, ["Nobody asks me."]);
 		const b = page.browser;
 		await page.open(`/at/w/${tea.place}`);
+		// What is under the models never moves while they load: a click meant for it would miss.
+		await b.evaluate(`(() => {
+			window.tops = new Set();
+			const look = () => {
+				const row = document.querySelector("[data-coordinator-drafts]");
+				if (row !== null) window.tops.add(Math.round(row.getBoundingClientRect().top));
+				requestAnimationFrame(look);
+			};
+			look();
+		})()`);
 		await b.click("[data-coordinator-goal-link]");
+		for (const part of ["own", "new"])
+			await b.wait(shown(`[data-coordinator-model="${part}"] [data-providers-model-trigger]:not([disabled])`));
+		await b.settled("[data-coordinator-settings-screen]");
+		assert.equal(await b.evaluate("window.tops.size"), 1);
 		const pick = async (part: string, { provider, model }: ModelChoice) => {
 			await b.click(`[data-coordinator-model="${part}"] [data-providers-model-trigger]`);
 			await b.click(`[data-providers-group="${provider}"] [data-providers-model="${model}"]`);

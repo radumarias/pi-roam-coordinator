@@ -43,13 +43,9 @@ export function CoordinatorSettings({
 		return <RowNote data={{ "data-coordinator-settings": "" }}>{t("guestNote")}</RowNote>;
 	const configure = readOnly ? undefined : held.can.configure;
 	const { read } = held.can;
-	const told = (
-		<>
-			{/* `readOnly`: shown at a place below, whose own instructions are others. */}
-			{readOnly ? null : <InstructionsPart workspace={workspace} />}
-			{read === undefined ? null : <MemoryPart configure={configure} notes={held.data.memory} read={read} />}
-		</>
-	);
+	const notes = read === undefined ? null : <MemoryPart configure={configure} notes={held.data.memory} read={read} />;
+	// `readOnly`: shown at a place below, whose own instructions are others.
+	const instructions = readOnly ? null : <InstructionsPart workspace={workspace} />;
 	if (configure === undefined)
 		return (
 			<Stack align="stretch" data-coordinator-settings="" gap="medium">
@@ -63,17 +59,20 @@ export function CoordinatorSettings({
 					<SwitchRow checked={work.follows} label={t("workFollows")} />
 					<GhNote gh={gh} />
 				</RowList>
-				{told}
+				{notes}
+				{instructions}
 			</Stack>
 		);
 	return (
 		<Stack align="stretch" data-coordinator-settings="" gap="medium">
 			<GoalField configure={configure} goal={goal} />
-			{told}
-			<ModelsPart session={held.data.session} workspace={workspace} />
+			{notes}
 			<LimitPick configure={configure} limit={limit} />
 			<WorkFields configure={configure} work={work} />
 			<PullFields configure={configure} gh={gh} work={work} />
+			{/* Last: they load later than the rest, and would move what is under them away from a click. */}
+			{instructions}
+			<ModelsPart session={held.data.session} workspace={workspace} />
 		</Stack>
 	);
 }

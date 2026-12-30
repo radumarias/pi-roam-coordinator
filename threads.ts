@@ -38,6 +38,7 @@ import {
 	type Told,
 } from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
+import { keepFirst } from "./joined.ts";
 import { LetterStore } from "./letter-store.ts";
 import { LimitStore } from "./limit-store.ts";
 import { MAKER } from "./maker.ts";
@@ -341,6 +342,11 @@ export async function give(
 	const folder = await folderOf(work, thread, root);
 	if (folder?.took === requestId) return;
 	await giveModel(own, thread, root);
+	if (!(await isFollowed(acting, thread, root))) {
+		// What it did before is told by itself: from here on it is followed.
+		const live = (await sessionsAt(own, root)).find(({ session }) => session === thread);
+		if (live !== undefined) await keepFirst(acting, live, root);
+	}
 	if (folder !== undefined && mustPrepare(folder)) {
 		const row = { resolved: false, line: lineOf(message), ...(await seenFrom(acting, own, thread, root)) };
 		await store.setThread({ coordinator, session: thread, ...row }, root);

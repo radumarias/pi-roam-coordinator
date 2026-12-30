@@ -2,7 +2,8 @@
 // report to the coordinator with what people said in it. Pure functions; English where the agents read them.
 
 import { type EpochMs, epochOf, invalid } from "@earendil-works/pi-roam/v1";
-import { LINE_MAX, type Made, type Outcome } from "./contract.ts";
+import { LINE_MAX, type Made, type Outcome, type ThreadMessage } from "./contract.ts";
+import type { Past } from "./past.ts";
 import type { Question, Said } from "./run.ts";
 import { toolName } from "./tool-names.ts";
 
@@ -97,7 +98,14 @@ const HOW: Readonly<Record<Outcome, string>> = {
 	failed: "failed",
 	stopped: "was stopped",
 	missed: "did something unseen",
+	joined: "is new here",
 };
+
+/** What stands under a report the coordinator wasn't woken for: its thread said so, or it tells of before. */
+const THREAD_QUIET = "(It says that this needs nothing of you: you were not woken, and nobody waits for a word on it.)";
+const JOINED_QUIET =
+	"(You were not woken for this, and nothing is to be done: it is for you to know. It was said to that thread, never to " +
+	`you. ${toolName("read")} has all of it, ${toolName("message")} one message whole.)`;
 
 /** What the coordinator reads when a thread ended a run: how, its answer, and what people said in it meanwhile. */
 export function reportText(report: {
@@ -118,10 +126,8 @@ export function reportText(report: {
 			: `\n\nWhat people said in this thread, as the app recorded it (it counts as if they had said it to you):\n${said}`;
 	const things =
 		made.length === 0 ? "" : `\n\nIts report shows people links to: ${made.map((thing) => thing.name).join(", ")}.`;
-	const nothing =
-		quiet === true
-			? "\n\n(It says that this needs nothing of you: you were not woken, and nobody waits for a word on it.)"
-			: "";
+	const why = outcome === "joined" ? JOINED_QUIET : THREAD_QUIET;
+	const nothing = quiet === true ? `\n\n${why}` : "";
 	return `Thread "${name}" (${thread}) ${how}.${answer}${things}${people}${nothing}`;
 }
 
@@ -164,6 +170,39 @@ export function missedText({
 		`What happened in this thread ${since} didn't reach you: the app was off, or the thread was somewhere else. ` +
 		`Before you act on it, or say how it stands, read it: ${toolName("read")}${where}.`
 	);
+}
+
+/**
+ * What the coordinator hears of what was done in a session before it became a thread here; `past` left out where that
+ * can't be read now.
+ */
+export function pastText(past: Pick<Past, "began" | "asked" | "answer"> | undefined): string {
+	if (past === undefined)
+		return "This session worked before it was a thread here. What was done in it can't be read now.";
+	const { began, asked, answer } = past;
+	const parts = [
+		"What was done in this session before it was a thread here, in short.",
+		...(began === null ? [] : [`It began with [${began.entry}] ${began.by}:`, quote(began)]),
+		...(asked.length === 0
+			? []
+			: ["What people wrote there since, the newest last:", asked.map(lineOfPast).join("\n")]),
+		...(answer === null ? [] : [`Its newest answer [${answer.entry}]:`, quote(answer)]),
+	];
+	return parts.join("\n\n");
+}
+
+const START = " (only its start)";
+
+/** A message of the past, each of its lines marked as quoted. */
+const quote = ({ text, cut }: ThreadMessage) => `> ${text.split("\n").join("\n> ")}${cut ? `\n\n${START.trim()}` : ""}`;
+
+/** How much of a message a line of the past holds. */
+const PAST_LINE_MAX = 500;
+
+function lineOfPast({ entry, by, text, cut: isCut }: ThreadMessage): string {
+	const whole = text.replace(/\s+/g, " ");
+	const line = cut(whole, PAST_LINE_MAX);
+	return `- [${entry}] ${by}: ${line}${isCut || line !== whole ? START : ""}`;
 }
 
 /** How a session takes up again what it was stopped in. */

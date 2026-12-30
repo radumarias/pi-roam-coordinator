@@ -37,10 +37,9 @@ export async function readRun(entries: readonly EntryRecord[], source: Source): 
 	for (const entry of entries) {
 		const message = entry.model?.[0];
 		const author = inputAuthor(entry);
-		if (entry.kind === RAISED) {
-			const { text, cut } = (await askedIn(entry, source)) ?? UNKNOWN_WORDS;
-			asks.push({ request: requestIn(entry).request, text, cut });
-		} else if (entry.kind === SETTLED) said.push(await settledIn(entry, source));
+		const ask = await raisedIn(entry, source);
+		if (ask !== undefined) asks.push(ask);
+		else if (entry.kind === SETTLED) said.push(await settledIn(entry, source));
 		else if (author?.kind === "person") {
 			const kept = keepEnds(wordsOf(entry), WROTE_MAX);
 			said.push({ kind: "wrote", entry: entry.id, name: author.name, ...kept });
@@ -58,6 +57,13 @@ export async function readRun(entries: readonly EntryRecord[], source: Source): 
 		work: work || said.length === 0,
 		news: work || !closed || said.some(({ kind }) => kind === "wrote"),
 	};
+}
+
+/** The question `entry` raised; `undefined` for any other entry. */
+export async function raisedIn(entry: EntryRecord, source: Source): Promise<Question | undefined> {
+	if (entry.kind !== RAISED) return undefined;
+	const { text, cut } = (await askedIn(entry, source)) ?? UNKNOWN_WORDS;
+	return { request: requestIn(entry).request, text, cut };
 }
 
 const UNKNOWN_WORDS = { text: "", cut: true };

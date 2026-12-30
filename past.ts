@@ -1,0 +1,92 @@
+// What was done in a session before it became a thread (`readPast`), read off its own history by its worker: what it
+// began with, what people wrote there last and its newest answer. The coordinator hears it once (`joined.ts`).
+
+import { arr, nul, obj, type Static, union } from "@earendil-works/pi-roam/v1";
+import { inputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import type { EntryRecord } from "@earendil-works/pi-roam/v1/worker";
+import { ThreadMessage } from "./contract.ts";
+import { raisedIn, type Source, spokenIn } from "./history.ts";
+import { Question } from "./run.ts";
+import { cut } from "./words.ts";
+
+/**
+ * What was done in a session: the message it `began` with, those people wrote since (`asked`, the newest `ASKED_MAX`, the
+ * oldest first), its newest `answer`, and the questions it asked people lately (`asks`), however they stand by now.
+ */
+export const Past = obj({
+	began: union([ThreadMessage, nul()]),
+	asked: arr(ThreadMessage),
+	answer: union([ThreadMessage, nul()]),
+	asks: arr(Question),
+});
+
+/** What was done in a session (see `Past`). */
+export type Past = Static<typeof Past>;
+
+/** A conversation's history: `from` gives up to `limit` entries from entry `first` on, the oldest first. */
+export type History = Source & {
+	readonly from: (first: number, limit: number) => Promise<readonly EntryRecord[]>;
+};
+
+/** How many of people's messages are kept, and how much of each message. */
+export const ASKED_MAX = 5;
+export const PART_MAX = 4_000;
+
+/** How many entries one read takes, and how many are looked through from each end. */
+const PAGE = 100;
+const LOOKED_MAX = 2_000;
+
+/** Reads what was said in `history` before entry `until`, all of it when left out. */
+export async function readPast(history: History, until = Number.MAX_SAFE_INTEGER): Promise<Past> {
+	const began = await beginningOf(history, until);
+	if (began === null) return { began, asked: [], answer: null, asks: [] };
+	const asked: ThreadMessage[] = [];
+	const asks: Question[] = [];
+	let answer: ThreadMessage | null = null;
+	let last = until - 1;
+	for (let left = LOOKED_MAX; left > 0 && (asked.length < ASKED_MAX || answer === null); left -= PAGE) {
+		const entries = await history.back(last, PAGE);
+		for (const entry of entries) {
+			const ask = await raisedIn(entry, history);
+			if (ask !== undefined) asks.push(ask);
+			else if (isAnswer(entry)) answer ??= await messageIn(entry, history);
+			else if (entry.id > began.entry && asked.length < ASKED_MAX && inputAuthor(entry)?.kind === "person") {
+				const message = await messageIn(entry, history);
+				if (message !== null) asked.push(message);
+			}
+		}
+		if (entries.length < PAGE) break;
+		last = entries.at(-1)!.id - 1;
+	}
+	return { began, asked: asked.reverse(), answer, asks: asks.reverse() };
+}
+
+/** The first message before entry `until` that someone gave the session: a person, or the coordinator it was of. */
+async function beginningOf(history: History, until: number): Promise<ThreadMessage | null> {
+	for (let first = 1; first < Math.min(until, LOOKED_MAX); ) {
+		const entries = await history.from(first, PAGE);
+		for (const entry of entries) {
+			if (entry.id >= until) return null;
+			const message = inputAuthor(entry) === undefined ? null : await messageIn(entry, history);
+			if (message !== null) return message;
+		}
+		if (entries.length < PAGE) return null;
+		first = entries.at(-1)!.id + 1;
+	}
+	return null;
+}
+
+/** Whether `entry` is what the agent ended a run with: words, and nothing it called. */
+function isAnswer({ model }: EntryRecord): boolean {
+	const message = model?.[0];
+	if (message?.role !== "assistant" || message.content.some(({ type }) => type === "toolCall")) return false;
+	return message.content.some((part) => part.type === "text" && part.text.trim() !== "");
+}
+
+/** What `entry` says, `PART_MAX` of it at most; `null` for one that says nothing. */
+export async function messageIn(entry: EntryRecord, source: Source): Promise<ThreadMessage | null> {
+	const spoken = await spokenIn(entry, source);
+	if (spoken === undefined) return null;
+	const text = cut(spoken.text, PART_MAX);
+	return { entry: entry.id, by: spoken.by, text, cut: text !== spoken.text };
+}

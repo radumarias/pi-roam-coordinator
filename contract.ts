@@ -240,9 +240,15 @@ export type ThreadLook = Static<typeof ThreadLook>;
 /** Where to read what was said in a thread on from: after an entry, or from the start. */
 export const MessagesFrom = { after: opt(int({ min: 0 })) };
 
+/** One message of a thread's history: its entry, by whom, and its text, `cut` when only its start. */
+export const ThreadMessage = obj({ entry: int(), by: str(), text: str(), cut: bool() });
+
+/** One message of a thread's history (see `ThreadMessage`). */
+export type ThreadMessage = Static<typeof ThreadMessage>;
+
 /** What was said in a thread, the oldest first, `cut` where only a message's start fits; `more`: read on after the last. */
 export const ThreadWords = obj({
-	messages: arr(obj({ entry: int(), by: str(), text: str(), cut: bool() })),
+	messages: arr(ThreadMessage),
 	more: bool(),
 });
 
@@ -705,8 +711,11 @@ export const Link = obj(LinkFacts);
 /** A project the coordinator may write to by itself (see `Link`). */
 export type Link = Static<typeof Link>;
 
-/** What a report is of: a run and how it ended, or (`missed`) something that happened unseen. */
-export const Outcome = union([RunOutcome, lit("missed")]);
+/**
+ * What a report is of: a run and how it ended, something that happened unseen (`missed`), or what a session did before it
+ * became a thread here (`joined`).
+ */
+export const Outcome = union([RunOutcome, lit("missed"), lit("joined")]);
 
 /** What a report is of (see `Outcome`). */
 export type Outcome = Static<typeof Outcome>;

@@ -23,7 +23,8 @@ export function ReportBody({ entry }: EntryRendererProps<ReportData>) {
 	const links = useLinks();
 	const [open, setOpen] = useState(false);
 	const { thread, outcome, text, made = NONE, quiet } = entry.data;
-	const line = outcome === "failed" ? t("reportFailed") : outcome === "missed" ? t("reportMissed") : lineOf(text);
+	const said = { failed: t("reportFailed"), missed: t("reportMissed"), joined: t("reportJoined") };
+	const line = outcome in said ? said[outcome as keyof typeof said] : lineOf(text);
 	const href = links.href({ kind: "workspace", workspace: thread });
 	// A line may be cut by its two rows: then the whole of it is one press away too.
 	const more = text.trim() !== line || line.length > ROWS_HOLD;

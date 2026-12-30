@@ -26,7 +26,8 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
-import { ReportEntry } from "./contract.ts";
+import { type CoordinatorId, ReportEntry } from "./contract.ts";
+import { firstReport, isNew, keepFirst } from "./joined.ts";
 import { limited, limitsMoved, limitUnknown } from "./limits.ts";
 import { madeIn } from "./made.ts";
 import { authorNamed } from "./maker.ts";
@@ -120,9 +121,12 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 	await limitsMoved(coordinator, sessions, root);
 	for (const one of live) {
 		const row = rows.get(one.session);
-		// Never heard of: its first run makes it known. (`look` lists it.)
-		if (row === undefined) continue;
-		if (!row.here) await store.setThread({ coordinator, session: one.session, here: true }, root);
+		if (row?.here === false) await store.setThread({ coordinator, session: one.session, here: true }, root);
+		if (row === undefined || isNew(row)) {
+			// Never heard of: this, or its run's end, makes it known. (`look` lists it.)
+			if (!isBusy(one) && unseen(one.touchedAt, NO_TIME, looks)) await keepFirst(known, one, root);
+			continue;
+		}
 		if (isBusy(one)) await refreshed(one, looks, root);
 		else if (unseen(one.touchedAt, row.touchedAt, looks)) await missed(known, one, looks, root);
 	}
@@ -272,7 +276,7 @@ export function ended(host: Root, known: Known, session: SessionId, ended: Run):
 			const { store, coordinator, turns } = known;
 			await turns.in(`thread:${coordinator}:${session}`, async () => {
 				const row = await wholeOf(store, { coordinator, session }, root);
-				const news = await told(run, row, explored, root);
+				const news = await told(run, row, known.coordinator, session, explored, root);
 				// First: it would be told loudly otherwise if this stopped in between.
 				const isQuiet = needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === "");
 				if (isQuiet) await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
@@ -324,7 +328,14 @@ const onlyReads = async ({ coordinator }: Known, session: SessionId, root: Ctx<P
 const QUESTIONS_KEPT = 20;
 
 /** What a thread's row and its reports become with `run`, after `row`. */
-async function told(run: Run, row: StoredThread | undefined, explored: boolean, root: Ctx<PiRoamPrincipal>) {
+async function told(
+	run: Run,
+	row: StoredThread | undefined,
+	coordinator: CoordinatorId,
+	session: SessionId,
+	explored: boolean,
+	root: Ctx<PiRoamPrincipal>,
+) {
 	const reports: NewReport[] = [];
 	const taken = row?.taken ?? UNKNOWN;
 	let said = row?.said ?? "";
@@ -333,9 +344,16 @@ async function told(run: Run, row: StoredThread | undefined, explored: boolean, 
 		reports.push(missedReport(row, run.before, run.run - 1, explored));
 		said = "";
 	}
+	// Named the same way. A run told of without its first entry is of a worker of before.
+	const { before, first: until } = run;
+	const isLater = isNew(row) && before !== NO_TIME && until !== undefined;
+	const first = isLater
+		? await firstReport(coordinator, session, { run: run.run - 1, at: before, until }, root)
+		: undefined;
+	reports.push(...(first?.reports ?? []));
 	// A run going on with a failed one begins with what was told of that.
 	const lately = run.said.filter(({ entry }) => entry > taken);
-	const known = [...(row?.questions ?? []), ...run.asks];
+	const known = [...(row?.questions ?? []), ...(first?.questions ?? []), ...run.asks];
 	said = saidText(said, await Promise.all(lately.map((one) => lineSaid(one, known, root))));
 	const settled = new Set(run.said.flatMap((one) => (one.kind === "settled" ? [one.request] : [])));
 	const questions = known.filter(({ request }) => !settled.has(request)).slice(-QUESTIONS_KEPT);
@@ -348,7 +366,7 @@ async function told(run: Run, row: StoredThread | undefined, explored: boolean, 
 		asking: (await openOf(questions, root)).length > 0,
 	};
 	if (run.outcome === "stopped" || !run.news) return { ...seen, said, reports };
-	const line = lineOf(run.text) || row?.line || "";
+	const line = lineOf(run.text) || row?.line || first?.line || "";
 	// Work, or a person's words in a thread that waited for an answer: they answer it, with or without its card. One that
 	// ends with a question waits for a person, in their list; the coordinator hears of it with the answer.
 	const worth = run.work || (row?.asking === true && run.said.some(({ kind }) => kind === "wrote"));
@@ -411,7 +429,8 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>, ran?: Se
 				const own = await ownOf(known, root);
 				if (!(await isHome(own, root))) return;
 				const { session, run, outcome } = report;
-				const isQuiet = outcome === "answered" && (await quiet.is({ coordinator, session, run }, root));
+				const mayRest = outcome === "answered" || outcome === "joined";
+				const isQuiet = mayRest && (await quiet.is({ coordinator, session, run }, root));
 				const waiting = [...(held.get(session) ?? []), report];
 				// What needs nothing may have to wait, but not when something follows that does.
 				if (isQuiet && (waiting.length > 1 || stopped.has(own.session))) {

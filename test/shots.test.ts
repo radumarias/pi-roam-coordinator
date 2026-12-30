@@ -886,7 +886,10 @@ describe("the app", () => {
 		// Two of one name, told apart by where they are.
 		const inner = await makePlace(world, shop, CoordinatedWorkspace.name, "Office");
 		await teaAt(world, inner);
-		await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Office"));
+		const outer = await makePlace(world, world.pi, CoordinatedWorkspace.name, "Office");
+		await teaAt(world, outer);
+		// And two that stand in the same place.
+		await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "office"));
 		const b = page.browser;
 		await page.open(`/at/w/${place}`);
 		const left = (count: number) =>
@@ -909,6 +912,9 @@ describe("the app", () => {
 		await shot(b, "102-letter-unknown");
 		await b.click("[data-coordinator-letter-to] button");
 		await b.wait(`document.querySelector('[data-pick-option="${inner}"]').textContent === "Office (Shop)"`);
+		await b.wait(
+			`document.querySelector('[data-pick-option="${outer}"]').textContent === "Office (${outer.slice(-6)})"`,
+		);
 		await shot(b, "104-letter-places");
 		await b.click(`[data-pick-option="${inner}"]`);
 		await b.wait(`!document.querySelector("[data-coordinator-letter-once]").disabled`);

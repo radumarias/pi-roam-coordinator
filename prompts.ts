@@ -194,11 +194,14 @@ export function letterText({
 	id,
 	from,
 	text,
+	line,
 	isAnswer,
 }: {
 	readonly id: string;
 	readonly from: string;
 	readonly text: string;
+	/** What was written there first, in a line. */
+	readonly line: string;
 	/** Whether it answers what was written there. */
 	readonly isAnswer: boolean;
 }): string {
@@ -206,7 +209,10 @@ export function letterText({
 	// Whoever names that project says nothing here.
 	const name = cut(from.replace(endOf("message"), "&lt;").replaceAll('"', "'"), 100);
 	const [who, then] = isAnswer
-		? [`The coordinator of another project, "${name}", answers what you wrote there.`, "It expects no answer."]
+		? [
+				`The coordinator of another project, "${name}", answers what you wrote there ("${line}").`,
+				"It expects no answer.",
+			]
 		: [
 				`The coordinator of another project, "${name}", writes to you.`,
 				`When it asks something you may tell, answer it, once, with ${toolName("write")}({ answers: "${id}", message }). It expects none otherwise.`,

@@ -255,6 +255,7 @@ export const messages = coordinatorPlugin.messages({
 		letterAlwaysHint:
 			"Always: what it writes to this project later goes without asking. You can take that back in the settings.",
 		letterNoPlace: "You can't write there, or that project isn't open.",
+		letterLate: "The coordinator there didn't take it: its session doesn't start. Try again later.",
 		letterAway: "The coordinator there hears nobody now: its session is Private or was moved away.",
 		linksFull: (most: number) => `A coordinator may write to ${most} projects by itself at most.`,
 		cardWrite: "Wrote to another project",
@@ -605,6 +606,8 @@ export const messages = coordinatorPlugin.messages({
 		letterAlwaysHint:
 			"Immer: Was er diesem Projekt später schreibt, geht ohne Nachfrage hinaus. In den Einstellungen lässt sich das zurücknehmen.",
 		letterNoPlace: "Dort kannst du nicht schreiben, oder das Projekt ist nicht offen.",
+		letterLate:
+			"Der Koordinator dort hat sie nicht angenommen: Seine Sitzung startet nicht. Versuche es später noch einmal.",
 		letterAway: "Der Koordinator dort hört gerade niemanden: Seine Sitzung ist privat oder wurde verschoben.",
 		linksFull: (most: number) => `Ein Koordinator darf höchstens ${most} Projekten von sich aus schreiben.`,
 		cardWrite: "Einem anderen Projekt geschrieben",

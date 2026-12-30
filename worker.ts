@@ -111,15 +111,11 @@ export default defineFacet((host, self) => {
 	});
 	thingHarness(self, CoordinatorKind, (things, objects) => {
 		const held = things.at(-1);
-		return held === undefined || held.depth !== 1
-			? {}
-			: partOf(
-					held,
-					objects,
-					asked,
-					[writing(held), staying(held, objects), readying(held, objects, folder)],
-					ending(held, objects, questions, turns, folder),
-				);
+		if (held === undefined) return {};
+		// Sessions deeper within the project are no threads, but the project's.
+		if (held.depth !== 1) return { hooks: [staying(held, objects)] };
+		const before = [writing(held), staying(held, objects), readying(held, objects, folder)];
+		return partOf(held, objects, asked, before, ending(held, objects, questions, turns, folder));
 	});
 });
 
@@ -348,7 +344,7 @@ function staying(held: HeldCoordinator, objects: SessionObjects): Hook {
 			const session = reaches(name, args);
 			if (session === undefined) return undefined;
 			const isElsewhere = await chord(async (ctx) => {
-				const coordinator = await getThingWith(CoordinatorKind, held.thing, "report", ctx);
+				const coordinator = await getThingWith(CoordinatorKind, held.thing, "read", ctx);
 				// Cast: any text finds a session or none.
 				return coordinator.isElsewhere({ session: session as SessionId }, ctx);
 			}, context);

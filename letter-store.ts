@@ -4,7 +4,9 @@
 
 import {
 	and,
+	arr,
 	bool,
+	type Ctx,
 	EpochMs,
 	epochNow,
 	epochPlus,
@@ -25,13 +27,20 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { CoordinatorId, LETTERS_MAX, Letter, LetterFacts, LINKS_MAX, LinkFacts } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { lineOf } from "./words.ts";
 
 const Of = obj({ coordinator: CoordinatorId });
 const One = obj({ id: str() });
 const Pair = { coordinator: CoordinatorId, to: CoordinatorId };
 
-/** A letter as the server knows it: whose, and `to` whom it went (`""`: it waits); once it went, without its text. */
-const Kept = obj({ ...LetterFacts, coordinator: CoordinatorId, to: str() });
+/** What is kept of a letter: whose, and `to` whom it goes or went (`""`: it waits); its text only until it arrived. */
+const KeptFacts = { ...LetterFacts, coordinator: CoordinatorId, to: str() };
+
+/** A letter as the server knows it, with its first `line`. */
+const Kept = obj({ ...KeptFacts, line: str() });
+
+/** A letter as the server knows it (see `Kept`). */
+export type Kept = Static<typeof Kept>;
 
 /** To whom a coordinator may write by itself, and `by` whose word. */
 const KeptLink = obj({ ...LinkFacts, to: CoordinatorId, by: PersonId });
@@ -50,9 +59,14 @@ export const LetterStore = coordinatorPlugin.local("letters", {
 		letters: queries(Letter, { waiting: Of }),
 		/** One, whoever's. */
 		one: method(One, union([Kept, nul()])),
-		/** Keeps one, `to` whom it went already or `""` to wait; `false` where too many wait. */
-		put: method(Kept, bool()),
-		sent: method(obj({ id: str(), to: CoordinatorId }), nul()),
+		/** Those that go somewhere and didn't arrive yet, whoever's. */
+		onTheirWay: method(obj({}), arr(Kept)),
+		/** Keeps one, `to` whom it goes or `""` to wait; `false` where too many wait. */
+		put: method(obj(KeptFacts), bool()),
+		/** One goes `to` another's; `""`: it waits again. */
+		goes: method(obj({ id: str(), to: str() }), nul()),
+		/** One is there: its text is no longer kept. */
+		arrived: method(One, nul()),
 		/** Drops one; `false` where it is gone. */
 		drop: method(obj({ coordinator: CoordinatorId, id: str() }), bool()),
 		/** To whom a Coordinator's may write by itself. */
@@ -74,6 +88,7 @@ const Letters = coordinatorPlugin.table("project-letter", {
 		coordinator: CoordinatorId,
 		project: str(),
 		text: str(),
+		line: str(),
 		to: str(),
 		at: EpochMs,
 	},
@@ -87,6 +102,8 @@ const Links = coordinatorPlugin.table("project-link", {
 	key: ["coordinator", "to"],
 	indexes: { by_target: ["to"] },
 });
+
+const keptOf = ({ at: _, ...one }: Kept & { readonly at: EpochMs }): Kept => one;
 
 /** Serves `LetterStore` on `host`. */
 export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
@@ -108,15 +125,28 @@ export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
 			query(Links)
 				.where((row) => eq(row.coordinator, coordinator))
 				.orderBy((row) => row.to);
+		/** What went out and is known as not there yet. */
+		const onTheirWay = query(Letters).where((row) => and(ne(row.to, ""), ne(row.text, "")));
+		const change = (
+			id: string,
+			to: { readonly to?: string; readonly text?: string; readonly at?: EpochMs },
+			ctx: Ctx<PiRoamPrincipal>,
+		) =>
+			self.tx(async (tx) => {
+				if ((await tx.get(letters, { id })) !== undefined) tx.update(letters, { id }, to);
+				return null;
+			}, ctx);
 		return {
 			letters: self.queries(letters, { map: ({ id, project, text }) => ({ id, project, text }) }, { waiting }),
 			one: async (key, ctx) => {
 				const row = await letters.get(key, ctx);
-				if (row === undefined) return null;
-				const { at: _, ...one } = row;
-				return one;
+				return row === undefined ? null : keptOf(row);
 			},
-			put: ({ text, ...letter }, ctx) =>
+			onTheirWay: async (_args, ctx) => {
+				const { items } = await letters.page(onTheirWay, 1_000, ctx);
+				return items.map(keptOf);
+			},
+			put: (letter, ctx) =>
 				self.tx(async (tx) => {
 					const { coordinator, to } = letter;
 					const at = epochNow();
@@ -131,15 +161,11 @@ export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
 						const { items } = await tx.page(letters, waiting({ coordinator }), LETTERS_MAX);
 						if (items.length >= LETTERS_MAX) return false;
 					}
-					tx.put(letters, { ...letter, text: to === "" ? text : "", at });
+					tx.put(letters, { ...letter, line: lineOf(letter.text), at });
 					return true;
 				}, ctx),
-			sent: ({ id, to }, ctx) =>
-				self.tx(async (tx) => {
-					if ((await tx.get(letters, { id })) !== undefined)
-						tx.update(letters, { id }, { to, text: "", at: epochNow() });
-					return null;
-				}, ctx),
+			goes: ({ id, to }, ctx) => change(id, { to, at: epochNow() }, ctx),
+			arrived: ({ id }, ctx) => change(id, { text: "" }, ctx),
 			drop: ({ coordinator, id }, ctx) =>
 				self.tx(async (tx) => {
 					if ((await tx.get(letters, { id }))?.coordinator !== coordinator) return false;

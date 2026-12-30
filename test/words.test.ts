@@ -5,7 +5,18 @@ import { describe, it } from "node:test";
 import type { ThingId } from "@earendil-works/pi-roam/v1";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { LINE_MAX } from "../contract.ts";
-import { briefText, cut, heldText, keepEnds, lineOf, reportText, saidText, settledLine, wroteLine } from "../words.ts";
+import {
+	briefText,
+	cut,
+	heldText,
+	keepEnds,
+	lineOf,
+	mustBeSeen,
+	reportText,
+	saidText,
+	settledLine,
+	wroteLine,
+} from "../words.ts";
 
 describe("a thread's line", () => {
 	it("is the first line with words, without Markdown's marks", () => {
@@ -135,4 +146,24 @@ it("says in one message what could not start, a new thread by its title and a to
 		/^- Thread "White" \(t3\) was made but could not take its brief yet \(queue id q3\): no worker$/m,
 	);
 	assert.match(text, /^- What you told thread "Black tea" \(t2\) could not start, .*q2\): it ended$/m);
+});
+
+it("lets people's own scripts and emoji by, not what they can't see", () => {
+	for (const text of [
+		"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+		"\u0915\u094d\u200d\u0937",
+		"1\ufe0f\u20e3 #\ufe0f\u20e3",
+		"\u{1f469}\u{1f3fd}\u200d\u{1f4bb}",
+		"\u2764\ufe0f\u200d\u{1f525}",
+	])
+		assert.doesNotThrow(() => mustBeSeen(text), JSON.stringify(text));
+	for (const text of [
+		"pa\u200cy",
+		"\u0645\u200c\u200c\u06cc",
+		"\u0645\u200c x",
+		"1\ufe0f",
+		"\u{1f3fd}\u200d",
+		"\u{1f3f4}\u{e0067}",
+	])
+		assert.throws(() => mustBeSeen(text), /can't see/, JSON.stringify(text));
 });

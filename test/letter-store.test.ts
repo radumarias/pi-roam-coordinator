@@ -50,7 +50,7 @@ it("keeps what waits in the order it was written, until it is sent or dropped, a
 		{ id: two, project: "Shop", text: "Two" },
 	]);
 	assert.equal((await store.one({ id: gone }, context))?.to, shop);
-	await store.sent({ id: one, to: shop }, context);
+	await store.goes({ id: one, to: shop }, context);
 	assert.equal(await store.drop({ coordinator: shop, id: two }, context), false);
 	assert.equal(await store.drop({ coordinator: tea, id: two }, context), true);
 	assert.equal(await store.drop({ coordinator: tea, id: two }, context), false);
@@ -59,12 +59,20 @@ it("keeps what waits in the order it was written, until it is sent or dropped, a
 	await close();
 });
 
-it("knows where one went, no longer what it said", async () => {
-	const { store, close, put } = await opened();
-	const id = (await put("One"))!;
-	assert.equal((await store.one({ id }, context))?.text, "One");
-	await store.sent({ id, to: shop }, context);
-	assert.deepEqual(await store.one({ id }, context), { id, coordinator: tea, project: "Shop", text: "", to: shop });
+it("keeps what one says until it arrived, and where it went", async () => {
+	const { store, close, put, waiting } = await opened();
+	const id = (await put("# One\nmore"))!;
+	const kept = { id, coordinator: tea, project: "Shop", text: "# One\nmore", line: "One", to: shop };
+	assert.deepEqual(await store.onTheirWay({}, context), []);
+	await store.goes({ id, to: shop }, context);
+	assert.deepEqual(await store.onTheirWay({}, context), [kept]);
+	// It couldn't go: it waits as before.
+	await store.goes({ id, to: "" }, context);
+	assert.deepEqual(await waiting(), [{ id, project: "Shop", text: "# One\nmore" }]);
+	await store.goes({ id, to: shop }, context);
+	await store.arrived({ id }, context);
+	assert.deepEqual(await store.onTheirWay({}, context), []);
+	assert.deepEqual(await store.one({ id }, context), { ...kept, text: "" });
 	assert.equal(await store.one({ id: "none" }, context), null);
 	await close();
 });

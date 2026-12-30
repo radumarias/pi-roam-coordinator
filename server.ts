@@ -70,7 +70,7 @@ import { addFile, describeFile, dropFile } from "./files.ts";
 import { FollowStore, serveFollowStore, standsAt } from "./follow-store.ts";
 import { followsSet } from "./following.ts";
 import { LetterStore, serveLetterStore } from "./letter-store.ts";
-import { decideLetter, dropLink, isElsewhere, write } from "./letters.ts";
+import { decideLetter, dropLink, isElsewhere, serveLetters, write } from "./letters.ts";
 import { forget, recall, remember } from "./memory.ts";
 import { MemoryStore, serveMemoryStore } from "./memory-store.ts";
 import { messages } from "./messages.ts";
@@ -152,6 +152,7 @@ export default defineFacet((host, self) => {
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
 	serveQueue(host, { turns, bell, next });
+	serveLetters(host, turns);
 	servePauses(host, { turns, bell, next });
 	servePulls(host, { turns, bell, next, pulls });
 	serveSchedules(host, { turns, next, due });

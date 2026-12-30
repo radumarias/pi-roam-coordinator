@@ -13,6 +13,7 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { type PagePerson, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import {
 	CoordinatedWorkspace,
@@ -184,6 +185,39 @@ describe("what a coordinator writes to another project", () => {
 		assert.equal(await isIn(shop.session, "Our numbers"), false);
 	});
 
+	it("waits again once who allowed it may no more decide here", async () => {
+		const shop = await project("Shop");
+		const tea = await coordinatorAnswering(world, HEARD);
+		const editor = await person(world.t, { name: "Ed", in: [tea.place, shop.place], role: "editor" }, context);
+		await write(tea, { project: "Shop", message: "One" });
+		await decide(tea, (await lettersOf(tea, 1))[0]!, "always", shop.place, editor);
+		await roleAt(tea, editor, "participant");
+		assert.deepEqual(await write(tea, { project: "Shop", message: "Two" }), { as: "waits" });
+		await linksOf(tea, 0);
+	});
+
+	it("arrives, though the server stopped while it was on its way", async () => {
+		const shop = await project("Shop");
+		const tea = await coordinatorAnswering(world, HEARD);
+		await write(tea, { project: "Shop", message: "Cut off" });
+		await write(tea, { project: "Nowhere", message: "Lost" });
+		const [one, two] = await lettersOf(tea, 2);
+		await world.t.host.root(async (ctx) => {
+			const store = await ctx.get(LetterStore, {});
+			await store.goes({ id: one!.id, to: shop.coordinator }, ctx);
+			await store.goes({ id: two!.id, to: "gone" }, ctx);
+		}, context);
+		world = { ...world, t: await world.t.restart(context) };
+		const id = await heardIn(shop, "Cut off");
+		// What can't arrive waits for people again.
+		assert.deepEqual(await lettersOf(tea, 1), [two]);
+		assert.deepEqual(await write(shop, { answers: id, message: "Whole." }), { as: "sent" });
+		assert.match(
+			await saidIn(world, tea.session, (all) => all.includes("Whole."), "it"),
+			/what you wrote there \(.{1,3}Cut off/,
+		);
+	});
+
 	it("waits where the project people allowed is gone", async () => {
 		const tea = await coordinatorAnswering(world, HEARD);
 		// Casts: ids no one has.
@@ -302,5 +336,15 @@ describe("Roam's own messages between agents", () => {
 		const isElsewhere = (session: SessionId) =>
 			reportingAs(world, tea, tea.session, (ref, ctx) => ref.isElsewhere({ session }, ctx));
 		assert.deepEqual(await Promise.all([thread!, loose, shop.session].map(isElsewhere)), [false, false, true]);
+
+		// Nor do sessions deeper within the project get past people, or lose each other.
+		const deeper = await makePlace(world, tea.place, Project.name, "Kitchen", { folder: world.t.home });
+		const cook = await newSession(world, deeper, "Cook", {
+			model: await modelAnswering(world, [goes, "Cook is done."]),
+		});
+		await say(world, cook, "Write to the shop.");
+		const cooked = await saidIn(world, cook, (all) => all.includes("Cook is done."), "the cook");
+		assert.match(cooked, /belongs to another project/);
+		assert.equal(await isIn(shop.session, "Past people"), false);
 	});
 });

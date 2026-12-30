@@ -858,6 +858,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"repositories",
 				"letters",
 				"links",
+				"isElsewhere",
 			],
 			atLeast: viewer,
 		},
@@ -888,7 +889,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		report: {
 			label: messages.message("tickReport"),
 			for: "agents",
-			gives: ["read", "note", "propose", "ready", "ended", "remember", "forget", "isElsewhere"],
+			gives: ["read", "note", "propose", "ready", "ended", "remember", "forget"],
 			atLeast: participant,
 		},
 		configure: {

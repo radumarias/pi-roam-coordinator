@@ -58,7 +58,7 @@ export function reaches(name: string, args: unknown): string | undefined {
 export function goesElsewhere(isCoordinator: boolean): string {
 	const instead = isCoordinator
 		? `Write to its coordinator with ${toolName("write")}: people let that go.`
-		: "Say in your report what it should know or be asked: the coordinator writes there.";
+		: "Say in your answer what it should know or be asked: this project's coordinator can write there.";
 	return `That session belongs to another project. Nothing was sent, read or stopped. ${instead}`;
 }
 

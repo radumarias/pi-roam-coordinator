@@ -128,10 +128,13 @@ function Decision({
 	// Found once: what is picked stays, whatever becomes of it or of its name, and is nothing once that is gone.
 	if (picked === undefined && named.length === 1) setPicked(named[0]!.workspace);
 	const place = others.find((row) => row.workspace === picked);
-	/** What a project is called, with where it is where another is called the same. */
+	/** What a project is called, with where it is where another is called the same, and by its address where that doesn't tell. */
 	const labelOf = (row: RolePlaceRow) => {
-		const above = alike(row.name).length > 1 ? standsIn(row) : undefined;
-		return above === undefined ? row.name : `${row.name} (${above})`;
+		const same = alike(row.name);
+		if (same.length < 2) return row.name;
+		const above = standsIn(row);
+		const isOnly = same.filter((other) => standsIn(other) === above).length === 1;
+		return `${row.name} (${isOnly && above !== undefined ? above : row.workspace.slice(-6)})`;
 	};
 	if (!isThere && !action.pending) return <Text>{t("adviceGone")}</Text>;
 	const decide = async (to: DecideLetter["to"]) => {

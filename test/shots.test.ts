@@ -443,6 +443,8 @@ describe("the app", () => {
 			await shot(b, "71-alert-address");
 			await b.click("[data-coordinator-alert-save]");
 			await alerts(({ to }) => to !== "", "the address");
+			// The sheet, once gone, has the page back where it was, away from a button already scrolled to.
+			await b.settled("[data-coordinator-settings-screen]");
 			await b.click("[data-coordinator-alert-test]");
 			await b.wait(`document.querySelector("[data-coordinator-alert-tested]") !== null`);
 			assert.deepEqual(got, ["Tea: this is a test"]);

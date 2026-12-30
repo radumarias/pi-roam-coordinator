@@ -209,15 +209,20 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 
 /** The main conversation's list of what the workspace remembers: a section of its own, as it changes by itself. */
 const remembered = (held: HeldCoordinator, objects: SessionObjects) =>
-	listed("workspace_memory", held, objects, (read) => memoryText(read.memory.value ?? []));
+	listed("workspace_memory", held, objects, async (read, _main, ctx) =>
+		memoryText(await until(read.memory, () => true, ctx)),
+	);
 
 /** The main conversation's list of the files people added, a section of its own like that. */
 const added = (held: HeldCoordinator, objects: SessionObjects) =>
 	listed("workspace_files", held, objects, async (read, main, ctx) =>
-		filesText(read.files.value ?? [], (await workedIn(main, objects, ctx))?.machine),
+		filesText(await until(read.files, () => true, ctx), (await workedIn(main, objects, ctx))?.machine),
 	);
 
-/** A section `key` of the main conversation alone, with what `text` makes of the Coordinator. */
+/**
+ * A section `key` of the main conversation alone, with what `text` makes of the Coordinator (right after a start it may
+ * not be known yet, and is waited for).
+ */
 function listed(
 	key: string,
 	held: HeldCoordinator,
@@ -226,7 +231,7 @@ function listed(
 		read: NonNullable<ReturnType<typeof readOf>>,
 		main: ConversationKey,
 		ctx: Ctx<PiRoamPrincipal>,
-	) => string | undefined | Promise<string | undefined>,
+	) => Promise<string | undefined>,
 ): PromptSection {
 	return {
 		key,

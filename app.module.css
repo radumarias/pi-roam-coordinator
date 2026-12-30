@@ -137,6 +137,10 @@ a.goal:hover {
 	overflow: auto;
 }
 
+.kept {
+	display: none;
+}
+
 .hosted,
 .settings {
 	display: flex;

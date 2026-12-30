@@ -146,6 +146,9 @@ function FileRow({
 	);
 }
 
+/** A picker at work: of what, on the computer chosen as it opened, and in which folder it began. */
+type Picking = { readonly machine: MachineId; readonly kind: ProjectFile["kind"]; readonly start?: string };
+
 /** Adds a file or folder: which computer, where there are several, and where from. */
 function AddFiles({
 	workspace,
@@ -169,7 +172,7 @@ function AddFiles({
 	const { machine, machines, choose, folder, known } = useWhere(workspace, session);
 	const hold = useHeld(Files, machine === undefined ? undefined : { workspace: session, machine }, []);
 	const files = hold.kind === "ready" ? hold.held.plain : undefined;
-	const [picker, setPicker] = useState<{ readonly kind: ProjectFile["kind"]; readonly start?: string }>();
+	const [picker, setPicker] = useState<Picking>();
 	const [isSending, setSending] = useState(false);
 	const input = useRef<HTMLInputElement>(null);
 	// Who goes Back meanwhile wants no more of it: what arrived is on the list.
@@ -186,12 +189,11 @@ function AddFiles({
 			if (folder === undefined) return undefined;
 			return (await files?.info({ path: folder }, ctx).catch(() => undefined))?.path;
 		});
-		if (there.kind !== "busy")
-			setPicker({ kind, ...(there.kind === "done" && there.value ? { start: there.value } : {}) });
+		if (there.kind !== "busy" && machine !== undefined)
+			setPicker({ machine, kind, ...(there.kind === "done" && there.value ? { start: there.value } : {}) });
 	};
-	const add = async (path: string) => {
+	const add = async (machine: MachineId, path: string) => {
 		setPicker(undefined);
-		if (machine === undefined) return;
 		const added = await action.run((ctx) => configure.addFile({ machine, path }, ctx));
 		if (added.kind === "done") done();
 	};
@@ -226,14 +228,14 @@ function AddFiles({
 		setSending(false);
 		if (sent.kind === "done") done();
 	};
-	if (picker !== undefined && machine !== undefined) {
-		const { kind, ...start } = picker;
+	if (picker !== undefined) {
+		const { kind, machine, ...start } = picker;
 		const Picker = kind === "file" ? FilePicker : FolderPicker;
 		return (
 			<Picker
 				machine={machine}
 				onClose={() => setPicker(undefined)}
-				onPick={(path) => void add(path)}
+				onPick={(path) => void add(machine, path)}
 				workspace={session}
 				{...start}
 			/>
@@ -319,9 +321,11 @@ function useWhere(workspace: WorkspaceId, session: SessionId) {
 	const set = nearest.kind === "ready" ? nearest.defaults?.location : undefined;
 	const at = set?.kind === "folder" ? set.location : own.kind === "ready" ? own.chosen : null;
 	const has = (one: MachineId | undefined) => machines.find(({ machine }) => machine === one)?.machine;
-	const machine = has(chosen) ?? has(at?.machine) ?? machines[0]?.machine;
+	// None is named before it is known where threads work: another would be taken for it.
+	const isSettled = nearest.kind !== "loading" && (set?.kind === "folder" || own.kind !== "loading");
+	const machine = isSettled ? (has(chosen) ?? has(at?.machine) ?? machines[0]?.machine) : undefined;
 	const folder = at?.machine === machine ? at?.folder : undefined;
-	return { machine, machines, choose, folder, known: hold };
+	return { machine, machines, choose, folder, known: isSettled ? hold : ({ kind: "loading" } as const) };
 }
 
 /** What `file` is for, and taking it off the list. */

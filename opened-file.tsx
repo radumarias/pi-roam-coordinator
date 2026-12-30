@@ -11,7 +11,7 @@ import {
 	type SessionSide,
 	SessionSideProvider,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import styles from "./app.module.css";
 import { appRoute, type FileRoute, type Route } from "./route.ts";
 
@@ -49,20 +49,34 @@ export function OpenedFile({
 		}),
 		[parts, links, workspace],
 	);
+	// The folder last looked through stays, hidden, while a file shows: what is being sent there goes on.
+	const [folder, setFolder] = useState<FileRoute>();
+	if (shown.kind === "folder" && folder?.spot.join("/") !== shown.spot.join("/")) setFolder(shown);
 	if (parts === undefined) return null;
-	const Pane = paneOf(parts, shown.kind)?.component;
-	if (Pane === undefined) return <NotAvailable />;
-	const { kind } = shown;
+	if (paneOf(parts, shown.kind) === undefined) return <NotAvailable />;
 	return (
 		<SessionSideProvider value={side}>
-			<div className={styles.hosted} data-coordinator-opened-file={kind}>
-				<Pane
-					conversation={ROOT_MAIN}
-					onPiece={(spot, how) => (how === "push" ? route.go({ kind, spot }) : route.replace({ kind, spot }))}
-					piece={shown.spot}
-					session={session}
-				/>
-			</div>
+			{KINDS.map((kind) => {
+				const Pane = paneOf(parts, kind)?.component;
+				const at = shown.kind === kind ? shown : kind === "folder" ? folder : undefined;
+				if (Pane === undefined || at === undefined) return null;
+				const isShown = at === shown;
+				return (
+					<div className={isShown ? styles.hosted : styles.kept} data-coordinator-opened-file={kind} key={kind}>
+						<Pane
+							conversation={ROOT_MAIN}
+							onPiece={(spot, how) => {
+								// The address is that of the one shown.
+								if (!isShown) return;
+								if (how === "push") route.go({ kind, spot });
+								else route.replace({ kind, spot });
+							}}
+							piece={at.spot}
+							session={session}
+						/>
+					</div>
+				);
+			})}
 		</SessionSideProvider>
 	);
 }

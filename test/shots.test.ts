@@ -905,8 +905,11 @@ describe("the app", () => {
 		// A folder is looked through there, and a file in it opens there, too.
 		await b.click(`[data-coordinator-file="api"] a`);
 		await b.click(`[data-coordinator-opened-file] [data-files-entry="cups.json"]`);
-		await b.wait(`document.querySelector("[data-coordinator-opened-file]")?.textContent.includes('"cups"')`);
+		await b.wait(`document.querySelector("[data-coordinator-opened-file=file]")?.textContent.includes('"cups"')`);
+		// The folder stays as it was meanwhile, with what is being sent there.
+		await b.evaluate(`document.querySelector("[data-coordinator-opened-file=folder]").dataset.same = ""`);
 		await b.back();
+		await b.wait(shown("[data-coordinator-opened-file=folder][data-same]"));
 		await b.wait(shown(`[data-coordinator-opened-file] [data-files-entry="cups.json"]`));
 		await b.click("[data-coordinator-back]");
 

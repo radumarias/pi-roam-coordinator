@@ -573,10 +573,6 @@ a.goal:hover {
 	gap: var(--semantic-dimension-space-gap-x-small);
 }
 
-.days > legend {
-	inline-size: 100%;
-}
-
 /* Above the groups, with their edge. */
 .pause {
 	padding: var(--semantic-dimension-space-padding-small);

@@ -268,20 +268,22 @@ function ScheduleForm({
 				/>
 			</RowList>
 			{every === "week" ? (
-				<Fieldset.Root className={styles.days} disabled={action.pending}>
+				<Fieldset.Root disabled={action.pending}>
 					<Fieldset.Legend>{t("scheduleDays")}</Fieldset.Legend>
-					{DAYS.map((day) => (
-						<Button
-							aria-pressed={on.includes(day)}
-							data-coordinator-schedule-day={day}
-							density="compact"
-							hierarchy={on.includes(day) ? "primary" : "secondary"}
-							key={day}
-							onClick={() => toggle(day)}
-						>
-							{t("scheduleDayName", day)}
-						</Button>
-					))}
+					<div className={styles.days}>
+						{DAYS.map((day) => (
+							<Button
+								aria-pressed={on.includes(day)}
+								data-coordinator-schedule-day={day}
+								density="compact"
+								hierarchy={on.includes(day) ? "primary" : "secondary"}
+								key={day}
+								onClick={() => toggle(day)}
+							>
+								{t("scheduleDayName", day)}
+							</Button>
+						))}
+					</div>
 				</Fieldset.Root>
 			) : null}
 			{every === "month" ? (

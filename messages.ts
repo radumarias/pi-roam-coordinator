@@ -148,6 +148,7 @@ export const messages = coordinatorPlugin.messages({
 		instructions: "Instructions",
 		instructionsUse:
 			"What every session here is told, the coordinator's too, such as how you want code written and checked. Those of the places above count as well.",
+		instructionsNone: "Nothing written yet",
 		instructionsWrite: "Write instructions",
 		memory: "Notes",
 		memoryUse:
@@ -169,7 +170,8 @@ export const messages = coordinatorPlugin.messages({
 		memoryForgetText: "No session here gets it from then on. It can't be brought back.",
 		memoryGone: "There is no such note any more.",
 		memoryThere: "There is a note of that name already.",
-		memoryChanged: "Someone changed this note meanwhile. Close it and open it again.",
+		memoryChanged: "Someone changed this note meanwhile. Copy what you wrote, then open it again.",
+		memoryDropped: "Someone dropped this note meanwhile. Copy what you wrote into a new one to keep it.",
 		memoryFull: (most: number) => `There are ${most} notes, the most there may be. Forget some first.`,
 	},
 	de: {
@@ -318,6 +320,7 @@ export const messages = coordinatorPlugin.messages({
 		instructions: "Anweisungen",
 		instructionsUse:
 			"Was jeder Sitzung hier gesagt wird, auch der des Koordinators, etwa wie Code geschrieben und geprüft werden soll. Die der Orte darüber gelten ebenfalls.",
+		instructionsNone: "Noch nichts geschrieben",
 		instructionsWrite: "Anweisungen schreiben",
 		memory: "Notizen",
 		memoryUse:
@@ -339,7 +342,9 @@ export const messages = coordinatorPlugin.messages({
 		memoryForgetText: "Keine Sitzung hier bekommt sie danach noch. Sie lässt sich nicht zurückholen.",
 		memoryGone: "Diese Notiz gibt es nicht mehr.",
 		memoryThere: "Es gibt schon eine Notiz mit diesem Namen.",
-		memoryChanged: "Jemand hat diese Notiz inzwischen geändert. Schließe sie und öffne sie wieder.",
+		memoryChanged: "Jemand hat diese Notiz inzwischen geändert. Kopiere deinen Text und öffne sie dann wieder.",
+		memoryDropped:
+			"Jemand hat diese Notiz inzwischen verworfen. Kopiere deinen Text in eine neue, um ihn zu behalten.",
 		memoryFull: (most: number) => `Es gibt ${most} Notizen, mehr geht nicht. Vergiss erst welche.`,
 	},
 });

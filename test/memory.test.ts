@@ -138,6 +138,15 @@ describe("what a workspace remembers", () => {
 			reportingAs(world, tea, thread, (ref, ctx) => ref.forget({ name: "Leaves", version: "any" }, ctx)),
 			/Private/,
 		);
+		// Nor what is said to the coordinator while its chat is.
+		await as(world, world.owner, async (ctx) => {
+			const chat = withTicks(await ctx.get(Workspace, { workspace: tea.session }), "share")!;
+			await chat.setPrivate({ private: true }, ctx);
+		});
+		await assert.rejects(
+			reportingAs(world, tea, tea.session, (ref, ctx) => ref.remember(LEAVES, ctx)),
+			/Private/,
+		);
 	});
 });
 

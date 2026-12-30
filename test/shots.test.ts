@@ -284,17 +284,17 @@ describe("the app", () => {
 		await b.click("[data-coordinator-goal-link]");
 		await b.click("[data-coordinator-instructions-write]");
 		await b.wait(shown("[data-instructions-editor]"));
-		// Left empty, they don't open by themselves the next time.
-		await b.back();
+		// Left empty, they don't open by themselves over the Coordinator's settings.
 		await page.open(`/at/w/${tea.place}`);
 		await b.click("[data-coordinator-goal-link]");
-		await b.wait(shown("[data-coordinator-instructions-write]"));
+		await b.wait(shown("[data-coordinator-instructions]"));
 		assert.equal(await b.evaluate(`document.querySelector("[data-instructions-editor]") === null`), true);
-		await b.click("[data-coordinator-instructions-write]");
+		await b.click("[data-coordinator-instructions]");
 		await b.type("[data-instructions-editor]", "Write the tests first.");
 		await b.wait(`document.querySelector("[data-instructions-saving='saved']") !== null`);
-		await b.back();
-		await b.wait(`document.querySelector("[data-instructions-text]")?.textContent.includes("tests first")`);
+		await page.open(`/at/w/${tea.place}`);
+		await b.click("[data-coordinator-goal-link]");
+		await b.wait(`document.querySelector("[data-coordinator-instructions]")?.textContent.includes("tests first")`);
 		assert.match(
 			await as(world, world.owner, async (ctx) => {
 				const things = await ctx.get(ThingsList, {
@@ -335,7 +335,7 @@ describe("the app", () => {
 		await b.wait(`document.querySelector("[data-coordinator-memory-note='Leaves']") === null`);
 		await b.type(`[data-coordinator-memory-field="text"]`, " Picked in June.");
 		await b.click("[data-coordinator-memory-save]");
-		await b.wait(`document.body.textContent.includes("changed this note meanwhile")`);
+		await b.wait(`document.body.textContent.includes("dropped this note meanwhile")`);
 		assert.match(
 			await b.evaluate<string>(`document.querySelector("[data-coordinator-memory-field='text']").value`),
 			/June/,

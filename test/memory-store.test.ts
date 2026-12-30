@@ -80,7 +80,7 @@ it("replaces a note only for who knows it as it is now", async () => {
 	assert.deepEqual([now.text, now.by], ["From Darjeeling.", "person"]);
 	// One forgotten and noted again is another note.
 	await store.drop({ coordinator, name: "Leaves", version: now.version }, context);
-	assert.equal(await store.keep({ ...corrected, version: now.version }, context), "changed");
+	assert.equal(await store.keep({ ...corrected, version: now.version }, context), "gone");
 	await store.keep(NOTE, context);
 	assert.equal(await store.keep({ ...corrected, version: version }, context), "changed");
 	await close();

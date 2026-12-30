@@ -27,10 +27,10 @@ const Of = obj({ coordinator: CoordinatorId });
 const One = obj({ coordinator: CoordinatorId, name: str() });
 
 /**
- * What came of keeping a note: it is `kept`; it says nothing somewhere (`blank`); `there` is one of its name already; that one `changed` since it was read, or
- * is gone; or there are as many as there may be (`full`).
+ * What came of keeping a note: it is `kept`; it says nothing somewhere (`blank`); `there` is one of its name already;
+ * that one `changed` since it was read, or is `gone`; or there are as many as there may be (`full`).
  */
-const Kept = oneOf("kept", "blank", "there", "changed", "full");
+const Kept = oneOf("kept", "blank", "there", "changed", "gone", "full");
 
 /** What came of keeping a note (see `Kept`). */
 export type Kept = Static<typeof Kept>;
@@ -120,6 +120,7 @@ export function serveMemoryStore(host: FacetHost<PiRoamPrincipal>): void {
 					const key = keyOf(name);
 					const before = await tx.get(notes, { coordinator, key });
 					if (version === undefined && before !== undefined) return "there";
+					if (version !== undefined && before === undefined) return "gone";
 					if (version !== undefined && before?.version !== version) return "changed";
 					if (before === undefined) {
 						const of = query(Notes).where((row) => eq(row.coordinator, coordinator));

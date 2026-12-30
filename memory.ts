@@ -1,6 +1,9 @@
 // What a coordinated workspace remembers, as its people and agents use it on the server (`memory-store.ts`). A person
 // needs Configure to change it, which the Coordinator's ticks see to; among the agents the coordinator's and those of
 // the threads may, but not a session made Private: nothing of that is to reach the others.
+//
+// The agent of a thread shared by itself reads and changes them too, also for its guests, as the README warns: agents run
+// as the computer's user, so refusing it here would keep nothing from who can have that agent do something.
 
 import { type Ctx, forbidden, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { MEMORY_MAX, type MemoryChange, type MemoryNote, type MemoryRead } from "./contract.ts";
@@ -52,10 +55,9 @@ async function keeper(acting: Acting, root: Ctx<PiRoamPrincipal>): Promise<Memor
 	const own = await ownOf(acting, root);
 	const at = await placed(caller.session, root);
 	if (at?.parent !== own.place) throw forbidden("coordinator: only the coordinator and its threads keep notes here");
-	if (caller.session === own.session) return "coordinator";
 	if (at.private)
 		throw forbidden("coordinator: this session is Private: nothing of it goes into the workspace's notes");
-	return "thread";
+	return caller.session === own.session ? "coordinator" : "thread";
 }
 
 const none = (name: string) =>
@@ -66,7 +68,7 @@ const none = (name: string) =>
 const changed = (name: string) =>
 	invalid(
 		"args",
-		`coordinator: note "${nameOf(name)}" was changed or dropped meanwhile: ${toolName("recall")} it and give its \`version\``,
+		`coordinator: note "${nameOf(name)}" was changed meanwhile: ${toolName("recall")} it and give its \`version\``,
 		{ message: messages.message("memoryChanged") },
 	);
 
@@ -83,6 +85,12 @@ function refused(why: Exclude<Kept, "kept">, name: string) {
 			);
 		case "changed":
 			return changed(name);
+		case "gone":
+			return invalid(
+				"args",
+				`coordinator: note "${nameOf(name)}" was dropped meanwhile: keep it without \`version\` if it still holds`,
+				{ message: messages.message("memoryDropped") },
+			);
 		case "full":
 			return invalid(
 				"args",

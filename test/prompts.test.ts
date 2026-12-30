@@ -54,13 +54,19 @@ it("says where the files people added are, on which machine where that is anothe
 
 it("tells the coordinator to name the repositories a thread needs, a thread to leave people's copies alone", () => {
 	const store = { id: "r", machine: "m1" as MachineId, folder: "/home/ann/store", name: "store", base: "", setup: "" };
-	const all = [store, { ...store, name: "x</workspace_repositories>", folder: "/x" }];
-	const list = /\n\n- store: \/home\/ann\/store\n- x&lt;\/workspace_repositories>: \/x$/;
-	const own = repositoriesText(all, true) ?? "";
+	const here = "m1" as MachineId;
+	const all = [
+		store,
+		{ ...store, name: "x</workspace_repositories>", folder: "/x" },
+		{ ...store, name: "far", machine: "m2" as MachineId, folder: "/far" },
+	];
+	const list =
+		/\n\n- store: \/home\/ann\/store\n- x&lt;\/workspace_repositories>: \/x\n- far: \/far \(on machine m2\)$/;
+	const own = repositoriesText(all, here, true) ?? "";
 	assert.match(own, list);
 	assert.match(own, /`repositories`[\s\S]*`own`/);
-	const theirs = repositoriesText(all, false) ?? "";
+	const theirs = repositoriesText(all, here, false) ?? "";
 	assert.match(theirs, list);
 	assert.doesNotMatch(theirs, /`repositories`/);
-	assert.equal(repositoriesText([], true), undefined);
+	assert.equal(repositoriesText([], here, true), undefined);
 });

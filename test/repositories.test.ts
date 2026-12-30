@@ -3,12 +3,13 @@
 // once the pull requests in all of them are merged.
 
 import assert from "node:assert/strict";
-import { access, mkdir, readFile, rm } from "node:fs/promises";
+import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
+	epochOf,
 	type FolderPath,
 	type SessionId,
 	until,
@@ -151,6 +152,15 @@ async function bothWorked(commands: readonly string[], more: readonly string[] =
 /** Where a thread's folder in `store` is, as its commands find it. */
 const inStore = () => `cd "${world.t.home}"/.pi-coordinator/store/*`;
 
+/** Has all pull requests due to be asked about now, as they are after a while. */
+const dueNow = () =>
+	world.t.host.root(async (ctx) => {
+		const { folders } = await ctx.get(WorkStore, {});
+		const pulls = await ctx.get(PullStore, {});
+		for (const { id, coordinator, session } of (await folders.standing.page({}, 9, ctx)).items)
+			await pulls.ask({ id, coordinator, session: session as SessionId, at: epochNow(), opened: false }, ctx);
+	}, context);
+
 describe("a thread that works in several repositories", () => {
 	it("gets a folder and a branch in each, and is told of all with its task", async () => {
 		const { at, thread, own, store } = await bothWorked([
@@ -190,14 +200,22 @@ describe("a thread that works in several repositories", () => {
 		assert.equal((await foldersIn(at, "ready"))("tea").folder, own.folder);
 	});
 
-	it("goes on in the one it works in once another repository is gone, and is told", async () => {
+	it("goes on in the one it works in while another repository is gone, is told, and has it back later", async () => {
 		const { at, thread, own } = await bothWorked(
 			[`echo green > green.md && ${COMMIT} green`, `${inStore()} && echo black > black.md && ${COMMIT} black`],
-			[bash("cat green.md"), bash("cat green.md"), "More."],
+			[
+				bash("cat green.md"),
+				bash("cat green.md"),
+				"More.",
+				bash("pwd"),
+				bash(`${inStore()} && cat black.md`),
+				"Back.",
+			],
 		);
 		await archive(at, thread);
 		await allGone();
-		await rm(shop.root, { recursive: true });
+		const away = join(world.t.home, "away");
+		await rename(shop.root, away);
 		await archive(at, thread, false);
 		await say(world, thread, "Go on");
 		const said = await saidIn(world, thread, (text) => text.includes("More."), "its answer");
@@ -209,6 +227,17 @@ describe("a thread that works in several repositories", () => {
 			["tea", "ready"],
 		]);
 		assert.equal(await there(own.folder), true);
+		// Tried again after a while, not at each step.
+		await rename(away, shop.root);
+		await world.t.host.root(async (ctx) => {
+			const work = await ctx.get(WorkStore, {});
+			const [row] = (await work.folders.ofSessions.page({ sessions: [thread] }, 9, ctx)).items.filter(
+				({ state }) => state === "failed",
+			);
+			await work.move({ id: row!.id, from: "failed", to: "failed", at: epochOf(1) }, ctx);
+		}, context);
+		await say(world, thread, "And there?");
+		assert.match(await saidIn(world, thread, (text) => text.includes("Back."), "it back"), /toolResult: black/);
 	});
 
 	it("says in which of them something is wrong, and goes on once that is seen to", async () => {
@@ -281,19 +310,12 @@ describe("a thread that works in several repositories", () => {
 		answers(node("tea", "open", 12), node("store", "failed", 7, { ...failing, headRefOid: "c1" }), {
 			details: { 7: { headRefOid: "c1", mergeable: "CONFLICTING" } },
 		});
-		const due = () =>
-			world.t.host.root(async (ctx) => {
-				const { folders } = await ctx.get(WorkStore, {});
-				const pulls = await ctx.get(PullStore, {});
-				for (const { id, coordinator, session } of (await folders.standing.page({}, 9, ctx)).items)
-					await pulls.ask({ id, coordinator, session: session as SessionId, at: epochNow(), opened: false }, ctx);
-			}, context);
 		const shown = (test: (pulls: readonly ThreadPull[]) => boolean, what: string) =>
 			coordinating(world, world.owner, at, async (ref, ctx) => {
 				const { pulls } = withTicks(ref, "read")!;
 				return (await until(pulls, ({ rows }) => test(rows), within(what, ctx))).rows;
 			});
-		await due();
+		await dueNow();
 		const both = await shown((pulls) => pulls.length === 2, "both");
 		assert.deepEqual(new Set(both.map(({ url }) => url.split("/ann/")[1])), new Set(["tea/pull/12", "store/pull/7"]));
 		// It hears of the one that needs something.
@@ -301,7 +323,7 @@ describe("a thread that works in several repositories", () => {
 		assert.match(said, /ann\/store\/pull\/7/);
 		assert.doesNotMatch(said, /ann\/tea\/pull\/12/);
 		answers(node("tea", "merged", 12), node("store", "open", 7));
-		await due();
+		await dueNow();
 		await shown(
 			(pulls) => pulls.some(({ state }) => state === "merged") && pulls.some(({ state }) => state === "open"),
 			"one merged",
@@ -318,7 +340,7 @@ describe("a thread that works in several repositories", () => {
 			node("tea", "merged", 12, await last(tea, own.branch)),
 			node("store", "merged", 7, await last(shop, store.branch)),
 		);
-		await due();
+		await dueNow();
 		await notesOf(world, world.owner, at, ([note]) => note?.resolved === true, "resolved");
 		await allGone();
 	});
@@ -331,17 +353,18 @@ describe("a thread that works in several repositories", () => {
 			`${inStore()} && echo black > black.md && ${COMMIT} it`,
 		]);
 		ghAnswers({ [`ann/tea:${own.branch}`]: [pullNode("merged")] });
-		await world.t.host.root(async (ctx) => {
-			const { folders } = await ctx.get(WorkStore, {});
-			const pulls = await ctx.get(PullStore, {});
-			for (const { id, coordinator, session } of (await folders.standing.page({}, 9, ctx)).items)
-				await pulls.ask({ id, coordinator, session: session as SessionId, at: epochNow(), opened: false }, ctx);
-		}, context);
+		await dueNow();
 		await coordinating(world, world.owner, at, (ref, ctx) =>
 			until(withTicks(ref, "read")!.pulls, ({ rows }) => rows[0]?.state === "merged", within("it merged", ctx)),
 		);
 		await new Promise((done) => setTimeout(done, 1_000));
-		assert.equal((await notesOf(world, world.owner, at, () => true, "the note"))[0]!.resolved, false);
+		const isOpen = async () => (await notesOf(world, world.owner, at, () => true, "the note"))[0]!.resolved === false;
+		assert.equal(await isOpen(), true);
+		// Nor is it done with while nobody can tell.
+		await rename(shop.root, join(world.t.home, "away"));
+		await dueNow();
+		await new Promise((done) => setTimeout(done, 3_000));
+		assert.equal(await isOpen(), true);
 	});
 });
 
@@ -470,6 +493,23 @@ describe("the list of repositories", () => {
 			(rows) => rows.filter(({ session }) => session === thread).length > 0,
 			"its folders",
 		);
+		// Two clones of one project at GitHub are one, too: a branch of one name in both would be one pull request.
+		await git(shop.root, "remote", "set-url", "origin", "https://github.com/ann/store.git");
+		const again = join(world.t.home, "again");
+		await git(world.t.home, "clone", "-q", shop.origin, again);
+		await git(again, "remote", "set-url", "origin", "git@github.com:Ann/store.git");
+		await add(at, again);
+		const { thread: other } = await coordinatingAs(world, at, (ref, ctx) =>
+			ref.start({ title: "Twice", brief: "Do it.", model, repositories: ["store", "again"] }, ctx),
+		);
+		const those = await foldersOf(
+			world,
+			world.owner,
+			at,
+			(rows) => rows.some(({ session }) => session === other),
+			"its folder",
+		);
+		assert.equal(those.filter(({ session }) => session === other).length, 1);
 		assert.deepEqual(its.flatMap(({ session, repository }) => (session === thread ? [repository] : [])).toSorted(), [
 			"store",
 			"tea",

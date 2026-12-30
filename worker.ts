@@ -247,8 +247,12 @@ const added = (held: HeldCoordinator, objects: SessionObjects) =>
 
 /** Its list of the repositories threads may work in, by whose conversation it is. */
 const repositories = (held: HeldCoordinator, objects: SessionObjects) =>
-	listed("workspace_repositories", held, objects, async (read, _main, ctx) =>
-		repositoriesText(await until(read.repositories, () => true, ctx), roleOf(held, objects) === "coordinator"),
+	listed("workspace_repositories", held, objects, async (read, main, ctx) =>
+		repositoriesText(
+			await until(read.repositories, () => true, ctx),
+			(await workedIn(main, objects, ctx))?.machine,
+			roleOf(held, objects) === "coordinator",
+		),
 	);
 
 /**

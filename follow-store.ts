@@ -238,10 +238,8 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(settings, { coordinator, follows: on, since });
 					// Whoever switches it off sees to it, and on again it starts anew.
 					if (on) return null;
-					const anew = (told: Followed) => ({
-						...{ isStuck: false, looked: "", waits: null },
-						told: { ...told, tries: 0 },
-					});
+					const again = { isStuck: false, looked: "", waits: null };
+					const anew = (told: Followed) => ({ ...again, told: { ...told, tries: 0 } });
 					for await (const { id, told } of tx.rows(follows, ofCoordinator({ coordinator })))
 						tx.update(follows, { id }, anew(told));
 					const ofThen = query(FollowsThen).where((row) => eq(row.coordinator, coordinator));

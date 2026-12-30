@@ -620,8 +620,15 @@ describe("the app", () => {
 				const { coordinator } = tea;
 				const [id, asked, number] = [`f${at}`, epochNow(), 12 + at];
 				await store.ask({ id, coordinator, session, at: asked, opened: false }, ctx);
-				const pull = { number, url: `https://github.com/ann/tea/pull/${number}`, title: name, ...states[name] };
-				await store.answered({ id, asked, pull, commit: "", head: "", remote: "", next: NO_TIME }, ctx);
+				const NOWHERE = { commit: "", head: "", remote: "" };
+				const pull = {
+					number,
+					url: `https://github.com/ann/tea/pull/${number}`,
+					title: name,
+					...states[name],
+					...NOWHERE,
+				};
+				await store.answered({ id, asked, pull, next: NO_TIME }, ctx);
 				await store.later({ id, asked, next: NO_TIME, trouble: "signedOut" }, ctx);
 				if (at === 0) {
 					const told = {

@@ -22,7 +22,7 @@ import { MachineConnections, type MachineHost, type MachineKeep } from "@earendi
 import type { Bell } from "./bell.ts";
 import { isOver, isReady } from "./contract.ts";
 import { followsSet, followUp, type Open } from "./following.ts";
-import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs, type Run } from "./git.ts";
+import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs, type Run, repositoryOf } from "./git.ts";
 import { askFor, type Found, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
 import { NoticeStore } from "./notice-store.ts";
 import { notify } from "./notify.ts";
@@ -388,10 +388,9 @@ async function keptOf(
 	const one = open ?? found[0];
 	const next = nextOf(heads.length > 0, one?.pull, row, thread);
 	const { id, next: planned } = row;
-	const { name: head, remote } = one ?? { name: "", remote: "" };
-	const pull = one === undefined ? null : factsOf(one.pull);
-	const commit = one?.pull.commit ?? "";
-	const isMerged = await known.pulls.answered({ id, asked: planned, pull, commit, head, remote, next }, root);
+	const at = one && { commit: one.pull.commit, head: one.name, remote: one.remote };
+	const pull = one === undefined ? null : { ...factsOf(one.pull), ...at! };
+	const isMerged = await known.pulls.answered({ id, asked: planned, pull, next }, root);
 	// After that: of what is kept as over nobody is told.
 	if (one !== undefined) await tellReady(known, one.pull, asked, root);
 	return one === undefined ? [] : [{ ...asked, of: one, next, isMerged }];
@@ -451,6 +450,8 @@ async function hasMore(
 	const git = gitOn(at, root);
 	const last = { commit, remote, head, base: folder.base };
 	try {
+		// Gone, or not to be read now: its branches only seem to be none.
+		if ((await repositoryOf(git, folder.root)) === undefined) return true;
 		const { names, isOwn } = await branchesOf(git, folder);
 		const more = names.map(async (name) => (await isOwn(name, "", name)) && goesOn(git, folder.root, name, last));
 		return (await Promise.all(more)).includes(true);

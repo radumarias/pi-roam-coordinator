@@ -17,6 +17,7 @@ import {
 	useSheet,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
+import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
 import { LocationPicker } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useState } from "react";
 import styles from "./app.module.css";
@@ -85,7 +86,7 @@ export function RepositoriesPart({ workspace, repositories, configure }: Reposit
 			) : null}
 			{opened !== undefined && sheet.isOpen(WHOLE) ? (
 				<SheetFrame onClose={sheet.close} title={opened.name}>
-					<WholeRepository close={sheet.close} configure={configure} repository={opened} />
+					<WholeRepository close={sheet.close} configure={configure} repository={opened} workspace={workspace} />
 				</SheetFrame>
 			) : null}
 		</Part>
@@ -158,10 +159,12 @@ function NewRepository({
 
 /** One of the list: where it is, how threads work in it, and taking it off. */
 function WholeRepository({
+	workspace,
 	repository,
 	configure,
 	close,
 }: {
+	readonly workspace: WorkspaceId;
 	readonly repository: ProjectRepository;
 	readonly configure: Configure | undefined;
 	readonly close: () => void;
@@ -171,7 +174,12 @@ function WholeRepository({
 	const done = useCloseWhileShown(close);
 	const [base, setBase] = useState(repository.base);
 	const [setup, setSetup] = useState(repository.setup);
-	const { id, folder } = repository;
+	const { id, folder, machine } = repository;
+	const machines = useMachines(workspace);
+	const computer =
+		machines.kind === "ready" && machines.rows.length > 1
+			? machines.rows.find((one) => one.machine === machine)?.name
+			: undefined;
 	const isOff = configure === undefined || action.pending;
 	const change = async (act: (configure: Configure, ctx: Context) => Promise<unknown>) => {
 		if (configure === undefined) return;
@@ -179,6 +187,7 @@ function WholeRepository({
 	};
 	return (
 		<Stack align="stretch" gap="medium">
+			{computer === undefined ? null : <Text>{computer}</Text>}
 			<code className={styles.path}>{folder}</code>
 			<BaseField
 				data={{ "data-coordinator-repository-base": "" }}

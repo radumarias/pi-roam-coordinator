@@ -359,7 +359,18 @@ export async function repositoriesFor(
 		// Several places in one repository are one: it gets all of it. So are its working copies, which share its branches.
 		if (!sources.some(({ common }) => common === source.common)) sources.push(source);
 	}
-	return sources;
+	return sources.length < 2 ? sources : eachOnce(sources, ctx);
+}
+
+/** Of several clones of one project at GitHub the first alone: a branch of one name in both would be one pull request. */
+async function eachOnce(sources: readonly Source[], ctx: Root): Promise<readonly Source[]> {
+	const keys = await Promise.all(
+		sources.map(async ({ at, root }) => {
+			const found = await repositoryOfRemote(at, root, "", ctx);
+			return found === undefined ? root : [found.host, found.owner, found.name].join("/").toLowerCase();
+		}),
+	);
+	return sources.filter((_source, index) => keys.indexOf(keys[index]!) === index);
 }
 
 /**
@@ -502,6 +513,9 @@ export function shownWork(
 	return { base, prefix, setup, setupOff: setup !== "" && setupMachine === "", drafts, follows };
 }
 
+/** How long a thread goes on without a folder beside its own that couldn't be made, until that is tried again. */
+const AGAIN_MS = 60_000;
+
 /** How often a thread waiting for its folder looks. */
 const LOOK_MS = 250;
 
@@ -523,8 +537,9 @@ export async function ready(
 		const { id, state, why } = row;
 		const isThere = (one: StoredFolder) => one.state === "ready" || one.state === "kept";
 		const isOneLost = async () => {
-			// Those beside it are made ready with it. One it was told to go on without is tried again with that only.
-			const its = all.filter(({ beside, state }) => beside === "" || state !== "failed" || row.sent === 0);
+			// Those beside it are made ready with it. One it was told to go on without is tried again after a while.
+			const isLeft = ({ state, at }: StoredFolder) => state === "failed" && epochNow() < at + AGAIN_MS;
+			const its = row.sent === 0 ? all : all.filter((one) => !isLeft(one));
 			if (!its.every(isThere)) return true;
 			const at = await reached(keep(), row.place, row.machine, ctx);
 			// Deleted by hand, it is made again as one that is gone; that is refused for one with files in it.
@@ -889,7 +904,7 @@ async function besideReady(known: Known & Working, seeing: Seeing, first: Stored
 	const { work } = known;
 	const all = await allFoldersOf(work, first.session as SessionId, ctx);
 	const made = all.map(async (row) => {
-		const { id, beside, state } = row;
+		const { id, beside, state, why: before } = row;
 		if (beside !== first.id) return;
 		if (state !== "preparing") await work.move({ id, from: state, to: "preparing", why: "" }, ctx);
 		try {
@@ -898,9 +913,11 @@ async function besideReady(known: Known & Working, seeing: Seeing, first: Stored
 		} catch (error) {
 			ctx.abortSignal?.throwIfAborted();
 			const why = error instanceof Error ? error.message : String(error);
-			await work.move({ id, from: "preparing", to: "failed", why, at: epochNow() }, ctx);
-			if (first.sent === 0) throw new Error(`${calledIn(row)}: ${why}`);
-			await work.change({ id, news: besideNoneText(calledIn(row), why) }, ctx);
+			const isFirst = first.sent === 0;
+			// It is told once of what stays in the way.
+			const news = isFirst || why === before ? {} : { news: besideNoneText(calledIn(row), why) };
+			await work.move({ id, from: "preparing", to: "failed", why, at: epochNow(), ...news }, ctx);
+			if (isFirst) throw new Error(`${calledIn(row)}: ${why}`);
 		}
 	});
 	for (const one of await Promise.allSettled(made)) if (one.status === "rejected") throw one.reason;

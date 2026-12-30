@@ -36,18 +36,16 @@ import { coordinatorPlugin } from "./plugin.ts";
  * nothing), `isSettled` whether this one is merged and that was seen to, `settledAt` when its thread was done with then
  * (`NO_TIME`: it wasn't).
  */
+const Heard = { ...PullFacts, commit: str(), head: str(), remote: str() };
 const StoredPull = obj({
 	id: str(),
 	coordinator: CoordinatorId,
 	next: EpochMs,
 	session: SessionId,
-	commit: str(),
-	head: str(),
-	remote: str(),
 	trouble: str(),
 	isSettled: bool(),
 	settledAt: EpochMs,
-	...PullFacts,
+	...Heard,
 });
 
 /** A thread's pull request as stored (see `StoredPull`). */
@@ -83,17 +81,14 @@ export const PullStore = coordinatorPlugin.local("pulls", {
 			nul(),
 		),
 		/**
-		 * Keeps what GitHub said, of branch `head`, asked as planned for `asked`: a time planned meanwhile stays. `true` for
+		 * Keeps what GitHub said, asked as planned for `asked`: a time planned meanwhile stays. `true` for
 		 * one that was merged, until that is seen to (`settle`).
 		 */
 		answered: method(
 			obj({
 				id: str(),
 				asked: EpochMs,
-				pull: union([obj(PullFacts), nul()]),
-				commit: str(),
-				head: str(),
-				remote: str(),
+				pull: union([obj(Heard), nul()]),
 				next: EpochMs,
 			}),
 			bool(),
@@ -217,17 +212,16 @@ export function servePullStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(pulls, { ...row, coordinator, session, next: at, opened: opened || row.opened });
 					return null;
 				}, ctx),
-			answered: ({ id, asked, pull, commit, head, remote, next }, ctx) =>
+			answered: ({ id, asked, pull, next }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(pulls, { id });
 					if (row === undefined) return false;
 					const isNews = pull?.state === "merged" && row.settled !== pull.url;
-					const facts = pull === null ? NONE : { ...pull, commit, head, remote };
 					const seen = isNews && row.opened ? { settled: pull.url, settledAt: NO_TIME } : {};
 					tx.update(
 						pulls,
 						{ id },
-						{ ...facts, ...seen, trouble: "", opened: false, next: planned(row, asked, next) },
+						{ ...(pull ?? NONE), ...seen, trouble: "", opened: false, next: planned(row, asked, next) },
 					);
 					return isNews && !row.opened;
 				}, ctx),

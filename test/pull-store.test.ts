@@ -39,12 +39,13 @@ afterEach(async () => {
 });
 
 const at = (n: number) => epochOf(n);
-const pull = (state: Pull["state"], number = 12): Pull => ({
+const pull = (state: Pull["state"], number = 12) => ({
 	number,
 	url: `https://github.com/ann/tea/pull/${number}`,
 	title: "Green tea",
 	state,
 	failed: 0,
+	...{ commit: "c1", head: "green", remote: "origin" },
 });
 const ask = (id: string, when: number, session = T1, coordinator = COORDINATOR) =>
 	store.ask({ id, coordinator, session, at: at(when), opened: false }, context);
@@ -66,22 +67,13 @@ it("keeps what is to be asked, the first due first, and what was answered", asyn
 				id: "f1",
 				asked: at(10),
 				pull: pull("running"),
-				head: "green",
-				commit: "c1",
-				remote: "origin",
 				next: at(70),
 			},
 			context,
 		),
 		false,
 	);
-	assert.equal(
-		await store.answered(
-			{ id: "f2", asked: at(20), pull: null, head: "green", commit: "c1", remote: "origin", next: at(90) },
-			context,
-		),
-		false,
-	);
+	assert.equal(await store.answered({ id: "f2", asked: at(20), pull: null, next: at(90) }, context), false);
 	await close();
 	await open();
 	assert.deepEqual(await due(), [
@@ -106,9 +98,6 @@ it("says that one was merged until that was seen to", async () => {
 				id: "f1",
 				asked: at(asked),
 				pull: pull("merged", number),
-				head: "green",
-				commit: "c1",
-				remote: "origin",
 				next: at(next),
 			},
 			context,
@@ -138,9 +127,6 @@ it("takes a merge heard of right after its thread was opened again for no news",
 				id: "f1",
 				asked: at(asked),
 				pull: pull(state, number),
-				head: "green",
-				commit: "c1",
-				remote: "origin",
 				next: at(90),
 			},
 			context,
@@ -165,15 +151,9 @@ it("takes a merge heard of right after its thread was opened again for no news",
 
 it("asks again what was to be asked anew meanwhile, and later what got no answer, keeping what it knew", async () => {
 	await ask("f1", 10);
-	await store.answered(
-		{ id: "f1", asked: at(10), pull: pull("running"), head: "green", commit: "c1", remote: "origin", next: at(70) },
-		context,
-	);
+	await store.answered({ id: "f1", asked: at(10), pull: pull("running"), next: at(70) }, context);
 	await ask("f1", 40);
-	await store.answered(
-		{ id: "f1", asked: at(70), pull: pull("open"), head: "green", commit: "c1", remote: "origin", next: at(370) },
-		context,
-	);
+	await store.answered({ id: "f1", asked: at(70), pull: pull("open"), next: at(370) }, context);
 	assert.deepEqual(await due(), [["f1", 40]]);
 	await store.later({ id: "f1", asked: at(40), next: at(340), trouble: "" }, context);
 	assert.deepEqual([await due(), await shown()], [[["f1", 340]], [["f1", 12, "open"]]]);
@@ -183,9 +163,6 @@ it("asks again what was to be asked anew meanwhile, and later what got no answer
 				id: "gone",
 				asked: at(1),
 				pull: pull("merged"),
-				head: "green",
-				commit: "c1",
-				remote: "origin",
 				next: NO_TIME,
 			},
 			context,
@@ -221,9 +198,6 @@ it("shows the newest threads' first: a list cut off lacks the oldest", async () 
 				id: `f${at_}`,
 				asked: at(10),
 				pull: pull("open"),
-				head: "green",
-				commit: "c1",
-				remote: "origin",
 				next: at(70),
 			},
 			context,
@@ -245,10 +219,7 @@ it("knows what is in the way of whom, until something is heard or its thread goe
 	await later("f1", 10, 20, "missing");
 	await later("f2", 10, 20, "bob/tea: no");
 	assert.deepEqual(new Set((await trouble()).map(([id]) => id)), new Set(["f1", "f2"]));
-	await store.answered(
-		{ id: "f1", asked: at(20), pull: null, head: "", commit: "c1", remote: "", next: at(70) },
-		context,
-	);
+	await store.answered({ id: "f1", asked: at(20), pull: null, next: at(70) }, context);
 	assert.deepEqual(await trouble(), [["f2", "bob/tea: no"]]);
 	await ask("f2", 30, T2, OTHER);
 	assert.deepEqual([await trouble(), await trouble(OTHER)], [[], [["f2", "bob/tea: no"]]]);
@@ -265,9 +236,6 @@ it("says when its thread was done with the merged one, and nothing of one before
 				id: "f1",
 				asked: at(10),
 				pull: pull(state, number),
-				head: "green",
-				commit: "c1",
-				remote: "origin",
 				next: at(10),
 			},
 			context,

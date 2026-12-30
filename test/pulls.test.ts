@@ -6,11 +6,9 @@ import { access, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
-	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	epochNow,
 	epochOf,
-	type PiRoamPrincipal,
 	Request,
 	type SessionId,
 	until,
@@ -135,27 +133,29 @@ const dueNow = (branch: string) =>
 		await (await ctx.get(PullStore, {})).ask({ id, coordinator, session, at: epochNow(), opened: false }, ctx);
 	}, context);
 
+/** Up to when a thread's runs were heard of. */
+const heardAt = (coordinator: Tea["coordinator"], thread: SessionId) =>
+	world.t.host.root(async (ctx) => {
+		const { threads } = await ctx.get(CoordinatorStore, {});
+		return (await threads.of.page({ coordinator, sessions: [thread] }, 1, ctx)).items[0]!.touchedAt;
+	}, context);
+
 /**
  * Has the thread's person say `text`, and its pull requests asked about after that run: GitHub's next answer is then for
  * the next one alone.
  */
 async function toldOnce({ tea: { coordinator }, thread }: Awaited<ReturnType<typeof oneThread>>, text: string) {
-	const looked = <T>(look: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => world.t.host.root(look, context);
-	const heard = () =>
-		looked(async (ctx) => {
-			const { threads } = await ctx.get(CoordinatorStore, {});
-			return (await threads.of.page({ coordinator, sessions: [thread] }, 1, ctx)).items[0]!.touchedAt;
-		});
+	const heard = () => heardAt(coordinator, thread);
 	const before = await heard();
 	await say(world, thread, text);
 	await eventually(async () => (await heard()) > before, "its run heard of");
 	// That is asked for right after.
 	await new Promise((done) => setTimeout(done, 1_000));
 	const isDue = () =>
-		looked(async (ctx) => {
+		world.t.host.root(async (ctx) => {
 			const { items } = await (await ctx.get(PullStore, {})).pulls.due.page({}, 9, ctx);
 			return items.some(({ session, next }) => session === thread && next <= epochNow());
-		});
+		}, context);
 	await eventually(async () => !(await isDue()), "it asked about");
 }
 
@@ -294,11 +294,7 @@ describe("a thread's pull request", () => {
 		const one = await oneThread([WRITE], ["Opened.", "More."]);
 		const { tea, thread, folder } = one;
 		const { coordinator } = tea;
-		const heard = () =>
-			world.t.host.root(async (ctx) => {
-				const { threads } = await ctx.get(CoordinatorStore, {});
-				return (await threads.of.page({ coordinator, sessions: [thread] }, 1, ctx)).items[0]!.touchedAt;
-			}, context);
+		const heard = () => heardAt(coordinator, thread);
 		const first = await heard();
 		await seen(one, pullNode("open"), "open");
 		// It may show from what was asked after the first run.

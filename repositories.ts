@@ -41,13 +41,16 @@ export function addRepository(
 						await cloneTarget(clone, root, (await workPlace(own, root))?.location.machine);
 			const { machine } = wanted.kind === "folder" ? wanted.location : wanted;
 			await mustUse(acting.caller, own, machine, root);
-			let at: LocationChoice =
-				wanted.kind === "folder"
-					? { kind: "folder", location: await placedLocation(place, wanted.location, root) }
-					: wanted;
-			if (clone !== undefined) at = await cloned(place, clone.repository, at, root);
-			// Cast: only what is cloned begins without a folder.
-			const { folder } = await peoplesOwn((at as LocationChoice & { readonly kind: "folder" }).location, root);
+			const folderAt = async () => {
+				const at: LocationChoice =
+					wanted.kind === "folder"
+						? { kind: "folder", location: await placedLocation(place, wanted.location, root) }
+						: wanted;
+				if (clone !== undefined) return (await cloned(place, clone.repository, at, root)).location;
+				// Cast: only what is cloned begins without a folder.
+				return peoplesOwn((at as LocationChoice & { readonly kind: "folder" }).location, root);
+			};
+			const { folder } = await folderAt();
 			const host = await reached(acting.keep(), place, machine, root);
 			if (host === undefined) throw invalid("args", `coordinator: machine ${machine} can't be reached now`);
 			// Each is one line of what the agents are told.

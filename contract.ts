@@ -332,8 +332,11 @@ export const Written = obj({ as: oneOf("sent", "waits") });
 /** What `Letter` holds. */
 export const LetterFacts = { id: str(), project: str(), text: str() };
 
-/** A message that waits for people to let it go, whole: for the one the coordinator calls `project`. */
-export const Letter = obj(LetterFacts);
+/**
+ * A message that waits for people to let it go, whole: for the one the coordinator calls `project`; `isMaybeThere`: it
+ * went before, and nobody knows whether it arrived.
+ */
+export const Letter = obj({ ...LetterFacts, isMaybeThere: bool() });
 
 /** A message that waits for people to let it go (see `Letter`). */
 export type Letter = Static<typeof Letter>;

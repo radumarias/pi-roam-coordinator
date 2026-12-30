@@ -45,7 +45,7 @@ import { coordinatorPlugin } from "./plugin.ts";
 import { deniedText, letterText } from "./prompts.ts";
 import { authorNamed } from "./reports.ts";
 import { scoped } from "./scope.ts";
-import { isHome, namedAt, type Own, ownOf, placed } from "./standing.ts";
+import { coordinatorRow, isHome, namedAt, type Own, ownOf, placed } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, asCoordinator, asPerson } from "./threads.ts";
 import type { Turns } from "./turns.ts";
@@ -100,7 +100,11 @@ export function write(asked: Acting, { project, answers, message }: Write): Prom
 }
 
 /** Has people be told, each time anew, that a letter waits for them; it does, whether or not they are. */
-async function tellPeople({ coordinator, session }: Own, { id, project, text }: Letter, root: Root): Promise<void> {
+async function tellPeople(
+	{ coordinator, session }: Own,
+	{ id, project, text }: Pick<Letter, "id" | "project" | "text">,
+	root: Root,
+): Promise<void> {
 	try {
 		const news = {
 			event: "asks",
@@ -202,24 +206,36 @@ async function deliver(
 	const from = await nameOf(own.place, root);
 	const said = { text: letterText({ ...letter, from }), author: authorNamed(from) };
 	const requestId = `coordinator:${answers === undefined ? "letter" : "answer"}:${id}`;
-	await say(there.session, { ...said, requestId }, root);
+	await say(there.session, { ...said, requestId }, () => mustHear(there, root), root);
 }
 
 /** What a session hears, once for one `requestId`. */
 type Heard = { readonly text: string; readonly author: ReturnType<typeof authorNamed>; readonly requestId: string };
 
-/** Has `session` hear something once its run has ended; refused where it takes too long, though it may hear it still. */
-async function say(session: SessionId, said: Heard, root: Root): Promise<void> {
-	const control = await root.get(SessionControl, { session });
+/**
+ * Has `session` hear something once its run has ended, `mayHear` looked at once it is up, as that may take a while;
+ * refused where it takes too long, though it may hear it still.
+ */
+async function say(session: SessionId, said: Heard, mayHear: () => Promise<void>, root: Root): Promise<void> {
 	const over = new AbortController();
 	const ctx = withAbortSignal(over.signal, root);
 	const late = sleep(ARRIVES_MS, ctx).then(() => {
-		throw invalid("args", "coordinator: the one there didn't take it: its session doesn't start", {
+		const why =
+			"coordinator: the session there takes too long to start. This may still arrive: nothing else in its place";
+		throw invalid("args", why, {
 			message: messages.message("letterLate"),
 		});
 	});
+	const arrives = async () => {
+		const control = await root.get(SessionControl, { session });
+		// Its worker is up once it answered: from here to the send nothing waits.
+		await control.answer({}, ctx);
+		await mayHear();
+		ctx.abortSignal?.throwIfAborted();
+		await control.send({ ...said, whenBusy: "followUp" }, ctx);
+	};
 	try {
-		await Promise.race([control.send({ ...said, whenBusy: "followUp" }, ctx), late]);
+		await Promise.race([arrives(), late]);
 	} finally {
 		// What still waits ends.
 		late.catch(() => undefined);
@@ -227,14 +243,9 @@ async function say(session: SessionId, said: Heard, root: Root): Promise<void> {
 	}
 }
 
-/**
- * Has a letter arrive at the coordinator in `there`; it waits for people where that fails, as one that may be there. Known
- * before it goes, as the server may end between.
- */
+/** Has a letter, kept as one that goes there, arrive at the coordinator in `there`; it waits for people where that fails. */
 async function send(own: Own, there: Own, { id, text }: Pick<Letter, "id" | "text">, root: Root): Promise<void> {
 	const letters = await root.get(LetterStore, {});
-	await mustHear(there, root);
-	await letters.goes({ id, to: there.coordinator }, root);
 	try {
 		await deliver(own, there, { id, text }, root);
 	} catch (error) {
@@ -258,9 +269,8 @@ export function serveLetters(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 					if (letter === null || letter.to === "" || letter.text === "") return;
 					const { coordinator } = letter;
 					// Written while its project was being deleted.
-					const isGone = (await store.coordinators.one.page({ coordinator }, 1, root)).items.length === 0;
-					if (isGone) return void (await letters.drop({ coordinator, id }, root));
-					const own = await ownOf({ store, turns, coordinator }, root);
+					const own = await coordinatorRow({ store, coordinator }, root);
+					if (own === undefined) return void (await letters.drop({ coordinator, id }, root));
 					try {
 						// Cast: any text finds one or none.
 						const there = await ownOf({ store, turns, coordinator: letter.to as CoordinatorId }, root);
@@ -292,7 +302,7 @@ export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place
 				message: messages.message("adviceGone"),
 			});
 		if (to === "deny") {
-			await letters.drop({ coordinator, id }, root);
+			await letters.turnedDown({ id }, root);
 			return tellDenied(own, letter, letter.tried !== "", root);
 		}
 		if (place === undefined) throw invalid("args", "coordinator: say to which project it goes");
@@ -302,6 +312,10 @@ export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place
 		// Refused for an agent before.
 		if (there === undefined || caller.kind !== "person" || !(await may(caller.person, "mark", there, root)))
 			throw forbidden("coordinator: you can't write there", { message: messages.message("letterNoPlace") });
+		if (letter.tried !== "" && letter.tried !== there.coordinator)
+			throw invalid("args", "coordinator: it may have arrived elsewhere: let it go there again, or deny it", {
+				message: messages.message("letterElsewhere"),
+			});
 		// What was picked is what people saw: by now it may be called as another that is meant.
 		const called = await nameOf(place, root);
 		if (name !== undefined && inOneLine(name) !== called)
@@ -316,6 +330,9 @@ export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place
 					message: messages.message("linksFull", LINKS_MAX),
 				});
 		}
+		await mustHear(there, root);
+		// Known before it goes, as the server may end between.
+		await letters.goes({ id, to: there.coordinator }, root);
 		await send(own, there, letter, root);
 		if (to === "always")
 			await letters.link({ coordinator, to: there.coordinator, name: called, by: caller.person }, root);
@@ -326,18 +343,23 @@ export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place
 }
 
 /** Has the coordinator in `own` hear that people turned down a letter, one that `isMaybeThere`. That is decided, whether or not it hears it. */
-async function tellDenied(own: Own, { id, project, text }: Letter, isMaybeThere: boolean, root: Root): Promise<void> {
+async function tellDenied(
+	own: Own,
+	{ id, project, text }: Pick<Letter, "id" | "project" | "text">,
+	isMaybeThere: boolean,
+	root: Root,
+): Promise<void> {
 	try {
 		if (!(await isHome(own, root))) return;
 		const said = { text: deniedText(project, lineOf(text), isMaybeThere), author: authorNamed("Coordinator") };
-		await say(own.session, { ...said, requestId: `coordinator:denied:${id}` }, root);
+		await say(own.session, { ...said, requestId: `coordinator:denied:${id}` }, async () => undefined, root);
 	} catch (error) {
 		root.abortSignal?.throwIfAborted();
 		reportError("coordinator: telling that a message was turned down", error, root);
 	}
 }
 
-/** The Coordinator that lives at `workspace` itself (`here`), or the nearest one there or above (`""`); `undefined`: none. */
+/** The Coordinator that lives at `workspace` itself (`here`), or the nearest one there or above (`""`); `undefined`: none, or switched off there. */
 async function coordinatorOf(
 	workspace: WorkspaceId,
 	from: "here" | "",
@@ -345,7 +367,7 @@ async function coordinatorOf(
 ): Promise<CoordinatorId | undefined> {
 	try {
 		const { list } = await root.get(ThingsList, { workspace, kind: CoordinatorKind.name, from });
-		const row = (await until(list, () => true, root)).rows.at(-1);
+		const row = (await until(list, () => true, root)).rows.findLast(({ hidden }) => !hidden);
 		return row && idOf(CoordinatorKind, row);
 	} catch (error) {
 		// Archived, or gone.

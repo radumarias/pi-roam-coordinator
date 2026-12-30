@@ -46,8 +46,8 @@ it("keeps what waits in the order it was written, until it is sent or dropped, a
 	await first.close();
 	const { store, close, waiting } = await opened();
 	assert.deepEqual(await waiting(), [
-		{ id: one, project: "Shop", text: "One" },
-		{ id: two, project: "Shop", text: "Two" },
+		{ id: one, project: "Shop", text: "One", isMaybeThere: false },
+		{ id: two, project: "Shop", text: "Two", isMaybeThere: false },
 	]);
 	assert.equal((await store.one({ id: gone }, context))?.to, shop);
 	await store.goes({ id: one, to: shop }, context);
@@ -69,12 +69,29 @@ it("keeps what one says until it arrived, and where it went", async () => {
 	// It couldn't go: it waits as before.
 	await store.waits({ id }, context);
 	assert.equal((await store.one({ id }, context))?.tried, shop);
-	assert.deepEqual(await waiting(), [{ id, project: "Shop", text: "# One\nmore" }]);
+	assert.deepEqual(await waiting(), [{ id, project: "Shop", text: "# One\nmore", isMaybeThere: true }]);
 	await store.goes({ id, to: shop }, context);
 	await store.arrived({ id }, context);
 	assert.deepEqual(await store.onTheirWay({}, context), []);
 	assert.deepEqual(await store.one({ id }, context), { ...kept, text: "" });
 	assert.equal(await store.one({ id: "none" }, context), null);
+	// Turned down after a try, it may be answered still, but waits no more.
+	const two = (await put("Two"))!;
+	await store.goes({ id: two, to: shop }, context);
+	await store.waits({ id: two }, context);
+	await store.turnedDown({ id: two }, context);
+	assert.deepEqual(await waiting(), []);
+	assert.deepEqual(await store.onTheirWay({}, context), []);
+	assert.equal((await store.one({ id: two }, context))?.tried, shop);
+	// Never tried, nothing is left of it; nor is a project that is gone in the way.
+	const three = (await put("Three"))!;
+	await store.turnedDown({ id: three }, context);
+	assert.equal(await store.one({ id: three }, context), null);
+	const four = (await put("Four"))!;
+	await store.goes({ id: four, to: shop }, context);
+	await store.waits({ id: four }, context);
+	await store.clear({ coordinator: shop }, context);
+	assert.equal((await waiting())[0]?.isMaybeThere, false);
 	await close();
 });
 

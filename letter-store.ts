@@ -68,6 +68,8 @@ export const LetterStore = coordinatorPlugin.local("letters", {
 		waits: method(One, nul()),
 		/** One is there: its text is no longer kept. */
 		arrived: method(One, nul()),
+		/** One waits no more; kept where it may have arrived, as it may be answered. */
+		turnedDown: method(One, nul()),
 		/** Drops one; `false` where it is gone. */
 		drop: method(obj({ coordinator: CoordinatorId, id: str() }), bool()),
 		/** To whom a Coordinator's may write by itself. */
@@ -139,7 +141,11 @@ export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
 				return null;
 			}, ctx);
 		return {
-			letters: self.queries(letters, { map: ({ id, project, text }) => ({ id, project, text }) }, { waiting }),
+			letters: self.queries(
+				letters,
+				{ map: ({ id, project, text, tried }) => ({ id, project, text, isMaybeThere: tried !== "" }) },
+				{ waiting },
+			),
 			one: async (key, ctx) => {
 				const row = await letters.get(key, ctx);
 				return row === undefined ? null : keptOf(row);
@@ -169,6 +175,13 @@ export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
 			goes: ({ id, to }, ctx) => change(id, { to, tried: to, at: epochNow() }, ctx),
 			waits: ({ id }, ctx) => change(id, { to: "" }, ctx),
 			arrived: ({ id }, ctx) => change(id, { text: "" }, ctx),
+			turnedDown: ({ id }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(letters, { id });
+					if (row?.tried === "") tx.delete(letters, { id });
+					else if (row !== undefined) tx.update(letters, { id }, { to: row.tried, text: "" });
+					return null;
+				}, ctx),
 			drop: ({ coordinator, id }, ctx) =>
 				self.tx(async (tx) => {
 					if ((await tx.get(letters, { id }))?.coordinator !== coordinator) return false;
@@ -196,6 +209,7 @@ export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					tx.deleteWhere(letters, (row) => eq(row.coordinator, coordinator));
 					tx.deleteWhere(letters, (row) => eq(row.to, coordinator));
+					tx.updateWhere(letters, (row) => eq(row.tried, coordinator), { tried: "" });
 					tx.deleteWhere(links, (row) => eq(row.coordinator, coordinator));
 					tx.deleteWhere(links, (row) => eq(row.to, coordinator));
 					return null;

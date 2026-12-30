@@ -31,14 +31,11 @@ export type News = {
 	readonly requests?: readonly string[];
 };
 
-/** The id a notice is kept by. */
-const idOf = (event: AlertEvent, key: string) => `${event}:${key}`;
-
 /** The key of news that letter `id` waits for people (`letters.ts`), another each time. */
 export const letterKey = (id: string): string => `${id}:${epochNow()}`;
 
 /** The letter that the notice `id` is about, one with such a key. */
-export const letterOf = (id: string): string => id.slice(idOf("asks", "").length).split(":")[0]!;
+export const letterOf = (id: string): string => id.split(":")[1]!;
 
 /** Has people be told of `news`, once, where they want to be; `false` where not everyone may see its session now. */
 export async function notify(coordinator: CoordinatorId, news: News, root: Root): Promise<boolean> {
@@ -46,7 +43,7 @@ export async function notify(coordinator: CoordinatorId, news: News, root: Root)
 	const at = await placed(session, root);
 	if (at === undefined || at.private) return false;
 	const notice = {
-		id: idOf(event, key),
+		id: `${event}:${key}`,
 		event,
 		session,
 		name: at.name,

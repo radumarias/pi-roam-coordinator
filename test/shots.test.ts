@@ -925,6 +925,8 @@ describe("the app", () => {
 		await b.wait(`document.querySelector("[data-coordinator-letter-text]") !== null`);
 		await change("waits");
 		await left(1);
+		await b.wait(`document.querySelector("[data-coordinator-letter-tried]") !== null`);
+		await shot(b, "105-letter-tried");
 		await b.click("[data-coordinator-letter-to] button");
 		await b.wait(`document.querySelector('[data-pick-option="${inner}"]').textContent === "Office (Shop)"`);
 		await b.wait(

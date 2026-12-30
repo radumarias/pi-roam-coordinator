@@ -223,11 +223,16 @@ describe("what a coordinator writes to another project", () => {
 		world = { ...world, t: await world.t.restart(context) };
 		const id = await heardIn(shop, "Cut off");
 		// What can't arrive waits for people again, who are told.
-		assert.deepEqual(await lettersOf(tea, 2), [two, three]);
+		assert.deepEqual(
+			await lettersOf(tea, 2),
+			[two, three].map((one) => ({ ...one, isMaybeThere: true })),
+		);
 		await asksOf(5);
 		// It may have before: then it is answered all the same.
 		assert.deepEqual(await write(bar, { answers: three!.id, message: "It was." }), { as: "sent" });
 		await saidIn(world, tea.session, (all) => all.includes("It was."), "the answer");
+		// Nor does it go to another, too, as both would answer.
+		await assert.rejects(decide(tea, two!, "once", shop.place), /may have arrived/);
 		await decide(tea, two!, "deny");
 		await saidIn(world, tea.session, (all) => all.includes("may have arrived"), "that nobody knows");
 		await lettersOf(tea, 0);
@@ -356,6 +361,15 @@ describe("Roam's own messages between agents", () => {
 		const isElsewhere = (session: SessionId) =>
 			reportingAs(world, tea, tea.session, (ref, ctx) => ref.isElsewhere({ session }, ctx));
 		assert.deepEqual(await Promise.all([thread!, loose, shop.session].map(isElsewhere)), [false, false, true]);
+		// Nor is one where the coordinator above is switched off.
+		const off = await makePlace(world, shop.place, Project.name, "Shed", { folder: world.t.home });
+		const there = await newSession(world, off, "Quiet");
+		assert.equal(await isElsewhere(there), true);
+		await as(world, world.owner, async (ctx) => {
+			const place = withTicks(await ctx.get(Workspace, { workspace: off }), "hide")!;
+			await place.hideThing({ thing: shop.coordinator, shown: false }, ctx);
+		});
+		assert.equal(await isElsewhere(there), false);
 
 		// Nor do sessions deeper within the project get past people, or lose each other.
 		const deeper = await makePlace(world, tea.place, Project.name, "Kitchen", { folder: world.t.home });

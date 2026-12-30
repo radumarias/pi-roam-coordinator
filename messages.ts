@@ -247,6 +247,8 @@ export const messages = coordinatorPlugin.messages({
 		letterTo: (project: string) => `To "${project}"`,
 		letterUse:
 			"The coordinator would send this to another project's coordinator, which may answer once. Who is in that project can read it there.",
+		letterTried: "It was sent before, and nobody knows whether it arrived. Allowed again, it arrives once.",
+		letterElsewhere: "It may have arrived in the project it was sent to: send it there again, or deny it.",
 		letterPick: "Send to",
 		letterPickNone: "Pick a project",
 		letterOnce: "Allow once",
@@ -599,6 +601,10 @@ export const messages = coordinatorPlugin.messages({
 		letterTo: (project: string) => `An „${project}“`,
 		letterUse:
 			"Das würde der Koordinator dem Koordinator eines anderen Projekts schicken, der einmal antworten darf. Wer in dem Projekt ist, kann es dort lesen.",
+		letterTried:
+			"Sie wurde schon geschickt, und niemand weiß, ob sie ankam. Noch einmal erlaubt, kommt sie einmal an.",
+		letterElsewhere:
+			"Sie ist vielleicht in dem Projekt angekommen, an das sie ging: Schicke sie wieder dorthin oder lehne sie ab.",
 		letterPick: "Senden an",
 		letterPickNone: "Projekt wählen",
 		letterOnce: "Einmal erlauben",

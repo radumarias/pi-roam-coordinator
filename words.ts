@@ -9,8 +9,9 @@ import { toolName } from "./tool-names.ts";
 /** `text`, such as a name or what something is for, in one line. */
 export const inOneLine = (text: string) => text.trim().replace(/\s+/g, " ");
 
-/** Emoji, each whole: some hold signs that anywhere else nobody sees. */
-const EMOJI = /\p{RGI_Emoji}/gv;
+/** Emoji, each whole, and the signs in those written in a shorter way: anywhere else nobody sees such signs. */
+const EMOJI =
+	/\p{RGI_Emoji}|(?<=\p{Extended_Pictographic})\ufe0f|(?<=\p{Extended_Pictographic}|\ufe0f)\u200d(?=\p{Extended_Pictographic})/gv;
 
 /** A letter of a script whose words are written with joiners between letters, such as Persian or Hindi. */
 const JOINED = [

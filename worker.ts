@@ -113,9 +113,10 @@ export default defineFacet((host, self) => {
 		const held = things.at(-1);
 		if (held === undefined) return {};
 		// Sessions deeper within the project are no threads, but the project's.
-		if (held.depth !== 1) return { hooks: [staying(held, objects)] };
-		const before = [writing(held), staying(held, objects), readying(held, objects, folder)];
-		return partOf(held, objects, asked, before, ending(held, objects, questions, turns, folder));
+		const before = [writing(held), readying(held, objects, folder)];
+		const part =
+			held.depth === 1 ? partOf(held, objects, asked, before, ending(held, objects, questions, turns, folder)) : {};
+		return { ...part, hooks: [...(part.hooks ?? []), staying(held, objects)] };
 	});
 });
 
@@ -140,8 +141,8 @@ function partOf(
 	ending: Hook,
 ): HarnessPart {
 	const read = withTicks(held.ref, "read");
-	// Not read yet, or taken away: nothing until the grant gives it, but what keeps it within the project.
-	if (read === undefined) return { hooks: [staying(held, objects)] };
+	// Not read yet, or taken away: nothing until the grant gives it.
+	if (read === undefined) return {};
 	const { session, explores } = read;
 	const role = roleOf(held, objects);
 	// The role follows whose session is the coordinator's, known once it is made, and whether this one is Private.
@@ -170,7 +171,7 @@ function partOf(
 					remembered(held, objects),
 					projects(held, objects),
 				],
-				hooks: [asked, handingOn(objects), staying(held, objects), ending],
+				hooks: [asked, handingOn(objects), ending],
 			};
 		case "thread":
 			return {

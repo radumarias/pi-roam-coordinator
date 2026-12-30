@@ -38,12 +38,21 @@ export type Known = {
 /** A Coordinator's row, its session `""` while that is being made. */
 export type Own = Omit<StoredCoordinator, "session"> & { readonly session: SessionId };
 
-/** The row of `known`. */
-export async function ownOf({ store, coordinator }: Known, root: Ctx<PiRoamPrincipal>): Promise<Own> {
+/** The row of a Coordinator; none once it was deleted. */
+export async function coordinatorRow(
+	{ store, coordinator }: Pick<Known, "store" | "coordinator">,
+	root: Ctx<PiRoamPrincipal>,
+) {
 	const row = (await store.coordinators.one.page({ coordinator }, 1, root)).items[0];
-	if (row === undefined) throw invalid("args", `coordinator: no coordinator ${coordinator}`);
 	// Cast: a session's id, or `""`, which no session has.
-	return { ...row, session: row.session as SessionId };
+	return row && ({ ...row, session: row.session as SessionId } satisfies Own);
+}
+
+/** The row of `known`, which is there. */
+export async function ownOf(known: Known, root: Ctx<PiRoamPrincipal>): Promise<Own> {
+	const row = await coordinatorRow(known, root);
+	if (row === undefined) throw invalid("args", `coordinator: no coordinator ${known.coordinator}`);
+	return row;
 }
 
 /** Where a workspace is, its name and whether it is Private; `undefined` when it is archived or gone. */

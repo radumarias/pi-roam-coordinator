@@ -41,6 +41,8 @@ export function LetterList({ workspace, letters, configure }: LetterListProps) {
 	// The one opened last: its sheet stays when someone else decides on it.
 	const [opened, setOpened] = useState<Letter>();
 	const isOpen = opened !== undefined && sheet.isOpen(WHOLE);
+	// As it is now: it may have been tried since.
+	const now = letters.find(({ id }) => id === opened?.id);
 	if (letters.length === 0 && !isOpen) return null;
 	return (
 		<section className={styles.group} data-coordinator-letters="">
@@ -65,9 +67,9 @@ export function LetterList({ workspace, letters, configure }: LetterListProps) {
 					<Whole
 						close={sheet.close}
 						configure={configure}
-						isThere={letters.some(({ id }) => id === opened.id)}
+						isThere={now !== undefined}
 						key={opened.id}
-						letter={opened}
+						letter={now ?? opened}
 						workspace={workspace}
 					/>
 				</SheetFrame>
@@ -106,7 +108,7 @@ function Whole({
 /** Where it goes, found by its name where one project alone is called so, and whether it does. */
 function Decision({
 	workspace,
-	letter: { id, project },
+	letter: { id, project, isMaybeThere },
 	isThere,
 	configure,
 	close,
@@ -144,6 +146,7 @@ function Decision({
 	return (
 		<>
 			<Text>{t("letterUse")}</Text>
+			{isMaybeThere ? <Text data-coordinator-letter-tried="">{t("letterTried")}</Text> : null}
 			<RowList>
 				<PickRow
 					data={{ "data-coordinator-letter-to": "" }}

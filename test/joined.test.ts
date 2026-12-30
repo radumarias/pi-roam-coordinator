@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
+import { callAnswer } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace } from "../contract.ts";
 import { sweep } from "../reports.ts";
 import { Turns } from "../turns.ts";
@@ -22,7 +23,9 @@ import {
 	say,
 	script,
 	setPrivate,
+	steering,
 	type Tea,
+	TOOLS,
 	type World,
 	worldOf,
 } from "./world.ts";
@@ -131,6 +134,38 @@ describe("a session with work of before", () => {
 		await notesOf(world, world.owner, tea, ([note]) => note?.asking === true, "it asking");
 	});
 
+	it("is reported with the outcome when a person answers its question right away", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const ask = "return await tools.pi__things__workspace__ask({ question: 'Oak?', choices: ['Yes', 'No'] });";
+		const session = await worked(world.pi, script(ask), "I asked.", "Oak it is.");
+		await answered(session, "I asked.");
+		await movedTo(tea, session);
+		await say(world, session, "Yes, oak");
+		const chat = await chatOf(tea, (text) => text.includes("assistant: Heard."), "the outcome");
+		assert.match(chat, /is new here[\s\S]*finished a run[\s\S]*Oak it is\./);
+	});
+
+	it("is reported also where its first run here notes where it stands, or is stopped", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const wait = callAnswer("bash", { command: "sleep 60" });
+		const noting = script(`return await ${TOOLS}note({ line: "Halfway" });`);
+		const noted = await worked(world.pi, "Three shops.", noting, "Prices are in.");
+		await answered(noted, "Three shops.");
+		await movedTo(tea, noted);
+		await say(world, noted, "Add prices");
+		await chatOf(tea, (text) => isNew(text) === 1, "the first report");
+
+		const stopped = await worked(world.pi, "Four shops.", wait);
+		await answered(stopped, "Four shops.");
+		await movedTo(tea, stopped);
+		await say(world, stopped, "Wait");
+		await saidIn(world, stopped, (text) => text.includes("sleep 60"), "it at work");
+		await steering(world, world.owner, stopped, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
+		await chatOf(tea, (text) => isNew(text) === 2, "the other's");
+		const lines = (notes: readonly { readonly line: string }[]) => notes.some(({ line }) => line === "Four shops.");
+		await notesOf(world, world.owner, tea, lines, "its line");
+	});
+
 	it("is told of only once it is shared, when it was Private", async () => {
 		const tea = await coordinatorAnswering(world, ["Heard."]);
 		const session = await worked(world.pi, "Three shops.");
@@ -155,5 +190,17 @@ describe("a session without any", () => {
 		await notesOf(world, world.owner, tea, ([note]) => note?.line === "Three shops.", "its line");
 		await swept();
 		assert.equal(await chatOf(tea), "");
+	});
+
+	it("isn't new to a coordinator that tells it something as it works", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const session = await worked(tea.place, callAnswer("bash", { command: "sleep 3" }), "Three shops.", "Four.");
+		await saidIn(world, session, (text) => text.includes("sleep 3"), "it at work");
+		await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.tell({ thread: session, message: "Only tea", steer: true }, ctx),
+		);
+		const chat = await chatOf(tea, (text) => text.includes("assistant: Heard."), "its report");
+		await swept();
+		assert.equal(isNew(chat) + isNew(await chatOf(tea)), 0);
 	});
 });

@@ -5,13 +5,13 @@ import { arr, nul, obj, type Static, union } from "@earendil-works/pi-roam/v1";
 import { inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/worker";
 import { ThreadMessage } from "./contract.ts";
-import { raisedIn, type Source, spokenIn } from "./history.ts";
+import { raisedIn, type Source, settledBy, spokenIn } from "./history.ts";
 import { Question } from "./run.ts";
 import { cut } from "./words.ts";
 
 /**
  * What was done in a session: the message it `began` with, those people wrote since (`asked`, the newest `ASKED_MAX`, the
- * oldest first), its newest `answer`, and the questions it asked people lately (`asks`), however they stand by now.
+ * oldest first), its newest `answer`, and the questions it asked people lately that nobody had settled then (`asks`).
  */
 export const Past = obj({
 	began: union([ThreadMessage, nul()]),
@@ -42,13 +42,15 @@ export async function readPast(history: History, until = Number.MAX_SAFE_INTEGER
 	if (began === null) return { began, asked: [], answer: null, asks: [] };
 	const asked: ThreadMessage[] = [];
 	const asks: Question[] = [];
+	const settled = new Set<string | undefined>();
 	let answer: ThreadMessage | null = null;
 	let last = until - 1;
 	for (let left = LOOKED_MAX; left > 0 && (asked.length < ASKED_MAX || answer === null); left -= PAGE) {
 		const entries = await history.back(last, PAGE);
 		for (const entry of entries) {
+			settled.add(settledBy(entry));
 			const ask = await raisedIn(entry, history);
-			if (ask !== undefined) asks.push(ask);
+			if (ask !== undefined && !settled.has(ask.request)) asks.push(ask);
 			else if (isAnswer(entry)) answer ??= await messageIn(entry, history);
 			else if (entry.id > began.entry && asked.length < ASKED_MAX && inputAuthor(entry)?.kind === "person") {
 				const message = await messageIn(entry, history);
@@ -76,10 +78,10 @@ async function beginningOf(history: History, until: number): Promise<ThreadMessa
 	return null;
 }
 
-/** Whether `entry` is what the agent ended a run with: words, and nothing it called. */
+/** Whether `entry` is what the agent ended a run with: words that weren't cut off, and nothing it called. */
 function isAnswer({ model }: EntryRecord): boolean {
 	const message = model?.[0];
-	if (message?.role !== "assistant" || message.content.some(({ type }) => type === "toolCall")) return false;
+	if (message?.role !== "assistant" || message.stopReason !== "stop") return false;
 	return message.content.some((part) => part.type === "text" && part.text.trim() !== "");
 }
 

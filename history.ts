@@ -66,6 +66,11 @@ export async function raisedIn(entry: EntryRecord, source: Source): Promise<Ques
 	return { request: requestIn(entry).request, text, cut };
 }
 
+/** The question whose end `entry` is; `undefined` for any other entry. */
+export function settledBy(entry: EntryRecord): string | undefined {
+	return entry.kind === SETTLED ? requestIn(entry).request : undefined;
+}
+
 const UNKNOWN_WORDS = { text: "", cut: true };
 
 /** What an entry of a question's holds, raised or settled. */

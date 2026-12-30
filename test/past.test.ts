@@ -13,7 +13,9 @@ const by = (kind: "person" | "plugin", name: string, text: string): Entry => ({
 	model: [{ role: "user", content: text, timestamp: 1 }],
 });
 const mario = (text: string) => by("person", "Mario", text);
-const says = (text: string, ...calls: readonly string[]): Entry => ({
+const says = (text: string, ...calls: readonly string[]) =>
+	ended(calls.length > 0 ? "toolUse" : "stop", text, ...calls);
+const ended = (stopReason: string, text: string, ...calls: readonly string[]): Entry => ({
 	kind: "pi.assistant",
 	model: [
 		{
@@ -22,11 +24,13 @@ const says = (text: string, ...calls: readonly string[]): Entry => ({
 				{ type: "text", text },
 				...calls.map((name) => ({ type: "toolCall", id: name, name, arguments: {} })),
 			],
+			stopReason,
 			timestamp: 2,
 		},
 	],
 });
 const raised = (request: string): Entry => ({ kind: "pi.things.request", data: { request } });
+const settled = (request: string): Entry => ({ kind: "pi.things.reply", data: { request, status: "resolved" } });
 
 /** The conversation of `all`, its entries numbered from 1 on. */
 function history(...all: readonly Entry[]): History {
@@ -86,8 +90,15 @@ describe("what was done before", () => {
 		assert.equal(answer?.text, "Done 299.");
 	});
 
-	it("knows the questions it asked, whether they were answered or not", async () => {
-		const { asks } = await readPast(history(mario("Clean up"), raised("r1"), says("Asked.")));
-		assert.deepEqual(asks, [{ request: "r1", text: "", cut: true }]);
+	it("takes no words that were cut off for an answer", async () => {
+		const all = history(mario("One"), says("First."), mario("Two"), ended("aborted", "I will now"));
+		assert.equal((await readPast(all)).answer?.text, "First.");
+	});
+
+	it("knows the questions it asked that nobody answered yet", async () => {
+		const all = [mario("Clean up"), raised("r1"), says("Asked."), settled("r1"), raised("r2")];
+		const asked = async (until?: number) => (await readPast(history(...all), until)).asks;
+		assert.deepEqual(await asked(), [{ request: "r2", text: "", cut: true }]);
+		assert.deepEqual(await asked(4), [{ request: "r1", text: "", cut: true }]);
 	});
 });

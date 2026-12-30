@@ -122,13 +122,11 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 	for (const one of live) {
 		const row = rows.get(one.session);
 		if (row?.here === false) await store.setThread({ coordinator, session: one.session, here: true }, root);
-		if (row === undefined || isNew(row)) {
-			// Never heard of: this, or its run's end, makes it known. (`look` lists it.)
-			if (!isBusy(one) && unseen(one.touchedAt, NO_TIME, looks)) await keepFirst(known, one, root);
-			continue;
-		}
 		if (isBusy(one)) await refreshed(one, looks, root);
-		else if (unseen(one.touchedAt, row.touchedAt, looks)) await missed(known, one, looks, root);
+		else if (!unseen(one.touchedAt, row?.touchedAt ?? NO_TIME, looks)) continue;
+		// `line`: known to a version that didn't note what it saw.
+		else if (row === undefined || (isNew(row) && row.line === "")) await keepFirst(known, one, root);
+		else await missed(known, one, looks, root);
 	}
 	await markAbsent(known, own, new Set(sessions), root);
 	await deliver(known, root);
@@ -345,11 +343,9 @@ async function told(
 		said = "";
 	}
 	// Named the same way. A run told of without its first entry is of a worker of before.
-	const { before, first: until } = run;
-	const isLater = isNew(row) && before !== NO_TIME && until !== undefined;
-	const first = isLater
-		? await firstReport(coordinator, session, { run: run.run - 1, at: before, until }, root)
-		: undefined;
+	const isLater = isNew(row) && run.before !== NO_TIME && run.first !== undefined;
+	const named = { run: run.run - 1, at: run.before, until: run.first };
+	const first = isLater ? await firstReport(coordinator, session, named, root) : undefined;
 	reports.push(...(first?.reports ?? []));
 	// A run going on with a failed one begins with what was told of that.
 	const lately = run.said.filter(({ entry }) => entry > taken);
@@ -365,11 +361,13 @@ async function told(
 		questions,
 		asking: (await openOf(questions, root)).length > 0,
 	};
-	if (run.outcome === "stopped" || !run.news) return { ...seen, said, reports };
-	const line = lineOf(run.text) || row?.line || first?.line || "";
+	const before = row?.line || first?.line || "";
+	if (run.outcome === "stopped" || !run.news) return { ...seen, line: before, said, reports };
+	const line = lineOf(run.text) || before;
 	// Work, or a person's words in a thread that waited for an answer: they answer it, with or without its card. One that
 	// ends with a question waits for a person, in their list; the coordinator hears of it with the answer.
-	const worth = run.work || (row?.asking === true && run.said.some(({ kind }) => kind === "wrote"));
+	const asked = row?.asking === true || (first?.questions.length ?? 0) > 0;
+	const worth = run.work || (asked && run.said.some(({ kind }) => kind === "wrote"));
 	const outcomes = await Promise.all(
 		run.asks.filter(({ request }) => !settled.has(request)).map(({ request }) => outcomeOf(request, root)),
 	);

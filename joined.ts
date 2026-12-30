@@ -24,11 +24,9 @@ import { lineOf, pastText } from "./words.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
-/** Whether nothing is known of a thread yet, by its row, but what people set of it. */
-export function isNew(row: NotedThread | undefined): boolean {
-	if (row === undefined) return true;
-	return row.touchedAt === NO_TIME && row.taken === UNKNOWN && !row.started && row.line === "";
-}
+/** Whether no run of a thread was heard of yet, nor any work given to it, by its row. */
+export const isNew = (row: NotedThread | undefined): boolean =>
+	row === undefined || (row.touchedAt === NO_TIME && row.taken === UNKNOWN && !row.started);
 
 /** Whether a session did anything yet, as its row in Roam's lists says: nobody's worker is started to see that. */
 const hasWorked = ({ summary }: Live) => summary !== null && (summary.answeredAt > NO_TIME || summary.run !== "idle");
@@ -42,7 +40,8 @@ export async function keepFirst(known: Known, live: Live, root: Root): Promise<v
 		if (!isNew((await rowsOf(known, [session], root)).get(session))) return;
 		const first = await firstReport(coordinator, session, { run: touchedAt, at: touchedAt }, root);
 		// Also where there was nothing to tell: it isn't looked at again.
-		await store.record({ coordinator, session, touchedAt, reports: [], ...first }, root);
+		const asking = (await openOf(first?.questions ?? [], root)).length > 0;
+		await store.record({ coordinator, session, touchedAt, asking, reports: [], ...first }, root);
 	});
 }
 
@@ -50,8 +49,8 @@ export async function keepFirst(known: Known, live: Live, root: Root): Promise<v
 export type First = {
 	readonly reports: Omit<StoredReport, "coordinator" | "session">[];
 	readonly line: string;
+	/** Those it had asked and nobody had settled: some may be by now. */
 	readonly questions: Question[];
-	readonly asking: boolean;
 };
 
 /**
@@ -70,9 +69,8 @@ export async function firstReport(
 	// First: it would be told loudly otherwise if this stopped before the report is kept.
 	await (await root.get(QuietStore, {})).mark({ coordinator, session, run }, root);
 	const text = explored ? EXPLORED : pastText(past);
-	const questions = [...(await openOf(past?.asks ?? [], root))];
 	const line = explored ? EXPLORED : lineOf(past?.answer?.text ?? "");
-	return { reports: [{ run, at, outcome: "joined", text, said: "" }], line, questions, asking: questions.length > 0 };
+	return { reports: [{ run, at, outcome: "joined", text, said: "" }], line, questions: past?.asks ?? [] };
 }
 
 /** What was done in `session` before entry `until`; `undefined` where it can't be read now. */

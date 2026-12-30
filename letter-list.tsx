@@ -2,7 +2,7 @@
 // opening whole, as only what was read whole can be let go there.
 
 import { Button, Stack, Text } from "@earendil-works/elanor-react";
-import { foldName, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { foldName, type RolePlaceRow, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	type Access,
 	ErrorLine,
@@ -16,7 +16,7 @@ import {
 import { useState } from "react";
 import styles from "./app.module.css";
 import type { CoordinatorKind, DecideLetter, Letter } from "./contract.ts";
-import { useCoordinators } from "./coordinators.ts";
+import { standsIn, useCoordinators } from "./coordinators.ts";
 import { useCloseWhileShown } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { WaitingRow } from "./waiting-row.tsx";
@@ -123,8 +123,16 @@ function Decision({
 	const [picked, setPicked] = useState<string>();
 	const all = useCoordinators(false);
 	const others = all.kind === "ready" ? all.rows.filter((row) => row.workspace !== workspace) : [];
-	const named = others.filter(({ name }) => foldName(name) === foldName(project));
-	const place = others.find((row) => row.workspace === picked) ?? (named.length === 1 ? named[0] : undefined);
+	const alike = (called: string) => others.filter(({ name }) => foldName(name) === foldName(called));
+	const named = alike(project);
+	// Found once: what is picked stays, whatever becomes of it or of its name, and is nothing once that is gone.
+	if (picked === undefined && named.length === 1) setPicked(named[0]!.workspace);
+	const place = others.find((row) => row.workspace === picked);
+	/** What a project is called, with where it is where another is called the same. */
+	const labelOf = (row: RolePlaceRow) => {
+		const above = alike(row.name).length > 1 ? standsIn(row) : undefined;
+		return above === undefined ? row.name : `${row.name} (${above})`;
+	};
 	if (!isThere && !action.pending) return <Text>{t("adviceGone")}</Text>;
 	const decide = async (to: DecideLetter["to"]) => {
 		const goes = to === "deny" || place === undefined ? {} : { place: place.workspace };
@@ -138,7 +146,7 @@ function Decision({
 					data={{ "data-coordinator-letter-to": "" }}
 					label={t("letterPick")}
 					onPick={setPicked}
-					options={others.map(({ workspace, name }) => ({ value: workspace, label: name }))}
+					options={others.map((row) => ({ value: row.workspace, label: labelOf(row) }))}
 					pending={action.pending}
 					placeholder={t("letterPickNone")}
 					presentation="dropdown"

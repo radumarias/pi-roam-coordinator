@@ -883,6 +883,10 @@ describe("the app", () => {
 			coordinatingAs(world, tea, (ref, ctx) => ref.write({ project, message: text }, ctx));
 		await write("shop");
 		await write("The office", "We are out of cups.");
+		// Two of one name, told apart by where they are.
+		const inner = await makePlace(world, shop, CoordinatedWorkspace.name, "Office");
+		await teaAt(world, inner);
+		await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Office"));
 		const b = page.browser;
 		await page.open(`/at/w/${place}`);
 		const left = (count: number) =>
@@ -903,6 +907,11 @@ describe("the app", () => {
 		// Nobody picked for people.
 		await b.wait(`document.querySelector("[data-coordinator-letter-once]").disabled`);
 		await shot(b, "102-letter-unknown");
+		await b.click("[data-coordinator-letter-to] button");
+		await b.wait(`document.querySelector('[data-pick-option="${inner}"]').textContent === "Office (Shop)"`);
+		await shot(b, "104-letter-places");
+		await b.click(`[data-pick-option="${inner}"]`);
+		await b.wait(`!document.querySelector("[data-coordinator-letter-once]").disabled`);
 		await b.click("[data-coordinator-letter-deny]");
 		await left(0);
 		await b.click("[data-coordinator-goal-link]");

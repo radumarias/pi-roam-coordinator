@@ -3,7 +3,6 @@
 // has seen it whole and accepts it, one by one (`settle`): what is in a repository may have been written by anyone.
 
 import {
-	BACKGROUND_CONTEXT,
 	type Ctx,
 	forbidden,
 	idOf,
@@ -21,7 +20,7 @@ import { AdviceStore } from "./advice-store.ts";
 import type { Bell } from "./bell.ts";
 import type { Advice, CoordinatorId, Proposal } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { storesOf } from "./pausing.ts";
+import { toItsEnd } from "./pausing.ts";
 import { EXPLORE_TITLE, exploreText } from "./prompts.ts";
 import { exploreId, explores, QueueStore } from "./queue-store.ts";
 import { enqueue, giving, waiting } from "./room.ts";
@@ -122,7 +121,7 @@ export function settle(
 	{ id, to }: { readonly id: string; readonly to: "accept" | "dismiss" },
 	ctx: Root,
 ): Promise<null> {
-	const { coordinator, turns, next, host } = acting;
+	const { coordinator, turns, next } = acting;
 	const settled = async (held: typeof acting, own: Own, root: Root) => {
 		const store = await root.get(AdviceStore, {});
 		const advice = await store.one({ coordinator, id }, root);
@@ -139,14 +138,12 @@ export function settle(
 		}
 		await store.drop({ coordinator, id }, root);
 	};
-	// One after another: two who accept it at once get it once. And to its end, though whoever accepts it is gone: it would
-	// be done, and stand there still.
+	// One after another: two who accept it at once get it once. And to its end: it would be done, and stand there still.
 	return turns.in(`advice:${coordinator}`, () =>
-		host().root(async (root) => {
-			const held = { ...acting, ...(await storesOf(root)) };
+		toItsEnd(acting, (held, root) => {
 			const act = (own: Own, root: Root) => settled(held, own, root);
 			return asPerson(held, opened, "a person settles what is proposed", act, root);
-		}, BACKGROUND_CONTEXT),
+		}),
 	);
 }
 

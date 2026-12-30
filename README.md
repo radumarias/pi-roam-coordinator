@@ -231,7 +231,7 @@ its name wasn't enough, and chooses.
 - **Allow once** sends this one. **Always allow** also sends what it writes there later without asking, until you take
   that back under **Other projects** in the Coordinator's settings. **Deny** drops it, and the coordinator is told.
 - You can let a message go only to a project where you may write yourself, as a Participant or above. Once you may not any
-  more, what you always allowed waits again.
+  more, or once that project has another name or another one has the same, what you always allowed waits again.
 - The other coordinator may answer each message once, without asking there. It is told that an agent wrote, not a person,
   and to ask its own people before it does any work for it.
 - Roam's own messages between agents stay within the project: its coordinator and threads can't reach another project's

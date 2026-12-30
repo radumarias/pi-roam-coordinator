@@ -24,7 +24,7 @@ import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useMemo } from "react";
 import styles from "./app.module.css";
 import { CoordinatedWorkspace } from "./contract.ts";
-import { useCoordinators, usePiToMakeIn } from "./coordinators.ts";
+import { standsIn, useCoordinators, usePiToMakeIn } from "./coordinators.ts";
 import { HoldState } from "./hold-state.tsx";
 import { messages } from "./messages.ts";
 import { StatusMark } from "./status-mark.tsx";
@@ -157,8 +157,7 @@ function PlaceRow({
 }) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
-	// The path from Pi down to it: Pi itself is no place worth naming.
-	const place = row.path.length > 2 ? row.path.at(-2)?.name : undefined;
+	const place = standsIn(row);
 	return (
 		<a
 			className={styles.row}

@@ -36,6 +36,7 @@ import {
 import { LetterStore } from "./letter-store.ts";
 import { messages } from "./messages.ts";
 import { notify } from "./notify.ts";
+import { toItsEnd } from "./pausing.ts";
 import { deniedText, letterText } from "./prompts.ts";
 import { authorNamed } from "./reports.ts";
 import { isHome, namedAt, type Own, ownOf, placed } from "./standing.ts";
@@ -46,17 +47,14 @@ type Root = Ctx<PiRoamPrincipal>;
 
 const ONLY_PEOPLE = "people let a message to another project go";
 
-/** Has a Coordinator's letters written and decided on one after another. */
-const inTurn = <T>({ turns, coordinator }: Acting, act: () => Promise<T>) => turns.in(`letters:${coordinator}`, act);
+/** Has a Coordinator's letters written and decided on one after another, each to its end: one that went mustn't wait still. */
+const inTurn = <T>(asked: Acting, act: (acting: Acting, root: Root) => Promise<T>) =>
+	asked.turns.in(`letters:${asked.coordinator}`, () => toItsEnd(asked, act));
 
 /** Writes to another project's coordinator (see `CoordinatorKind.write`), or answers it. */
-export function write(
-	acting: Acting,
-	{ project, answers, message }: Write,
-	ctx: Root,
-): Promise<Static<typeof Written>> {
-	const { coordinator } = acting;
-	const act = async (own: Own, root: Root): Promise<Static<typeof Written>> => {
+export function write(asked: Acting, { project, answers, message }: Write): Promise<Static<typeof Written>> {
+	const { coordinator } = asked;
+	const act = async (acting: Acting, own: Own, root: Root): Promise<Static<typeof Written>> => {
 		mustBeSeen(message, project ?? "");
 		if ((project === undefined) === (answers === undefined))
 			throw invalid("args", "coordinator: name either the project to write to or the message you answer");
@@ -77,36 +75,57 @@ export function write(
 				"args",
 				`coordinator: at most ${LETTERS_MAX} messages wait at once: people have to decide on some first.`,
 			);
-		const text = `Wants to write to "${letter.project}": ${lineOf(message)}`;
-		await notify(coordinator, { event: "asks", session: own.session, key: letter.id, text }, root);
+		await tellPeople(own, letter, root);
 		return { as: "waits" };
 	};
-	return inTurn(acting, () => asCoordinator(acting, act, ctx));
+	return inTurn(asked, (acting, root) => asCoordinator(acting, (own, root) => act(acting, own, root), root));
+}
+
+/** Has people be told that a letter waits for them; it does, whether or not they are. */
+async function tellPeople({ coordinator, session }: Own, { id, project, text }: Letter, root: Root): Promise<void> {
+	try {
+		const news = {
+			event: "asks",
+			session,
+			key: id,
+			text: `Wants to write to "${project}": ${lineOf(text)}`,
+		} as const;
+		await notify(coordinator, news, root);
+	} catch (error) {
+		reportError("coordinator: telling people of a message to another project", error, root);
+	}
 }
 
 /**
- * The coordinator that this one always may write to as `project`: one alone called so now. Who allowed it must still be
- * able to write there themselves; else it is over.
+ * The coordinator that this one always may write to as `project`. That is over once its project has another name than
+ * people allowed, as anyone there may give it one, or once who allowed it may no more write there themselves.
  */
 async function allowed(acting: Acting, project: string, root: Root): Promise<Own | undefined> {
-	const { coordinator } = acting;
+	const { coordinator, store } = acting;
 	const letters = await root.get(LetterStore, {});
-	const { items } = await letters.links.of.page({ coordinator }, LINKS_MAX, root);
-	const named = await Promise.all(
-		items.map(async (link) => {
-			const there = await ownOf({ ...acting, coordinator: link.to }, root);
-			const name = inOneLine((await placed(there.place, root))?.name ?? "");
-			// It was given another since.
-			if (name !== "" && name !== link.name) await letters.link({ coordinator, ...link, name }, root);
-			return { there, name, by: link.by };
-		}),
-	);
-	const [one, ...more] = named.filter(({ name }) => name !== "" && foldName(name) === foldName(project));
+	const links = (await letters.links.of.page({ coordinator }, LINKS_MAX, root)).items;
+	const named = links.filter(({ name }) => isCalled(name, project));
+	const all = (await store.coordinators.all.page({}, 1_000, root)).items;
+	const still = named.map(async ({ to, name, by }) => {
+		const there = all.find((one) => one.coordinator === to);
+		const own = there && (await ownOf({ ...acting, coordinator: to }, root));
+		if (own !== undefined && (await nameOf(own.place, root)) === name && (await mayWrite(by, own, root))) return own;
+		await letters.unlink({ coordinator, to }, root);
+		return undefined;
+	});
+	const [one, ...more] = (await Promise.all(still)).filter((own) => own !== undefined);
 	if (one === undefined || more.length > 0) return undefined;
-	if (await mayWrite(one.by, one.there, root)) return one.there;
-	await letters.unlink({ coordinator, to: one.there.coordinator }, root);
-	return undefined;
+	// Another one called so may be meant.
+	const others = all.filter((other) => other.coordinator !== one.coordinator && other.coordinator !== coordinator);
+	const names = await Promise.all(others.map(({ place }) => nameOf(place, root)));
+	return names.some((name) => isCalled(name, project)) ? undefined : one;
 }
+
+/** What the project at `place` is called now, in one line; `""`: it is archived or gone. */
+const nameOf = async (place: WorkspaceId, root: Root) => inOneLine((await placed(place, root))?.name ?? "");
+
+/** Whether a project called `name` is what `project` names. */
+const isCalled = (name: string, project: string) => name !== "" && foldName(name) === foldName(project);
 
 /** Whether `person` may write to the coordinator in `there` themselves: in its workspace, not in one of its threads alone. */
 async function mayWrite(person: PersonId, { place, coordinator }: Own, root: Root): Promise<boolean> {
@@ -147,7 +166,7 @@ async function deliver(
 	{ id, text, isAnswer }: { readonly id: string; readonly text: string; readonly isAnswer: boolean },
 	root: Root,
 ): Promise<void> {
-	const from = inOneLine((await placed(own.place, root))?.name ?? "");
+	const from = await nameOf(own.place, root);
 	const said = { text: letterText({ id, from, text, isAnswer }), author: authorNamed(from) };
 	const requestId = `coordinator:${isAnswer ? "answer" : "letter"}:${id}`;
 	const control = await root.get(SessionControl, { session });
@@ -155,14 +174,9 @@ async function deliver(
 }
 
 /** Lets a letter go to the coordinator of the workspace `place`, or turns it down (see `CoordinatorKind.decideLetter`). */
-export function decideLetter(
-	acting: Acting,
-	opened: WorkspaceId,
-	{ id, to, place }: DecideLetter,
-	ctx: Root,
-): Promise<null> {
-	const { coordinator, caller } = acting;
-	const act = async (own: Own, root: Root) => {
+export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place }: DecideLetter): Promise<null> {
+	const { coordinator, caller } = asked;
+	const act = async (acting: Acting, own: Own, root: Root) => {
 		const letters = await root.get(LetterStore, {});
 		const letter = await letters.one({ id }, root);
 		if (letter?.coordinator !== coordinator || letter.to !== "")
@@ -181,17 +195,22 @@ export function decideLetter(
 		if (there === undefined || caller.kind !== "person" || !(await mayWrite(caller.person, there, root)))
 			throw forbidden("coordinator: you can't write there", { message: messages.message("letterNoPlace") });
 		await hearing(there, root);
-		if (to === "always") {
-			const name = inOneLine((await placed(place, root))?.name ?? letter.project);
-			if (!(await letters.link({ coordinator, to: there.coordinator, name, by: caller.person }, root)))
-				throw invalid("args", `coordinator: ${LINKS_MAX} projects are the most it may write to by itself`, {
-					message: messages.message("linksFull", LINKS_MAX),
-				});
-		}
+		// Before it goes, but kept after: what didn't arrive allows nothing.
+		const links = (await letters.links.of.page({ coordinator }, LINKS_MAX, root)).items;
+		if (to === "always" && links.length >= LINKS_MAX && !links.some((link) => link.to === there.coordinator))
+			throw invalid("args", `coordinator: ${LINKS_MAX} projects are the most it may write to by itself`, {
+				message: messages.message("linksFull", LINKS_MAX),
+			});
 		await deliver(own, there, { id, text: letter.text, isAnswer: false }, root);
+		if (to === "always") {
+			const name = await nameOf(place, root);
+			await letters.link({ coordinator, to: there.coordinator, name, by: caller.person }, root);
+		}
 		await letters.sent({ id, to: there.coordinator }, root);
 	};
-	return inTurn(acting, () => asPerson(acting, opened, ONLY_PEOPLE, act, ctx));
+	return inTurn(asked, (acting, root) =>
+		asPerson(acting, opened, ONLY_PEOPLE, (own, root) => act(acting, own, root), root),
+	);
 }
 
 /** Has the coordinator in `own` hear that people turned its `letter` down. That is decided, whether or not it hears it. */
@@ -225,13 +244,13 @@ async function coordinatorOf(
 }
 
 /** Has what goes to a project wait for people again (see `CoordinatorKind.dropLink`). */
-export function dropLink(acting: Acting, opened: WorkspaceId, to: string, ctx: Root): Promise<null> {
-	const { coordinator } = acting;
+export function dropLink(asked: Acting, opened: WorkspaceId, to: string): Promise<null> {
+	const { coordinator } = asked;
 	const act = async (_own: Own, root: Root) => {
 		// Cast: any text finds one or none; gone already is as well.
 		await (await root.get(LetterStore, {})).unlink({ coordinator, to: to as CoordinatorId }, root);
 	};
-	return inTurn(acting, () => asPerson(acting, opened, ONLY_PEOPLE, act, ctx));
+	return inTurn(asked, (acting, root) => asPerson(acting, opened, ONLY_PEOPLE, act, root));
 }
 
 /**

@@ -57,7 +57,7 @@ export const LetterStore = coordinatorPlugin.local("letters", {
 		drop: method(obj({ coordinator: CoordinatorId, id: str() }), bool()),
 		/** To whom a Coordinator's may write by itself. */
 		links: queries(KeptLink, { of: Of }),
-		/** Lets it, or changes what is known of that; `false` where there are too many. */
+		/** Lets it, by the name people allowed; `false` where there are too many. */
 		link: method(obj({ ...Pair, name: str(), by: PersonId }), bool()),
 		/** No more; `false` where it may not. */
 		unlink: method(obj(Pair), bool()),

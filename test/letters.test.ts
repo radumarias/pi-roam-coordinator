@@ -6,6 +6,7 @@ import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
+	type PersonId,
 	type SessionId,
 	until,
 	Workspace,
@@ -13,7 +14,15 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type PagePerson, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { CoordinatedWorkspace, CoordinatorKind, LETTERS_MAX, type Letter, type Link } from "../contract.ts";
+import {
+	CoordinatedWorkspace,
+	type CoordinatorId,
+	CoordinatorKind,
+	LETTERS_MAX,
+	type Letter,
+	type Link,
+} from "../contract.ts";
+import { LetterStore } from "../letter-store.ts";
 import {
 	as,
 	coordinating,
@@ -144,22 +153,48 @@ describe("what a coordinator writes to another project", () => {
 		assert.match(await toldIn(world, tea.session, "workspace_projects"), /^- Shop$/m);
 		assert.deepEqual(await write(tea, { project: " SHOP ", message: "Two" }), { as: "sent" });
 		await heardIn(shop, "Two");
-		// By the name it has now.
-		await as(world, world.owner, async (ctx) => {
-			await withTicks(await ctx.get(Workspace, { workspace: shop.place }), "rename")!.setName(
-				{ name: "Store" },
-				ctx,
-			);
-		});
-		assert.deepEqual(await write(tea, { project: "Shop", message: "No more" }), { as: "waits" });
-		assert.deepEqual(await write(tea, { project: "Store", message: "Renamed" }), { as: "sent" });
-		assert.equal((await linksOf(tea, 1))[0]!.name, "Store");
 		// One way only.
 		assert.deepEqual(await write(shop, { project: "Tea", message: "Hello" }), { as: "waits" });
 		await coordinating(world, world.owner, tea, (ref, ctx) =>
 			withTicks(ref, "configure")!.dropLink({ to: link!.to }, ctx),
 		);
-		assert.deepEqual(await write(tea, { project: "Store", message: "Three" }), { as: "waits" });
+		assert.deepEqual(await write(tea, { project: "Shop", message: "Three" }), { as: "waits" });
+	});
+
+	it("waits again once the name people allowed is another's, or two projects'", async () => {
+		const shop = await project("Shop");
+		const tea = await coordinatorAnswering(world, HEARD);
+		const call = (tea: Tea, name: string) =>
+			as(world, world.owner, async (ctx) => {
+				await withTicks(await ctx.get(Workspace, { workspace: tea.place }), "rename")!.setName({ name }, ctx);
+			});
+		await write(tea, { project: "Shop", message: "One" });
+		await decide(tea, (await lettersOf(tea, 1))[0]!, "always", shop.place);
+		// Another one of that name: which was meant is for people to say.
+		const other = await project("shop");
+		assert.deepEqual(await write(tea, { project: "Shop", message: "To whom?" }), { as: "waits" });
+		await call(other, "Office");
+		assert.deepEqual(await write(tea, { project: "Shop", message: "Two" }), { as: "sent" });
+		// Whoever may rename the one they allowed doesn't get what is meant for another.
+		await call(shop, "Finance");
+		assert.deepEqual(await write(tea, { project: "Finance", message: "Our numbers" }), { as: "waits" });
+		await linksOf(tea, 1);
+		assert.deepEqual(await write(tea, { project: "Shop", message: "No more" }), { as: "waits" });
+		await linksOf(tea, 0);
+		assert.equal(await isIn(shop.session, "Our numbers"), false);
+	});
+
+	it("waits where the project people allowed is gone", async () => {
+		const tea = await coordinatorAnswering(world, HEARD);
+		// Casts: ids no one has.
+		const link = { to: "gone" as CoordinatorId, name: "Ghost", by: "nobody" as PersonId };
+		await world.t.host.root(
+			async (ctx) =>
+				(await ctx.get(LetterStore, {})).link({ coordinator: tea.coordinator as CoordinatorId, ...link }, ctx),
+			context,
+		);
+		assert.deepEqual(await write(tea, { project: "Ghost", message: "Boo" }), { as: "waits" });
+		await linksOf(tea, 0);
 	});
 
 	it("waits again once who allowed it may no more write there", async () => {

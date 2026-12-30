@@ -55,13 +55,20 @@ export async function storesOf(root: Root) {
 	return { store, queue, work: await root.get(WorkStore, {}) };
 }
 
+/**
+ * Runs `act` as the server to its end, though whoever asked is gone: what is only half done would stay so. With stores
+ * of its own, as those in `asked` end with who asked.
+ */
+export function toItsEnd<A extends Acting, T>(asked: A, act: (acting: A, root: Root) => Promise<T>): Promise<T> {
+	return asked.host().root(async (root) => act({ ...asked, ...(await storesOf(root)) }, root), BACKGROUND_CONTEXT);
+}
+
 /** Pauses all work, or has it go on: a person's to say. Asked again, it stops what began since. */
 export async function setPaused(asked: Acting, paused: boolean): Promise<null> {
 	const { caller, coordinator, next, bell } = asked;
 	if (caller.kind !== "person") throw forbidden("coordinator: a person pauses work and has it go on");
-	// To its end, though whoever asked is gone: what is stopped must be known to go on.
-	return asked.host().root(async (root) => {
-		const acting = { ...asked, ...(await storesOf(root)) };
+	// What is stopped must be known to go on.
+	return toItsEnd(asked, async (acting, root) => {
 		try {
 			const pauses = await root.get(PauseStore, {});
 			// Both at once, not after a pause under way: one thread may be slow to stop. What was asked last holds.
@@ -81,7 +88,7 @@ export async function setPaused(asked: Acting, paused: boolean): Promise<null> {
 			bell.ring();
 		}
 		return null;
-	}, BACKGROUND_CONTEXT);
+	});
 }
 
 /** Finishes, at the plugin's start, the pauses that had still to stop threads when the server ended. */

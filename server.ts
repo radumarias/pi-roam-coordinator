@@ -433,9 +433,9 @@ export default defineFacet((host, self) => {
 						own === null ? [] : rows.map(({ to, name }) => ({ to, name })),
 					);
 				},
-				write: (args, ctx) => write(acting, args, ctx),
-				decideLetter: (args, ctx) => decideLetter(acting, workspace, args, ctx),
-				dropLink: ({ to }, ctx) => dropLink(acting, workspace, to, ctx),
+				write: (args) => write(acting, args),
+				decideLetter: (args) => decideLetter(acting, workspace, args),
+				dropLink: ({ to }) => dropLink(acting, workspace, to),
 				isElsewhere: ({ session }, ctx) => isElsewhere(acting, session, ctx),
 				addRepository: (args, ctx) => addRepository(acting, workspace, args, ctx),
 				setRepository: (args, ctx) => setRepository(acting, workspace, args, ctx),

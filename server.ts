@@ -138,6 +138,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(QuietStore, {})).forget({ session }, ctx);
 		await (await ctx.get(ReadOnlyStore, {})).forget({ session }, ctx);
 		await (await ctx.get(NoticeStore, {})).forget({ session }, ctx);
+		await (await ctx.get(AdviceStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -391,10 +392,11 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(advice.advice.of, { coordinator }, { first: ADVICE_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
-				advises: () => {
+				explores: () => {
 					if (caller.kind !== "agent") return self.derive([], () => false);
-					const kept = self.liveQuery(advice.asked.of, { coordinator }, { first: 1 });
-					return self.derive([kept], ([{ rows }]) => rows[0]?.thread === caller.session);
+					const sessions = [caller.session];
+					const kept = self.liveQuery(advice.explorers.ofSessions, { coordinator, sessions }, { first: 1 });
+					return self.derive([kept], ([{ rows }]) => rows.length > 0);
 				},
 				paused: () => {
 					const kept = self.liveQuery(pauses.pauses.of, { coordinator }, { first: 1 });
@@ -419,7 +421,7 @@ export default defineFacet((host, self) => {
 				dropFile: ({ id }, ctx) => dropFile(acting, workspace, id, ctx),
 				explore: (_args, ctx) => explore(acting, workspace, ctx),
 				propose: (args, ctx) => propose(acting, args, ctx),
-				settle: (args, ctx) => settle({ ...acting, due }, workspace, args, ctx),
+				settle: (args) => settle({ ...acting, due }, workspace, args),
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
 				suggest: (args, ctx) => suggest(acting, args, ctx),
 				decide: (args, ctx) => decide(acting, workspace, args, ctx),

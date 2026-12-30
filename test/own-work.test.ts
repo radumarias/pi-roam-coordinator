@@ -39,11 +39,23 @@ it("leaves files alone in a thread that only reads, which may run commands", () 
 });
 
 it("runs nothing in a thread asked for a setup, as long as it only reads", () => {
-	for (const name of ["bash", "pi__terminals__tools__open", "pi__terminals__tools__send"]) {
+	const doing = [
+		"bash",
+		"pi__terminals__tools__open",
+		"pi__control__plugins__install",
+		"pi__agent_to_agent__messages__send",
+		"pi__subagents__tools__spawn",
+		"mcp__shop__order",
+		// What every session here reads.
+		toolName("remember"),
+	];
+	for (const name of doing) {
 		assert.match(onlyReads(name, true)!, new RegExp(toolName("list")), name);
 		assert.equal(onlyReads(name, false), undefined, name);
 	}
-	for (const name of ["read", "codemode", toolName("list")]) assert.equal(onlyReads(name, true), undefined, name);
+	const own = (["list", "propose", "note", "quiet", "recall"] as const).map(toolName);
+	for (const name of ["read", "codemode", "reply", "pi__things__workspace__ask", ...own])
+		assert.equal(onlyReads(name, true), undefined, name);
 	assert.match(onlyReads("write", true)!, /only reads/);
 });
 

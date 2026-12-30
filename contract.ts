@@ -625,8 +625,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		onlyReads: bool(),
 		/** The setup a thread proposes, until people settle it. */
 		advice: whileFollowed(arr(Advice)),
-		/** Whether the calling session is the thread that was asked for one. */
-		advises: bool(),
+		/** Whether the calling session is a thread that was asked for one. */
+		explores: bool(),
 	},
 	methods: {
 		setGoal: method(obj({ goal: Goal }), nul()),
@@ -727,7 +727,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"readOnly",
 				"onlyReads",
 				"advice",
-				"advises",
+				"explores",
 				"paused",
 				"memory",
 				"recall",

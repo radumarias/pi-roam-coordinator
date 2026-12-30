@@ -68,6 +68,15 @@ const READS = "reads-";
 /** An id for work that waits, `readOnly` where it is a new thread that only reads. */
 export const workId = (readOnly = false) => `${readOnly ? READS : ""}${crypto.randomUUID().slice(0, 8)}`;
 
+/** What the id of a look through the project for a setup begins with, which only reads (`advice.ts`). */
+const EXPLORES = `${READS}setup-`;
+
+/** An id for such a look that waits (see `workId`). */
+export const exploreId = () => `${EXPLORES}${workId()}`;
+
+/** Whether what waits is such a look. */
+export const explores = (id: string) => id.startsWith(EXPLORES);
+
 /** What the ids of schedules' runs begin with, after `READS` where that is there. */
 const RUNS = "run-";
 

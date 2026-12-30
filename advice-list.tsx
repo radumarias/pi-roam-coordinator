@@ -17,10 +17,11 @@ import {
 	useThing,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import styles from "./app.module.css";
 import type { Advice, CoordinatorKind } from "./contract.ts";
 import { useCloseWhileShown } from "./kept.ts";
+import { useMayMakeIn } from "./makes.ts";
 import { HERE } from "./memory.tsx";
 import { messages } from "./messages.ts";
 import { useRepeatText } from "./schedule-part.tsx";
@@ -45,6 +46,7 @@ export function AdviceList({ advice, workspace, configure }: AdviceListProps) {
 	const nameOf = useAdviceName();
 	// The one opened last: its sheet stays when someone else settles it.
 	const [opened, setOpened] = useState<Advice>();
+	const isThere = advice.some(({ id }) => id === opened?.id);
 	const isOpen = opened !== undefined && sheet.isOpen(WHOLE);
 	if (advice.length === 0 && !isOpen) return null;
 	return (
@@ -65,7 +67,7 @@ export function AdviceList({ advice, workspace, configure }: AdviceListProps) {
 			))}
 			{isOpen ? (
 				<SheetFrame onClose={sheet.close} title={nameOf(opened)}>
-					<Whole close={sheet.close} configure={configure} one={opened} workspace={workspace} />
+					<Whole close={sheet.close} configure={configure} isThere={isThere} one={opened} workspace={workspace} />
 				</SheetFrame>
 			) : null}
 		</section>
@@ -138,11 +140,14 @@ function Proposed({
 /** One part whole, with what accepting it does. */
 function Whole({
 	one,
+	isThere,
 	workspace,
 	configure,
 	close,
 }: {
 	readonly one: Advice;
+	/** Whether nobody settled it yet. */
+	readonly isThere: boolean;
 	readonly workspace: WorkspaceId;
 	readonly configure: Configure | undefined;
 	readonly close: () => void;
@@ -163,7 +168,9 @@ function Whole({
 				{one.text}
 			</pre>
 			{one.readOnly ? <Text>{t("onlyReads")}</Text> : null}
-			{configure === undefined ? null : one.kind === "instructions" ? (
+			{configure === undefined ? null : !isThere ? (
+				<Text>{t("adviceGone")}</Text>
+			) : one.kind === "instructions" ? (
 				<AcceptInstructions close={close} configure={configure} one={one} workspace={workspace} />
 			) : (
 				<Accept close={close} configure={configure} one={one} />
@@ -172,30 +179,27 @@ function Whole({
 	);
 }
 
-/** Accept, with what `after` does once it is this one's to do: it was settled by nobody else then. */
+/** Accept, after what `first` does where there is something to do: what fails there leaves the part as it is. */
 function Accept({
 	one,
 	configure,
 	close,
-	after,
+	first,
 	disabled = false,
 }: {
 	readonly one: Advice;
 	readonly configure: Configure;
 	readonly close: () => void;
-	readonly after?: (ctx: Context) => Promise<unknown>;
+	readonly first?: (ctx: Context) => Promise<unknown>;
 	readonly disabled?: boolean;
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction(configure);
 	const done = useCloseWhileShown(close);
-	// Clicked again after `after` failed, only that is left to do.
-	const isSettled = useRef(false);
 	const accept = async () => {
 		const accepted = await action.run(async (ctx) => {
-			if (!isSettled.current) await configure.settle({ id: one.id, to: "accept" }, ctx);
-			isSettled.current = true;
-			await after?.(ctx);
+			await first?.(ctx);
+			await configure.settle({ id: one.id, to: "accept" }, ctx);
 		});
 		if (accepted.kind === "done") done();
 	};
@@ -226,6 +230,7 @@ function AcceptInstructions({
 }) {
 	const { t } = useMessages(messages);
 	const makeIn = useMakeIn();
+	const mayMake = useMayMakeIn(workspace, InstructionsKind);
 	const things = useThings(workspace, HERE);
 	const thing = things.kind === "ready" ? things.rows.map((row) => idOf(InstructionsKind, row))[0] : undefined;
 	const hold = useThing(InstructionsKind, workspace, thing, ["text"]);
@@ -236,15 +241,16 @@ function AcceptInstructions({
 		if (thing === undefined)
 			return makeIn(workspace, InstructionsKind, { name: t("instructions"), input: { text } }, ctx);
 		if (edit === undefined) throw new Error(t("adviceNotYours"));
+		// Written before, but not settled then.
 		if (before.includes(text.trim())) return;
 		return edit.set({ text: before === "" ? text : `${before}\n\n${text}` }, ctx);
 	};
 	const isKnown = things.kind === "ready" && (thing === undefined || hold.kind !== "loading");
-	const isYours = thing === undefined || edit !== undefined;
+	const isYours = thing === undefined ? mayMake : edit !== undefined;
 	return (
 		<>
 			{isKnown && !isYours ? <Text>{t("adviceNotYours")}</Text> : null}
-			<Accept {...rest} after={write} disabled={!isKnown || !isYours} />
+			<Accept {...rest} first={write} disabled={!isKnown || !isYours} />
 		</>
 	);
 }

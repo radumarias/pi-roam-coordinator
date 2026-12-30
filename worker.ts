@@ -43,7 +43,7 @@ import { heldBack, onlyReads } from "./own-work.ts";
 import { coordinatorText, filesText, memoryText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
-import { coordinatorTools, listTool, memoryTools, noteTool, proposeTool, quietTool } from "./tools.ts";
+import { coordinatorTools, listTool, memoryTools, noteTool, proposeTool, quietTool, recallTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
 import { isMadeFor, needsFolder } from "./work.ts";
 
@@ -136,12 +136,12 @@ function partOf(
 	const read = withTicks(held.ref, "read");
 	// Not read yet, or taken away: nothing until the grant gives it.
 	if (read === undefined) return {};
-	const { session, advises } = read;
+	const { session, explores } = read;
 	const role = roleOf(held, objects);
 	// The role follows whose session is the coordinator's, known once it is made, and whether this one is Private.
 	const again = againAll(
 		againWhen([session], (now) => now),
-		againWhen([advises], (now) => now),
+		againWhen([explores], (now) => now),
 		againWhen([objects.here.info], (info) => info.present && info.private),
 	);
 	switch (role) {
@@ -167,8 +167,9 @@ function partOf(
 				tools: [
 					noteTool(held.thing),
 					quietTool(),
-					...(advises.value === true ? [listTool(), proposeTool(held.thing)] : []),
-					...memoryTools(held.thing),
+					...(explores.value === true
+						? [listTool(), proposeTool(held.thing), recallTool(held.thing)]
+						: memoryTools(held.thing)),
 				],
 				prompt: [sectionOf(held, objects), added(held, objects), remembered(held, objects)],
 				hooks: [asked, ...before, ending],
@@ -286,7 +287,7 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 	});
 }
 
-/** Refuses the tools that change files in a thread that only reads, and those that run commands in one asked for a setup; to its subagents too. */
+/** Refuses the tools that change files in a thread that only reads, and all that do anything in one asked for a setup; to its subagents too. */
 function writing(held: HeldCoordinator): Hook {
 	return hook(ToolTask, {
 		beforeTool: async ({ name }, _api, context) => {
@@ -294,7 +295,7 @@ function writing(held: HeldCoordinator): Hook {
 			if (onlyReads(name, true) === undefined || read === undefined) return undefined;
 			// Right after a start neither may be known yet.
 			const [reads, explores] = await chord(
-				(ctx) => Promise.all([until(read.onlyReads, () => true, ctx), until(read.advises, () => true, ctx)]),
+				(ctx) => Promise.all([until(read.onlyReads, () => true, ctx), until(read.explores, () => true, ctx)]),
 				context,
 			);
 			const why = reads ? onlyReads(name, explores) : undefined;

@@ -101,7 +101,7 @@ export function isBusy({ summary }: Live): boolean {
 }
 
 /** How many sessions' rows one read asks for. */
-const ROWS = 200;
+export const ROWS = 200;
 
 /** The rows kept of `sessions`, asked by their ids: however many rows there are of others. */
 export async function rowsOf(
@@ -113,7 +113,7 @@ export async function rowsOf(
 }
 
 /** What `read` gives of `sessions`, one row of each at most, by session. */
-async function bySession<T extends { readonly session: string }>(
+export async function bySession<T extends { readonly session: string }>(
 	sessions: readonly SessionId[],
 	read: (sessions: SessionId[]) => Promise<{ readonly items: readonly T[] }>,
 ): Promise<ReadonlyMap<string, T>> {

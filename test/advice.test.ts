@@ -22,6 +22,7 @@ import {
 	coordinating,
 	coordinatingAs,
 	coordinatorAnswering,
+	eventually,
 	makePlace,
 	modelAnswering,
 	notesOf,
@@ -30,6 +31,7 @@ import {
 	queueOf,
 	reportingAs,
 	saidIn,
+	say,
 	script,
 	sessionsIn,
 	startOn,
@@ -186,6 +188,11 @@ describe("a setup proposed for a workspace", () => {
 		await propose({});
 		const [only] = await adviceOf(tea, ({ length }) => length === 1);
 		assert.equal(only!.text, "make");
+		// Resolved, nobody waits for it any more.
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.setResolved({ thread, resolved: true }, ctx),
+		);
+		await explore(tea);
 	});
 
 	it("runs nothing of the project, and lists its files instead", async () => {
@@ -193,18 +200,33 @@ describe("a setup proposed for a workspace", () => {
 		await writeFile(join(folder, "src", "cups.ts"), "export const cups = 2;");
 		const model = [
 			callAnswer("bash", { command: "touch ran" }),
+			script("return await tools.pi__control__plugins__install({ source: '/nowhere' });"),
 			callAnswer(toolName("list"), {}),
 			callAnswer(toolName("list"), { path: "src" }),
 			callAnswer(toolName("list"), { path: "gone" }),
 			"Looked.",
-			"Heard.",
+			callAnswer("bash", { command: "touch ran" }),
+			"Nothing more.",
 		];
 		const tea = await coordinatorAnswering(world, model, { folder, explore: true });
-		const said = await saidIn(world, await explorer(tea), (text) => text.includes("Looked."), "its answer");
-		assert.match(said, /runs no commands/);
+		const thread = await explorer(tea);
+		const said = await saidIn(world, thread, (text) => text.includes("Looked."), "its answer");
+		assert.equal(said.match(/runs no commands and does/g)?.length, 2, said);
 		assert.match(said, /\{"files":\["src\/","src\/cups\.ts"\]\}/);
 		assert.match(said, /\{"files":\["cups\.ts"\]\}/);
 		assert.match(said, /can't list .*gone/);
+		// Nor once another was asked, which may be as soon as it is done.
+		await eventually(
+			() =>
+				explore(tea).then(
+					() => true,
+					() => false,
+				),
+			"it is done",
+		);
+		await say(world, thread, "Have a look at the rest");
+		const more = await saidIn(world, thread, (text) => text.includes("Nothing more."), "its next answer");
+		assert.equal(more.match(/runs no commands and does/g)?.length, 3, more);
 		await assert.rejects(readFile(join(folder, "ran")));
 	});
 

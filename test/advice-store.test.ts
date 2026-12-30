@@ -29,7 +29,10 @@ async function opened() {
 	const { host, close } = await storeHost(folder, serveAdviceStore);
 	const store = await host.get(AdviceStore, {}, context);
 	const all = async (of = coordinator) => (await store.advice.of.page({ coordinator: of }, 100, context)).items;
-	const asked = async () => (await store.asked.of.page({ coordinator }, 10, context)).items;
+	const asked = async (sessions: SessionId[], of = coordinator) =>
+		(await store.explorers.ofSessions.page({ coordinator: of, sessions }, 10, context)).items.map(
+			({ session }) => session,
+		);
 	return { store, close, all, asked };
 }
 
@@ -60,20 +63,17 @@ it("keeps what was proposed last, in its order, until it is settled, also after 
 	await close();
 });
 
-it("knows the thread that was asked last", async () => {
+it("knows the threads that were asked, for good", async () => {
 	const { store, close, asked } = await opened();
-	assert.deepEqual(await asked(), []);
-	await store.ask({ coordinator, work: "w1" }, context);
-	assert.deepEqual(await asked(), [{ work: "w1", thread: "" }]);
-	await store.made({ coordinator, work: "w1", thread }, context);
-	assert.deepEqual(await asked(), [{ work: "w1", thread }]);
-	await store.ask({ coordinator, work: "w2" }, context);
-	// Work that was asked for before says nothing any more.
-	await store.made({ coordinator, work: "w1", thread }, context);
-	assert.deepEqual(await asked(), [{ work: "w2", thread: "" }]);
-	await store.made({ coordinator, work: "w2", thread: later }, context);
-	assert.deepEqual(await asked(), [{ work: "w2", thread: later }]);
+	assert.deepEqual(await asked([thread, later]), []);
+	await store.explored({ coordinator, session: thread }, context);
+	await store.explored({ coordinator, session: later }, context);
+	assert.deepEqual(await asked([thread]), [thread]);
+	assert.deepEqual(await asked([thread, later]), [thread, later]);
+	assert.deepEqual(await asked([thread], other), []);
+	await store.forget({ session: later }, context);
+	assert.deepEqual(await asked([thread, later]), [thread]);
 	await store.clear({ coordinator }, context);
-	assert.deepEqual(await asked(), []);
+	assert.deepEqual(await asked([thread, later]), []);
 	await close();
 });

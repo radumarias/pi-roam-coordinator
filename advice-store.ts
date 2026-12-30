@@ -1,12 +1,14 @@
-// The store of what a thread proposes for a workspace's setup (`AdviceStore`), until people settle it, and which thread
-// was asked to (`advice.ts`). Tables of
+// The store of what a thread proposes for a workspace's setup (`AdviceStore`), until people settle it, and which threads
+// were asked to (`advice.ts`). Tables of
 // its own, beside the others.
 
 import {
+	and,
 	arr,
 	bool,
 	eq,
 	type FacetHost,
+	inArray,
 	json,
 	method,
 	nul,
@@ -25,8 +27,7 @@ import { coordinatorPlugin } from "./plugin.ts";
 const Of = obj({ coordinator: CoordinatorId });
 const One = obj({ coordinator: CoordinatorId, id: str() });
 
-/** The work a thread was asked with, by its id in the queue, and that thread (`""` until it is made). */
-const Asked = obj({ work: str(), thread: str() });
+const Thread = obj({ session: SessionId });
 
 const { id: _, ...Said } = AdviceFacts;
 
@@ -41,12 +42,12 @@ export const AdviceStore = coordinatorPlugin.local("advice", {
 		put: method(obj({ coordinator: CoordinatorId, advice: arr(obj(Said)) }), nul()),
 		/** Drops one; `false` where it is gone. */
 		drop: method(One, bool()),
-		/** What was asked for last: one, or none. */
-		asked: queries(Asked, { of: Of }),
-		/** A thread is to be asked with `work`. */
-		ask: method(obj({ coordinator: CoordinatorId, work: str() }), nul()),
-		/** The thread for `work` was made; nothing where that isn't what was asked for last. */
-		made: method(obj({ coordinator: CoordinatorId, work: str(), thread: SessionId }), nul()),
+		/** Those among some threads that were asked for a setup: what they read then stays with them. */
+		explorers: queries(Thread, { ofSessions: obj({ coordinator: CoordinatorId, sessions: arr(str()) }) }),
+		/** A thread was made to look for one. */
+		explored: method(obj({ coordinator: CoordinatorId, session: SessionId }), nul()),
+		/** It is deleted. */
+		forget: method(Thread, nul()),
 		clear: method(Of, nul()),
 	},
 });
@@ -70,9 +71,9 @@ const Proposed = coordinatorPlugin.table("setup-advice", {
 
 const Explorers = coordinatorPlugin.table("setup-asked", {
 	version: 1,
-	columns: { coordinator: CoordinatorId, work: str(), thread: str() },
-	key: ["coordinator"],
-	indexes: {},
+	columns: { session: SessionId, coordinator: CoordinatorId },
+	key: ["session"],
+	indexes: { by_coordinator: ["coordinator", "session"] },
 });
 
 /** Serves `AdviceStore` on `host`. */
@@ -110,30 +111,31 @@ export function serveAdviceStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.delete(advice, key);
 					return true;
 				}, ctx),
-			asked: self.queries(
+			explorers: self.queries(
 				explorers,
-				{ map: ({ work, thread }) => ({ work, thread }) },
+				{ map: ({ session }) => ({ session }) },
 				{
-					// The key.
-					of: ({ coordinator }: { coordinator: CoordinatorId }) =>
-						query(Explorers).where((row) => eq(row.coordinator, coordinator)),
+					// The key. Cast: ids compared as the text they are.
+					ofSessions: ({ coordinator, sessions }: { coordinator: CoordinatorId; sessions: string[] }) =>
+						query(Explorers).where((row) =>
+							and(inArray(row.session, sessions as SessionId[]), eq(row.coordinator, coordinator)),
+						),
 				},
 			),
-			ask: (asked, ctx) =>
+			explored: (row, ctx) =>
 				self.tx(async (tx) => {
-					tx.put(explorers, { ...asked, thread: "" });
+					tx.put(explorers, row);
 					return null;
 				}, ctx),
-			made: ({ coordinator, work, thread }, ctx) =>
+			forget: (key, ctx) =>
 				self.tx(async (tx) => {
-					if ((await tx.get(explorers, { coordinator }))?.work === work)
-						tx.update(explorers, { coordinator }, { thread });
+					tx.delete(explorers, key);
 					return null;
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>
 				self.tx(async (tx) => {
 					tx.deleteWhere(advice, (row) => eq(row.coordinator, coordinator));
-					tx.delete(explorers, { coordinator });
+					tx.deleteWhere(explorers, (row) => eq(row.coordinator, coordinator));
 					return null;
 				}, ctx),
 		};

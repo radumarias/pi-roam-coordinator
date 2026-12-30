@@ -51,22 +51,26 @@ const coordinating = (coordinator: CoordinatorId, ctx: Ctx<PiRoamPrincipal>) =>
 const reporting = (coordinator: CoordinatorId, ctx: Ctx<PiRoamPrincipal>) =>
 	getThingWith(CoordinatorKind, coordinator, "report", ctx);
 
+/** The tool that reads what the workspace remembers. */
+export const recallTool = (coordinator: CoordinatorId): HarnessTool =>
+	defineTool({
+		name: toolName("recall"),
+		description:
+			"One of the workspace's notes whole, by its `name` from the list you were given. Answers " +
+			"`{ name, summary, text, by, at, version }`: `by` who kept it, a person, the coordinator or a thread.",
+		parameters: MemoryNamed,
+		structuredOutputSchema: MemoryNote,
+		scope: "main",
+		replay: "safe",
+		execute: async (args, _api, context) =>
+			answered(await chord(async (ctx) => (await reporting(coordinator, ctx)).recall(args, ctx), context)),
+	});
+
 /** The tools for what the workspace remembers, the coordinator's and every thread's. */
 export function memoryTools(coordinator: CoordinatorId): readonly HarnessTool[] {
 	const held = (ctx: Ctx<PiRoamPrincipal>) => reporting(coordinator, ctx);
 	return [
-		defineTool({
-			name: toolName("recall"),
-			description:
-				"One of the workspace's notes whole, by its `name` from the list you were given. Answers " +
-				"`{ name, summary, text, by, at, version }`: `by` who kept it, a person, the coordinator or a thread.",
-			parameters: MemoryNamed,
-			structuredOutputSchema: MemoryNote,
-			scope: "main",
-			replay: "safe",
-			execute: async (args, _api, context) =>
-				answered(await chord(async (ctx) => (await held(ctx)).recall(args, ctx), context)),
-		}),
+		recallTool(coordinator),
 		defineTool({
 			name: toolName("remember"),
 			description:

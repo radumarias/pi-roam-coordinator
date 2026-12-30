@@ -49,9 +49,9 @@ const isCounted = (usage: UsageShown | null, session: SessionId) =>
 
 /** What is counted for `session`. */
 const spentBy = (usage: UsageShown | null, session: SessionId) =>
-	usage?.rows.find((row) => row.session === session) ?? { cost: 0, input: 0, cached: 0, output: 0 };
+	usage?.rows.find((row) => row.session === session) ?? { cost: 0, input: 0, output: 0 };
 
-const spent = (cost: number) => ({ cost, input: 10, cached: 5, output: 1 });
+const spent = (cost: number) => ({ cost, input: 10, output: 1 });
 
 describe("what a project spends", () => {
 	it("is counted as each run ends, and stays over a restart", async () => {
@@ -82,6 +82,16 @@ describe("what a project spends", () => {
 		await say(world, thread, "Begin");
 		await saidIn(world, thread, (text) => text.includes("Done."), "the run");
 		await usageOf(world.owner, tea, (all) => spentBy(all, thread).output > 300, "the helper's answer counted");
+	});
+
+	it("counts a thread that archives itself once it is done", async () => {
+		const archive = script("return await tools.pi__sessions__session__archive({});");
+		const model = await modelAnswering(world, [archive, "Done."]);
+		const tea = await coordinatorAnswering(world, []);
+		const thread = await newSession(world, tea.place, "Green tea", { model });
+		await say(world, thread, "Do it, and archive yourself");
+		const all = await usageOf(world.owner, tea, (all) => (all?.others.output ?? 0) > 0, "it once archived");
+		assert.deepEqual(all?.rows, []);
 	});
 
 	it("shows each thread only to who sees it, and none to a guest of one", async () => {
@@ -119,10 +129,10 @@ describe("what a project spends", () => {
 		const plain = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
 		assert.deepEqual([plain.usage, plain.threads[0]?.usage], [undefined, undefined]);
 		const { usage, threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({ usage: true }, ctx));
-		assert.deepEqual(threads[0]?.usage, { cost: "$2.50", read: 10, written: 1 });
+		assert.deepEqual(threads[0]?.usage, { cost: 2.5, read: 10, written: 1 });
 		assert.deepEqual(usage, {
-			all: { cost: "$3.50", read: 20, written: 2 },
-			coordinator: { cost: "$1.00", read: 10, written: 1 },
+			all: { cost: 3.5, read: 20, written: 2 },
+			coordinator: { cost: 1, read: 10, written: 1 },
 		});
 	});
 });

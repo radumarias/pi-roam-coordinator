@@ -39,7 +39,7 @@ export function UsagePart({ workspace, own }: { readonly workspace: WorkspaceId;
 				<ActionRow
 					label={
 						<>
-							{t("usage")} <span className={styles.count}>{totalText(all.cost, usage.more)}</span>
+							{t("usage")} <span className={styles.count}>{costText(all.cost)}</span>
 						</>
 					}
 					onChoose={() => sheet.open(TABLE)}
@@ -54,12 +54,9 @@ export function UsagePart({ workspace, own }: { readonly workspace: WorkspaceId;
 	);
 }
 
-/** `cost`; with `more` there are sessions it leaves out. */
-const totalText = (cost: number, more: boolean) => `${costText(cost)}${more ? "+" : ""}`;
-
 /** Each session's, those the reader doesn't see together, and all. */
 function UsageTable({
-	usage: { rows, others, more },
+	usage: { rows, others },
 	all,
 	own,
 }: {
@@ -70,7 +67,7 @@ function UsageTable({
 	const { t } = useMessages(messages);
 	const names = useTargetNames({ workspaces: rows.map(({ session }) => session) });
 	const nameOf = (session: SessionId) =>
-		session === own ? t("coordinator") : (names.workspaces.get(session)?.name ?? t("usageSomething"));
+		session === own ? t("coordinator") : (names.workspaces.get(session)?.name ?? t("queuedThread"));
 	return (
 		<Stack align="stretch" gap="medium">
 			<Table.Container>
@@ -78,7 +75,7 @@ function UsageTable({
 					<Table.Head>
 						<Table.Row>
 							<Table.HeaderCell scope="col">{t("usageThread")}</Table.HeaderCell>
-							{([t("usageRead"), t("usageWritten"), t("usageCost")] as const).map((title) => (
+							{[t("usageRead"), t("usageWritten"), t("usageCost")].map((title) => (
 								<Table.HeaderCell align="end" key={title} scope="col">
 									{title}
 								</Table.HeaderCell>
@@ -90,7 +87,7 @@ function UsageTable({
 							<SpentRow key={row.session} name={nameOf(row.session)} spent={row} />
 						))}
 						{others.input + others.output === 0 ? null : <SpentRow name={t("usageOthers")} spent={others} />}
-						<SpentRow more={more} name={t("usageAll")} spent={all} />
+						<SpentRow name={t("usageAll")} spent={all} />
 					</Table.Body>
 				</Table.Root>
 			</Table.Container>
@@ -100,24 +97,19 @@ function UsageTable({
 }
 
 /** One line of the table. */
-function SpentRow({
-	name,
-	spent: { input, output, cost },
-	more = false,
-}: {
-	readonly name: string;
-	readonly spent: Spent;
-	readonly more?: boolean;
-}) {
+function SpentRow({ name, spent: { input, output, cost } }: { readonly name: string; readonly spent: Spent }) {
 	return (
 		<Table.Row>
 			<Table.HeaderCell scope="row">{name}</Table.HeaderCell>
-			{[tokensText(input), tokensText(output), totalText(cost, more)].map((text, at) => (
-				// biome-ignore lint/suspicious/noArrayIndexKey: always the same three.
-				<Table.Cell align="end" key={at} measure="nowrap">
-					{text}
-				</Table.Cell>
-			))}
+			<Table.Cell align="end" measure="nowrap">
+				{tokensText(input)}
+			</Table.Cell>
+			<Table.Cell align="end" measure="nowrap">
+				{tokensText(output)}
+			</Table.Cell>
+			<Table.Cell align="end" measure="nowrap">
+				{costText(cost)}
+			</Table.Cell>
 		</Table.Row>
 	);
 }

@@ -1012,7 +1012,7 @@ describe("the app", () => {
 			await newSession(world, tea.place, "Black tea"),
 		];
 		const spend = (session: typeof green, cost: number, input: number) =>
-			reportingAs(world, tea, session, (ref, ctx) => ref.spent({ cost, input, cached: 0, output: 4_200 }, ctx));
+			reportingAs(world, tea, session, (ref, ctx) => ref.spent({ cost, input, output: 4_200 }, ctx));
 		const b = page.browser;
 		await page.open(`/at/w/${tea.place}`);
 		await b.click(`[data-coordinator-tab="context"]`);

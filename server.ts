@@ -94,6 +94,7 @@ import { QUEUE_MAX, shownQueue } from "./room.ts";
 import { schedule, scheduled, serveSchedules, unschedule } from "./schedules.ts";
 import { spentNow, usageSeen } from "./spend.ts";
 import { SpendStore, serveSpendStore } from "./spend-store.ts";
+import { NOTHING_SPENT } from "./spent.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
 import { decide, suggest } from "./suggest.ts";
@@ -436,8 +437,11 @@ export default defineFacet((host, self) => {
 				},
 				usage: () => {
 					const kept = self.liveQuery(spend.spend.of, { coordinator }, { first: SPENDERS_MAX });
-					return self.derive([theRow(), kept, seenSessions()], ([own, { rows, more }, sessions]) =>
-						own === null ? null : usageSeen(rows, new Set(sessions.split(" ")), more),
+					const total = self.liveQuery(spend.totals.of, { coordinator }, { first: 1 });
+					return self.derive(
+						[theRow(), kept, total, seenSessions()],
+						([own, { rows }, { rows: all }, sessions]) =>
+							own === null ? null : usageSeen(rows, all[0] ?? NOTHING_SPENT, new Set(sessions.split(" "))),
 					);
 				},
 				links: () => {
@@ -526,7 +530,7 @@ export default defineFacet((host, self) => {
 					return null;
 				},
 				spent: (all) =>
-					caller.kind === "agent" ? spentNow(host(), known, caller.session, all) : Promise.resolve(null),
+					caller.kind === "agent" ? spentNow(host(), known, caller.session, all) : Promise.resolve(false),
 			};
 		},
 		making: async ({ thing: coordinator, workspace, input }, ctx) => {

@@ -190,15 +190,13 @@ export const WorkShown = obj({
 /** How threads work on code as the settings show it (see `WorkShown`). */
 export type WorkShown = Static<typeof WorkShown>;
 
-/** The most sessions whose usage is read at once: those that spent the most. */
+/** The most sessions whose usage is shown each by itself: those that spent the most. */
 export const SPENDERS_MAX = 1000;
 
 /** What the sessions of a workspace spent: of each the reader sees, the costliest first, and of all others together. */
 export const UsageShown = obj({
 	rows: arr(obj({ session: SessionId, ...SPENT })),
 	others: obj(SPENT),
-	/** There are more than were read. */
-	more: bool(),
 });
 
 /** What the sessions of a workspace spent (see `UsageShown`). */
@@ -221,7 +219,7 @@ export const ThreadLook = obj({
 	resolved: bool(),
 	startedBy: oneOf("coordinator", "person"),
 	lastActivityAt: EpochMs,
-	/** What it spent, where that was asked for. */
+	/** What it spent, where that was asked for and is known. */
 	usage: opt(SpentLook),
 });
 
@@ -857,8 +855,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		ready: method(obj({ at: opt(union([Location, nul()])) }), str()),
 		/** A run of the calling session ended. */
 		ended: method(Run, nul()),
-		/** All that the calling session spent so far. */
-		spent: method(obj(SPENT), nul()),
+		/** All that the calling session spent so far; whether that was kept. */
+		spent: method(obj(SPENT), bool()),
 	},
 	ticks: {
 		read: {

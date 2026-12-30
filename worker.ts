@@ -10,21 +10,25 @@
 // they work for their session's main agent. One someone made Private is told where it is; its reports wait until it is shared. Every
 // session whose place allows it gets the tool that makes a coordinator (`make-tool.ts`).
 
+import { isDeepStrictEqual } from "node:util";
 import {
 	agentKind,
 	agentTool,
+	type Context,
 	type Ctx,
 	defineFacet,
 	isChordError,
 	type PiRoamPrincipal,
+	reportError,
 	type SessionId,
 	sessionOf,
+	sleep,
 	until,
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { type ConversationKey, conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { chord, GenerationTask, hook, type PromptSection, ToolTask, UsageDoc } from "@earendil-works/pi-roam/v1/worker";
+import { type ConversationKey, conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { chord, GenerationTask, hook, type PromptSection, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
 	againAll,
 	againWhen,
@@ -52,7 +56,8 @@ import {
 	threadText,
 } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
-import { spentIn } from "./spent.ts";
+import { Spending, serveSpending } from "./spending.ts";
+import type { Spent } from "./spent.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, listTool, memoryTools, noteTool, proposeTool, quietTool, recallTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
@@ -80,6 +85,7 @@ export default defineFacet((host, self) => {
 	serveThreadMessages(host, (call) => questions.get(call)?.args);
 	serveOwnChat(host);
 	serveAtWork(host);
+	serveSpending(host);
 	const asked = hook(ToolTask, {
 		beforeTool: (call) => {
 			if (call.name !== ASK) return undefined;
@@ -118,9 +124,9 @@ export default defineFacet((host, self) => {
 			return partOf(held, objects, asked, before, ending(held, objects, questions, turns, folder));
 		};
 		// Sessions deeper within the project are no threads, but the project's.
-		const { hooks = [], ...rest }: HarnessPart = held.depth === 1 ? part() : {};
-		const counts = held.depth === 1 ? [counting(held, objects, turns)] : [];
-		return { ...rest, hooks: [...hooks, staying(held, objects), ...counts] };
+		if (held.depth !== 1) return { hooks: [staying(held, objects)] };
+		const { hooks = [], ...rest } = part();
+		return { ...rest, hooks: [...hooks, staying(held, objects), counting(held, turns)] };
 	});
 });
 
@@ -398,19 +404,33 @@ function ending(
 	});
 }
 
-/** Tells what the session spent, as each run of a conversation of it ends, a subagent's too: Roam forgets it. */
-function counting(held: HeldCoordinator, { agent }: SessionObjects, turns: Turns): Hook {
+/** The longest a run waits, once it answered, until what it spent is counted. */
+const COUNT_MS = 3_000;
+
+/**
+ * Tells what the session spent, as each run of a conversation of it ends, a subagent's too: Roam forgets it. Once the run
+ * answered, as one that archives its session has no end, and at each end, however it came.
+ */
+function counting(held: HeldCoordinator, turns: Turns): Hook {
+	/** What was kept last: several that end at once have one say it for all. */
+	let kept: Spent | undefined;
+	const count = (context: Context) =>
+		turns.in("spent", () =>
+			chord(async (ctx) => {
+				const spent = await (await ctx.get(Spending, {})).now({}, ctx);
+				if (isDeepStrictEqual(spent, kept)) return;
+				const coordinator = await getThingWith(CoordinatorKind, held.thing, "report", ctx);
+				kept = (await coordinator.spent(spent, ctx)) ? spent : undefined;
+			}, context),
+		);
 	return hook(GenerationTask, {
-		onRunEnd: (_end, api, context) =>
-			turns.in("spent", () =>
-				chord(async (ctx) => {
-					const { rows } = await until(agent.conversations, () => true, ctx);
-					// This one may not be listed yet.
-					const all = new Set([api.conversationId, ...rows.map((row) => conversationId(row.conversation))]);
-					const spent = spentIn(await Promise.all([...all].map((one) => api.snapshot(UsageDoc, one, context))));
-					await (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).spent(spent, ctx);
-				}, context),
-			),
+		afterRun: async (_run, _api, context) => {
+			// The run waits for it, or its session might be archived first; but not for long.
+			const counted = count(context).catch((error) => reportError("coordinator: counting usage", error, context));
+			await Promise.race([counted, sleep(COUNT_MS, context)]);
+			return undefined;
+		},
+		onRunEnd: (_end, _api, context) => count(context),
 	});
 }
 

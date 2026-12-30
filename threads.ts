@@ -49,6 +49,7 @@ import { mustKnow } from "./repository-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, type Waiting, wait, waiting } from "./room.ts";
 import { lookOfSchedule } from "./schedule.ts";
 import { usageOf } from "./spend.ts";
+import { lookOfSpent } from "./spent.ts";
 import {
 	exploredBy,
 	followsOf,
@@ -515,12 +516,13 @@ export function look(
 				suggestedOf(acting, root),
 				schedulesOf(acting, root),
 				lettersOf(acting, root),
-				withUsage === true ? usageOf({ coordinator: acting.coordinator, own: own.session }, root) : undefined,
+				withUsage === true ? usageOf(acting.coordinator, { threads: sessions, own: own.session }, root) : undefined,
 			]);
 			const looks = threads.map(({ session, name, summary, touchedAt }): ThreadLook => {
 				const row = rows.get(session);
 				const all = folders.get(session) ?? [];
 				const folder = firstOf(all);
+				const cost = spent?.by.get(session);
 				const its = pulls.get(session)?.map((pull) => lookOf(pull, follows.get(session)));
 				const works = folder?.state === "preparing" ? "preparing" : "working";
 				const calledOff = folder !== undefined && folder.texts.length > 0 && !folder.due;
@@ -537,7 +539,7 @@ export function look(
 					resolved: row?.resolved ?? false,
 					startedBy: row?.started === true ? "coordinator" : "person",
 					lastActivityAt: touchedAt,
-					...spent?.of(session),
+					...(cost === undefined ? {} : { usage: lookOfSpent(cost) }),
 				};
 			});
 			const names = new Map<string, string>(threads.map(({ session, name }) => [session, name]));

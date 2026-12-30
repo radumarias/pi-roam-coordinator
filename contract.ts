@@ -190,21 +190,22 @@ export const WorkShown = obj({
 /** How threads work on code as the settings show it (see `WorkShown`). */
 export type WorkShown = Static<typeof WorkShown>;
 
+/** The most sessions that wait for a usage limit shown at once: those that go on next. */
+export const LIMITED_MAX = 1000;
+
 /** A session whose last run ended at its model's usage limit, and when it goes on by itself. */
 export const Limited = obj({ session: SessionId, at: EpochMs });
 
 /** A session that waits for a usage limit (see `Limited`). */
 export type Limited = Static<typeof Limited>;
 
-/** The most sessions whose usage is read at once: those that spent the most. */
+/** The most sessions whose usage is shown each by itself: those that spent the most. */
 export const SPENDERS_MAX = 1000;
 
-/** What the sessions of a workspace spent: of each the reader sees, the costliest first, and of all others together. */
+/** What the sessions of a workspace spent: each the reader sees, the costliest first, and all together. */
 export const UsageShown = obj({
 	rows: arr(obj({ session: SessionId, ...SPENT })),
-	others: obj(SPENT),
-	/** There are more than were read. */
-	more: bool(),
+	all: obj(SPENT),
 });
 
 /** What the sessions of a workspace spent (see `UsageShown`). */
@@ -229,7 +230,7 @@ export const ThreadLook = obj({
 	resolved: bool(),
 	startedBy: oneOf("coordinator", "person"),
 	lastActivityAt: EpochMs,
-	/** What it spent, where that was asked for. */
+	/** What it spent, where that was asked for and is known. */
 	usage: opt(SpentLook),
 });
 
@@ -867,8 +868,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		ready: method(obj({ at: opt(union([Location, nul()])) }), str()),
 		/** A run of the calling session ended. */
 		ended: method(Run, nul()),
-		/** All that the calling session spent so far. */
-		spent: method(obj(SPENT), nul()),
+		/** All that the calling session spent so far; whether that was kept. */
+		spent: method(obj(SPENT), bool()),
 	},
 	ticks: {
 		read: {

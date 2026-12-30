@@ -74,7 +74,8 @@ const RESET_MAX = 35 * DAY;
 export function resetOf(text: string, now: EpochMs): EpochMs | undefined {
 	for (const says of SAYS) {
 		const after = says(text, now);
-		if (after !== undefined) return after >= 0 && after <= RESET_MAX ? epochOf(now + after) : undefined;
+		// A date it may have found is not the one, such as that in a model's name.
+		if (after !== undefined && after >= 0 && after <= RESET_MAX) return epochOf(now + after);
 	}
 	return undefined;
 }

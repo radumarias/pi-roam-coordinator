@@ -3,6 +3,7 @@
 import { type EpochMs, formatTime } from "@earendil-works/pi-roam/v1";
 import type { AlertEvent, AlertForm } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { costText, tokensText } from "./spent.ts";
 
 /** The short name of day `day` of the week, 1 Monday to 7 Sunday. */
 const weekday = (day: number) =>
@@ -19,6 +20,13 @@ export function runTime(at: EpochMs, zone: string, isElsewhere: boolean): string
 		// A zone the server knows and this browser doesn't: by the reader's own clocks, which it says.
 		return formatTime(at, { ...shown, hourCycle: "h23", timeZoneName: "short" });
 	}
+}
+
+/** A time to come by the reader's clocks, with its day where that isn't today. */
+function soonText(at: EpochMs): string {
+	const day = { weekday: "short", day: "numeric", month: "short" } as const;
+	const isToday = new Date(at).toDateString() === new Date().toDateString();
+	return formatTime(at, { ...(isToday ? {} : day), hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
 /** What happened in a thread, after its name. */
@@ -129,6 +137,7 @@ export const messages = coordinatorPlugin.messages({
 		toolsHidden: "Disabled here: agents here and below make no coordinators.",
 		toolMake: "Make coordinators",
 		preparingFolder: "Getting its folder ready",
+		goesOnAt: (at: EpochMs) => `Goes on ${soonText(at)}`,
 		branchFrom: (base: string) => `from ${base}`,
 		folderFailed: (why: string) => `Its folder could not be made: ${why}`,
 		queued: "Queued",
@@ -332,10 +341,11 @@ export const messages = coordinatorPlugin.messages({
 		usageWritten: "Tokens written",
 		usageCost: "Cost",
 		usageOthers: "Archived, deleted and others",
-		usageAll: "Together",
-		usageSomething: "A thread",
+		usageAll: "Total",
+		usageMoney: costText,
+		usageTokens: tokensText,
 		usageAbout:
-			"Counted at the end of each run, at the models' list prices: what a subscription or your provider bills may differ.",
+			"Counted as threads work, at the models' list prices: what a subscription or your provider bills may differ.",
 		files: "Files",
 		filesNone: "Name files and folders here that the threads should know of.",
 		fileAdd: "Add files",
@@ -492,6 +502,7 @@ export const messages = coordinatorPlugin.messages({
 		toolsHidden: "Hier ausgeschaltet: Agenten hier und darunter legen keine Koordinatoren an.",
 		toolMake: "Koordinatoren anlegen",
 		preparingFolder: "Sein Ordner wird vorbereitet",
+		goesOnAt: (at: EpochMs) => `Geht weiter: ${soonText(at)}`,
 		branchFrom: (base: string) => `von ${base}`,
 		folderFailed: (why: string) => `Sein Ordner ließ sich nicht anlegen: ${why}`,
 		queued: "In der Schlange",
@@ -700,10 +711,11 @@ export const messages = coordinatorPlugin.messages({
 		usageWritten: "Tokens geschrieben",
 		usageCost: "Kosten",
 		usageOthers: "Archivierte, gelöschte und andere",
-		usageAll: "Zusammen",
-		usageSomething: "Ein Thread",
+		usageAll: "Gesamt",
+		usageMoney: costText,
+		usageTokens: tokensText,
 		usageAbout:
-			"Gezählt am Ende jedes Laufs, zu den Listenpreisen der Modelle: Was ein Abo oder dein Anbieter berechnet, kann abweichen.",
+			"Gezählt, während die Threads arbeiten, zu den Listenpreisen der Modelle: Was ein Abo oder dein Anbieter berechnet, kann abweichen.",
 		files: "Dateien",
 		filesNone: "Nenne hier Dateien und Ordner, die die Threads kennen sollen.",
 		fileAdd: "Dateien hinzufügen",

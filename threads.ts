@@ -9,6 +9,7 @@ import {
 	BACKGROUND_CONTEXT,
 	type Caller,
 	type Ctx,
+	type EpochMs,
 	epochNow,
 	forbidden,
 	type Host,
@@ -28,6 +29,7 @@ import { giveModel, modelFor } from "./beginning.ts";
 import {
 	type Brief,
 	LETTERS_MAX,
+	LIMITED_MAX,
 	type Looking,
 	OWN_REPOSITORY,
 	SCHEDULES_MAX,
@@ -39,6 +41,7 @@ import {
 } from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
 import { LetterStore } from "./letter-store.ts";
+import { LimitStore } from "./limit-store.ts";
 import { MAKER } from "./maker.ts";
 import { messages } from "./messages.ts";
 import { ThreadMessages } from "./own.ts";
@@ -49,6 +52,7 @@ import { mustKnow } from "./repository-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, type Waiting, wait, waiting } from "./room.ts";
 import { lookOfSchedule } from "./schedule.ts";
 import { usageOf } from "./spend.ts";
+import { lookOfSpent } from "./spent.ts";
 import {
 	exploredBy,
 	followsOf,
@@ -517,13 +521,14 @@ export function look(
 				suggestedOf(acting, root),
 				schedulesOf(acting, root),
 				lettersOf(acting, root),
-				withUsage === true ? usageOf({ coordinator: acting.coordinator, own: own.session }, root) : undefined,
+				withUsage === true ? usageOf(acting.coordinator, { threads: sessions, own: own.session }, root) : undefined,
 				limitsOf(acting, root),
 			]);
 			const looks = threads.map(({ session, name, summary, touchedAt }): ThreadLook => {
 				const row = rows.get(session);
 				const all = folders.get(session) ?? [];
 				const folder = firstOf(all);
+				const cost = spent?.by.get(session);
 				const its = pulls.get(session)?.map((pull) => lookOf(pull, follows.get(session)));
 				const works = folder?.state === "preparing" ? "preparing" : "working";
 				const calledOff = folder !== undefined && folder.texts.length > 0 && !folder.due;
@@ -541,7 +546,7 @@ export function look(
 					resolved: row?.resolved ?? false,
 					startedBy: row?.started === true ? "coordinator" : "person",
 					lastActivityAt: touchedAt,
-					...spent?.of(session),
+					...(cost === undefined ? {} : { usage: lookOfSpent(cost) }),
 				};
 			});
 			const names = new Map<string, string>(threads.map(({ session, name }) => [session, name]));
@@ -557,7 +562,7 @@ export function look(
 /** When its sessions that wait for a usage limit go on. */
 async function limitsOf({ coordinator }: Acting, root: Ctx<PiRoamPrincipal>): Promise<ReadonlyMap<SessionId, EpochMs>> {
 	const { limits } = await root.get(LimitStore, {});
-	const { items } = await limits.waiting.page({ coordinator }, NOTES_MAX, root);
+	const { items } = await limits.waiting.page({ coordinator }, LIMITED_MAX, root);
 	return new Map(items.map(({ session, at }) => [session, at]));
 }
 

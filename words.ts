@@ -177,7 +177,8 @@ export function limitedText({
 	readonly why: string;
 }): string {
 	const how = isKnown ? "when that resets" : "to see whether that has reset";
-	return `It reached its model's usage limit. It goes on by itself at ${timeText(at)}, ${how}: nothing is needed.\n\n${why}`;
+	// The time by itself: the first line stands in the list, where it would be past after the next try.
+	return `It reached its model's usage limit.\n\nIt goes on by itself at ${timeText(at)}, ${how}: nothing is needed.\n\n${why}`;
 }
 
 /** Up to when a thread was seen that just began. */

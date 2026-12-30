@@ -15,9 +15,9 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { Bell } from "./bell.ts";
-import { AtWork } from "./own.ts";
 import { againAt, isLimit, resetOf } from "./limit.ts";
 import { LimitStore } from "./limit-store.ts";
+import { AtWork } from "./own.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore } from "./queue-store.ts";
 import { enqueue, giving, toHear } from "./room.ts";
@@ -36,25 +36,28 @@ const GO_ON =
 	"where you were, unless people told you otherwise since.";
 
 /**
- * Run `run` of `session` as its report is to say it: one that failed on a limit is tried again, which is noted, and says
- * so; of the tries that fail as well nothing is said until there are no more.
+ * Run `run` of `session` as its report is to say it, and whether it `goesOn`: one that failed on a limit is tried again,
+ * which is noted, and says so; of those that fail as well after it nothing is said until there are no more.
  */
 export async function limited(
 	{ coordinator }: Known,
 	session: SessionId,
 	run: Run,
 	root: Root,
-): Promise<Run> {
+): Promise<{ readonly ran: Run; readonly goesOn: boolean }> {
 	const limits = await root.get(LimitStore, {});
-	const tries = ((await limits.of({ session }, root))?.tries ?? 0) + 1;
+	const before = await limits.of({ session }, root);
+	// One that someone gave more before its time wasn't tried by us.
+	const tries = before === null ? 1 : before.at === NO_TIME ? before.tries + 1 : before.tries;
 	const at = run.outcome === "failed" && isLimit(run.text) ? againAt(run.text, tries, run.endedAt) : undefined;
 	if (at === undefined) {
 		await limits.forget({ session }, root);
-		return run;
+		return { ran: run, goesOn: false };
 	}
 	await limits.put({ coordinator, session, tries, at }, root);
 	const isKnown = resetOf(run.text, run.endedAt) !== undefined;
-	return { ...run, text: limitedText({ at, isKnown, why: run.text }), news: run.news && tries === 1 };
+	const text = limitedText({ at, isKnown, why: run.text });
+	return { ran: { ...run, text, news: run.news && before === null }, goesOn: true };
 }
 
 /** Has sessions go on once it is time, for as long as the plugin runs (see the file's head). */

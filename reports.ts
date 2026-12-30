@@ -264,7 +264,7 @@ export function ended(host: Root, known: Known, session: SessionId, ended: Run):
 		const own = await ownOf(known, root);
 		if ((await placed(session, root))?.parent !== own.place) return null;
 		await touched(own.place, root);
-		const ran = await limited(known, session, ended, root);
+		const { ran, goesOn } = await limited(known, session, ended, root);
 		const run = explored && ran.outcome === "answered" ? { ...ran, text: EXPLORED, quiet: true } : ran;
 		// Its own run's end has what waited for that go.
 		if (session !== own.session) {
@@ -282,11 +282,11 @@ export function ended(host: Root, known: Known, session: SessionId, ended: Run):
 				const isMissed = news.reports.some(({ outcome }) => outcome === "missed");
 				// What was proposed waits for people, though not for the coordinator.
 				const isDone = (!isQuiet || explored) && !news.asking;
-				await notifyRun(coordinator, session, run, { isMissed, isDone }, root);
+				await notifyRun(coordinator, session, run, { isMissed, isDone, goesOn }, root);
 				await store.record({ coordinator, session, ...news, ...(done ? { resolved: true } : {}) }, root);
 				if (isRun) await queue.endRun({ thread: session }, root);
 			});
-		} else await notifyRun(known.coordinator, session, run, { isMissed: false, isDone: false }, root);
+		} else await notifyRun(known.coordinator, session, run, { isMissed: false, isDone: false, goesOn }, root);
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
 		const goes = async (own: Ctx<PiRoamPrincipal>) =>
 			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own, session);

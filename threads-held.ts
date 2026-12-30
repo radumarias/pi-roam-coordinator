@@ -30,7 +30,7 @@ const CHILDREN = ["children"] as const;
 export function useThreads(workspace: WorkspaceId, held: CoordinatorHeld): ThreadsHeld {
 	const hold = useWorkspace(workspace, CHILDREN);
 	const requests = useWaiting();
-	const { session: own, threads: notes, folders, pulls, readOnly } = held.data;
+	const { session: own, threads: notes, folders, pulls, readOnly, limits } = held.data;
 	return useMemo(() => {
 		if (hold.kind !== "ready") return hold;
 		const rows = hold.held.data.children.rows.flatMap((row): ThreadRow[] => {
@@ -47,6 +47,7 @@ export function useThreads(workspace: WorkspaceId, held: CoordinatorHeld): Threa
 			),
 			pulls: Map.groupBy(pulls.rows, (pull) => pull.session),
 			readOnly: new Set(readOnly),
+			limits: new Map(limits.map(({ session, at }) => [session, at])),
 			markOf,
 			readAt,
 			now: Date.now(),
@@ -55,7 +56,7 @@ export function useThreads(workspace: WorkspaceId, held: CoordinatorHeld): Threa
 		const quiet =
 			chat?.kind === "present" && chat.attention === "none" && (chat.summary?.answeredAt ?? NO_TIME) === NO_TIME;
 		return { kind: "ready", groups, count: rows.length, fresh: rows.length === 0 && quiet };
-	}, [hold, notes, own, requests, folders, pulls, readOnly]);
+	}, [hold, notes, own, requests, folders, pulls, readOnly, limits]);
 }
 
 /** The reader's read mark on a session's row; `undefined`: none stored, never opened. */

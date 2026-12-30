@@ -242,11 +242,23 @@ its name wasn't enough, and chooses.
 Context shows what the project spent on models. Open it for each thread's tokens and cost, the costliest first, with the
 coordinator's own and those of archived and deleted threads.
 
-- It is counted at the end of each run, with what the thread's subagents spent. Sessions from before this version count
-  once they run again.
+- It is counted while a thread works and at the end of each run, with what its subagents spent. Sessions from before this
+  version count once they run again.
 - The cost is an estimate at the models' list prices. With a subscription you pay no such amount.
-- What a Private session spends isn't counted while it is Private.
+- What a session spent before it was made Private stays counted. What it spends while Private is added once it is shared
+  again and runs.
+- A thread moved to another project takes its usage along.
 - The coordinator reads the same when you ask it what something cost.
+
+## Usage limits
+
+A thread whose run ends at its model's usage limit goes on by itself, and so does the coordinator. The list says when.
+
+- That is when the limit resets, where the provider says so. Else it is tried again after 5 minutes, then after 10, 20
+  and 40, then each hour. After 12 tries in a row it is left to you, as any failure is.
+- Write in the thread to have it go on now, perhaps after you gave it another model. Resolve it, or have the coordinator
+  stop it, to keep it as it is.
+- What can't pass by waiting, such as an empty balance, is a failure as before.
 
 ## Alerts
 

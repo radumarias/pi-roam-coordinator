@@ -47,6 +47,7 @@ describe("when it resets", () => {
 		[`{"error":{"resets_at":${(NOW + HOUR) / 1000}}}`, HOUR],
 		["You will regain access on 2026-10-23 at 00:00 UTC.", 14 * HOUR],
 		["resets at 2026-10-22T12:30:00Z", 2.5 * HOUR],
+		["Rate limit reached for gpt-5-2025-08-07. Please try again in 6m0s.", 6 * MINUTE],
 	];
 	for (const [text, after] of cases)
 		it(`is read from "${text.slice(0, 50)}"`, () => assert.equal(resetOf(text, NOW), NOW + after));

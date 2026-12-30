@@ -1012,7 +1012,7 @@ describe("the app", () => {
 			await newSession(world, tea.place, "Black tea"),
 		];
 		const spend = (session: typeof green, cost: number, input: number) =>
-			reportingAs(world, tea, session, (ref, ctx) => ref.spent({ cost, input, cached: 0, output: 4_200 }, ctx));
+			reportingAs(world, tea, session, (ref, ctx) => ref.spent({ cost, input, output: 4_200 }, ctx));
 		const b = page.browser;
 		await page.open(`/at/w/${tea.place}`);
 		await b.click(`[data-coordinator-tab="context"]`);
@@ -1033,7 +1033,7 @@ describe("the app", () => {
 			"Black tea|5M|4.2K|$3.40",
 			"Green tea|1.3M|4.2K|$1.25",
 			"Coordinator|900|4.2K|<$0.01",
-			"Together|6.3M|12.6K|$4.65",
+			"Total|6.3M|12.6K|$4.65",
 		]);
 		await b.settled("[data-coordinator-usage-table]");
 		await shot(b, "98-usage-table");

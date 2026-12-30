@@ -180,6 +180,7 @@ function Row({
 	const stopped = thread.status.summary?.run === "stopped";
 	// A question someone else is to answer: the reader's own stands under the row.
 	const waits = thread.asking && thread.requests.length === 0;
+	const { goesOnAt } = thread;
 	const state = thread.preparing ? "preparing" : waits ? "waitsForAnswer" : stopped ? "stopped" : undefined;
 	return (
 		<div className={styles.thread} data-coordinator-thread-row={thread.session}>
@@ -190,7 +191,7 @@ function Row({
 				ref={link}
 			>
 				<span className={styles.mark}>
-					<StatusMark reason={reasonOf(thread.status)} status={thread.mark} />
+					<StatusMark reason={reasonOf(thread.status)} status={goesOnAt === undefined ? thread.mark : "idle"} />
 				</span>
 				<span className={styles.words}>
 					<span className={styles.nameLine}>
@@ -206,12 +207,15 @@ function Row({
 							</span>
 						) : null}
 					</span>
-					{state !== undefined || thread.readOnly || thread.line !== "" ? (
+					{state !== undefined || goesOnAt !== undefined || thread.readOnly || thread.line !== "" ? (
 						<span className={styles.line}>
 							{state === undefined ? null : (
 								<span data-coordinator-state={state}>
 									{t(state === "preparing" ? "preparingFolder" : state)}
 								</span>
+							)}
+							{goesOnAt === undefined ? null : (
+								<span data-coordinator-goes-on="">{t("goesOnAt", goesOnAt)}</span>
 							)}
 							{thread.readOnly ? <span data-coordinator-only-reads="">{t("onlyReads")}</span> : null}
 							{thread.line === "" ? null : <span>{thread.line}</span>}

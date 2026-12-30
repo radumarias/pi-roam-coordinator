@@ -32,6 +32,7 @@ function grouped(
 		folders = {} as Record<string, FolderState>,
 		pulls = {} as Record<string, PullState | readonly PullState[]>,
 		stuck = [] as string[],
+		limited = [] as string[],
 	} = {},
 ) {
 	const of = (names: readonly string[]) =>
@@ -43,6 +44,7 @@ function grouped(
 		notes: new Map(notes),
 		requests: new Map(of(asking).map((session) => [session, ["a request"]])),
 		readOnly: new Set(),
+		limits: new Map(of(limited).map((session) => [session, epochOf(NOW + 1_000)])),
 		folders: new Map(rows.flatMap(({ name, session }) => (folders[name] ? [[session, folders[name]]] : []))),
 		pulls: new Map(
 			rows.flatMap(({ name, session }) => {
@@ -87,6 +89,16 @@ describe("the overview's groups", () => {
 		const failed = { broken: "failed", "goes on": "failed", done: "failed" } as const;
 		assert.deepEqual(grouped(rows, { folders: failed, resolved: ["done"] }), {
 			waiting: ["broken"],
+			working: ["goes on"],
+			resolved: ["done"],
+		});
+	});
+
+	it("counts one that goes on by itself after a usage limit as at work, unless it is resolved or asks", () => {
+		const failed = { attention: "failed" } as const;
+		const rows = [row("goes on", failed), row("done", failed), row("asks", failed), row("failed", failed)];
+		assert.deepEqual(grouped(rows, { limited: ["goes on", "done", "asks"], resolved: ["done"], asking: ["asks"] }), {
+			waiting: ["asks", "failed"],
 			working: ["goes on"],
 			resolved: ["done"],
 		});
@@ -203,6 +215,7 @@ describe("the overview's groups", () => {
 			),
 			requests: new Map(),
 			readOnly: new Set(),
+			limits: new Map(),
 			folders: new Map(),
 			pulls: new Map(),
 			markOf,

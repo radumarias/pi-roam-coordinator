@@ -9,6 +9,19 @@ import { toolName } from "./tool-names.ts";
 /** `text`, such as a name or what something is for, in one line. */
 export const inOneLine = (text: string) => text.trim().replace(/\s+/g, " ");
 
+/** The signs that have an emoji shown as one, or two as one; anywhere else nobody sees them. */
+const SHOWN_AS_EMOJI =
+	/(?<=\p{Extended_Pictographic})\ufe0f|(?<=\p{Extended_Pictographic}|\ufe0f)\u200d(?=\p{Extended_Pictographic})/gu;
+
+/**
+ * What someone who reads a text doesn't see, or not where it stands: characters that show nothing or only steer others,
+ * and gaps of many lines or spaces.
+ */
+const UNSEEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|\n(?:[^\S\n]*\n){4}|[^\S\n]{100}/u;
+
+/** Whether someone who reads `text` sees all of it. */
+export const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(SHOWN_AS_EMOJI, ""));
+
 /**
  * The line a thread shows of `text`: its first line with words, without Markdown's marks, cut at `LINE_MAX`. One that
  * only announces the next ("The line is:") takes it along, so it never stops where the news begins.

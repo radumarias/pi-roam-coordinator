@@ -222,6 +222,21 @@ each time a new thread starts with that task, and its report comes to the coordi
 - Each run is a new thread that knows its task and the workspace's notes, not what the last one found.
 - Editors, and the coordinator when someone asks it, add, change, switch off and delete schedules. A workspace has at most 20.
 
+## Messages between projects
+
+Ask the coordinator to tell or ask another project something, and it writes to that project's coordinator. Nothing goes
+before a person here has read it: the message waits above the threads, and an Editor opens it, picks the project where
+its name wasn't enough, and chooses.
+
+- **Allow once** sends this one. **Always allow** also sends what it writes there later without asking, until you take
+  that back under **Other projects** in the Coordinator's settings. **Deny** drops it, and the coordinator is told.
+- You can let a message go only to a project where you may write yourself, as a Participant or above. Once you may not any
+  more, what you always allowed waits again.
+- The other coordinator may answer each message once, without asking there. It is told that an agent wrote, not a person,
+  and to ask its own people before it does any work for it.
+- Roam's own messages between agents stay within the project: its coordinator and threads can't reach another project's
+  sessions with them.
+
 ## Alerts
 
 In the Coordinator's settings you choose what you hear of while you look elsewhere: a thread that asks something, one

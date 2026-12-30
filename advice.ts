@@ -29,22 +29,10 @@ import { ownZone, tidied } from "./schedule.ts";
 import { nextOf, schedule } from "./schedules.ts";
 import { exploredBy, type Own, ownOf, standing } from "./standing.ts";
 import { type Acting, asPerson, taskOf, threadAt } from "./threads.ts";
+import { isSeen } from "./words.ts";
 import { setWork } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
-
-/** The signs that have an emoji shown as one, or two as one; anywhere else nobody sees them. */
-const SHOWN_AS_EMOJI =
-	/(?<=\p{Extended_Pictographic})\ufe0f|(?<=\p{Extended_Pictographic}|\ufe0f)\u200d(?=\p{Extended_Pictographic})/gu;
-
-/**
- * What someone who reads a text doesn't see, or not where it stands: characters that show nothing or only steer others,
- * and gaps of many lines or spaces.
- */
-const UNSEEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|\n(?:[^\S\n]*\n){4}|[^\S\n]{100}/u;
-
-/** Whether someone who reads `text` sees all of it. */
-const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(SHOWN_AS_EMOJI, ""));
 
 /** Has a thread look through the workspace's project as soon as there is room; refused while one is about to or at it. */
 export function explore(acting: Acting, opened: WorkspaceId, ctx: Root): Promise<null> {

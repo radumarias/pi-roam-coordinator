@@ -41,6 +41,27 @@ const EXPLORING: ReadonlySet<string> = new Set([
 	...(["list", "propose", "recall"] as const).map(toolName),
 ]);
 
+/** Those of Roam that reach another session's agent. */
+const REACHING: readonly string[] = ["send", "answer", "stop"].map((verb) =>
+	agentTool("pi.agent-to-agent.messages", verb),
+);
+
+/** The session a call of tool `name` with `args` reaches past the coordinator; `undefined` where it reaches none. */
+export function reaches(name: string, args: unknown): string | undefined {
+	if (!REACHING.includes(name)) return undefined;
+	// Trust boundary: a call's arguments are the model's.
+	const session = (args as { readonly session?: unknown } | null | undefined)?.session;
+	return typeof session === "string" ? session : undefined;
+}
+
+/** Why neither the coordinator's agent (`isCoordinator`) nor a thread's may call such a tool for another project's session. */
+export function goesElsewhere(isCoordinator: boolean): string {
+	const instead = isCoordinator
+		? `Write to its coordinator with ${toolName("write")}: people let that go.`
+		: "Say in your report what it should know or be asked: the coordinator writes there.";
+	return `That session belongs to another project. Nothing was sent, read or stopped. ${instead}`;
+}
+
 /** Why no agent of a thread that only reads may call tool `name`, `explores` where it was asked for a setup; `undefined` where it may. */
 export function onlyReads(name: string, explores: boolean): string | undefined {
 	if (CHANGING.includes(name)) return ONLY_READS;

@@ -17,6 +17,7 @@ import {
 	defineFacet,
 	isChordError,
 	type PiRoamPrincipal,
+	type SessionId,
 	sessionOf,
 	until,
 	Workspace,
@@ -39,13 +40,14 @@ import { serveAtWork } from "./at-work.ts";
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
 import { serveOwnChat } from "./own-chat.ts";
-import { heldBack, onlyReads } from "./own-work.ts";
+import { goesElsewhere, heldBack, onlyReads, reaches } from "./own-work.ts";
 import {
 	coordinatorText,
 	exploringText,
 	filesText,
 	memoryText,
 	privateText,
+	projectsText,
 	repositoriesText,
 	threadText,
 } from "./prompts.ts";
@@ -115,7 +117,7 @@ export default defineFacet((host, self) => {
 					held,
 					objects,
 					asked,
-					[writing(held), readying(held, objects, folder)],
+					[writing(held), staying(held, objects), readying(held, objects, folder)],
 					ending(held, objects, questions, turns, folder),
 				);
 	});
@@ -163,15 +165,16 @@ function partOf(
 			return {
 				again,
 				description:
-					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room, suggest some for people to start, set a schedule for one. And its notes: read, keep, drop one.",
+					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room, suggest some for people to start, set a schedule for one, write to another project's coordinator. And its notes: read, keep, drop one.",
 				tools: [...coordinatorTools(held.thing), ...memoryTools(held.thing)],
 				prompt: [
 					sectionOf(held, objects),
 					added(held, objects),
 					repositories(held, objects),
 					remembered(held, objects),
+					projects(held, objects),
 				],
-				hooks: [asked, handingOn(objects), ending],
+				hooks: [asked, handingOn(objects), staying(held, objects), ending],
 			};
 		case "thread":
 			return {
@@ -255,6 +258,12 @@ const repositories = (held: HeldCoordinator, objects: SessionObjects) =>
 		),
 	);
 
+/** The coordinator's list of the projects it may write to by itself. */
+const projects = (held: HeldCoordinator, objects: SessionObjects) =>
+	listed("workspace_projects", held, objects, async (read, _main, ctx) =>
+		projectsText(await until(read.links, () => true, ctx)),
+	);
+
 /**
  * A section `key` of the main conversation alone, with what `text` makes of the Coordinator (right after a start it may
  * not be known yet, and is waited for).
@@ -328,6 +337,22 @@ function writing(held: HeldCoordinator): Hook {
 			);
 			const why = reads || explores ? onlyReads(name, explores) : undefined;
 			return why === undefined ? undefined : { block: why };
+		},
+	});
+}
+
+/** Keeps Roam's own messages between agents within the project: what goes to another's, people let go (`letters.ts`). */
+function staying(held: HeldCoordinator, objects: SessionObjects): Hook {
+	return hook(ToolTask, {
+		beforeTool: async ({ name, arguments: args }, _api, context) => {
+			const session = reaches(name, args);
+			if (session === undefined) return undefined;
+			const isElsewhere = await chord(async (ctx) => {
+				const coordinator = await getThingWith(CoordinatorKind, held.thing, "report", ctx);
+				// Cast: any text finds a session or none.
+				return coordinator.isElsewhere({ session: session as SessionId }, ctx);
+			}, context);
+			return isElsewhere ? { block: goesElsewhere(roleOf(held, objects) === "coordinator") } : undefined;
 		},
 	});
 }

@@ -32,6 +32,8 @@
 - **Files** in Context: files and folders you name to all threads, picked on the computer or uploaded from yours.
 - **Suggest a setup**: a thread reads a new project first and suggests a set-up command, instructions, schedules and
   first tasks, which you accept one by one.
+- **Messages to other projects**: the coordinator can write to another project's, once you have read the message and allow
+  it: once, always, or not at all. Roam's own messages between agents no longer go from one project to another.
 
 ### Fixed
 

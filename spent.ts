@@ -56,18 +56,20 @@ export function withSpent(one: Spent, other: Spent, way: "on" | "off" = "on"): S
 /** `all` together. */
 export const sumOf = (all: readonly Spent[]): Spent => all.reduce((sum, one) => withSpent(sum, one), NOTHING_SPENT);
 
+/** How numbers are written, each once: a formatter is kept for each of these. */
+const CENTS = { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 } as const;
+const DOLLARS = { ...CENTS, minimumFractionDigits: 0, maximumFractionDigits: 0 } as const;
+const SHORT = { notation: "compact", maximumFractionDigits: 1 } as const;
+
 /** `cost` in dollars, as people read money: whole ones from a hundred on, and what is less than a cent as that. */
 export function costText(cost: number): string {
 	const dollars = cost / MILLION;
 	if (cost > 0 && dollars < 0.01) return `<${costText(MILLION / 100)}`;
-	const digits = dollars >= 99.995 ? 0 : 2;
-	const cents = { minimumFractionDigits: digits, maximumFractionDigits: digits };
-	return formatNumber(dollars, { style: "currency", currency: "USD", ...cents });
+	return formatNumber(dollars, dollars >= 99.995 ? DOLLARS : CENTS);
 }
 
 /** `tokens` in short, such as 1.2M. */
-export const tokensText = (tokens: number): string =>
-	formatNumber(tokens, { notation: "compact", maximumFractionDigits: 1 });
+export const tokensText = (tokens: number): string => formatNumber(tokens, SHORT);
 
 /** `spent` as agents read it, to a hundredth of a cent. */
 export const lookOfSpent = ({ cost, input, output }: Spent): Static<typeof SpentLook> => ({

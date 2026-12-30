@@ -12,6 +12,7 @@ import {
 	until,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { testRepo } from "./repo.ts";
 import {
@@ -24,6 +25,7 @@ import {
 	pluginCopy,
 	queueOf,
 	saidIn,
+	say,
 	script,
 	sessionsIn,
 	type Tea,
@@ -63,6 +65,11 @@ describe("all work paused", () => {
 		await saidIn(world, thread!, (text) => text.includes("sleep 120"), "it at work");
 		// Heard at the run's end, which a stop would drop.
 		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread: thread!, message: "The docs, too." }, ctx));
+		await world.t.host.root(async (ctx) => {
+			const control = await ctx.get(SessionControl, { session: thread! });
+			const author = { kind: "agent", session: thread!, name: "Another" } as const;
+			await control.send({ text: "Mind the tests.", author, requestId: "other" }, ctx);
+		}, context);
 		await pause(tea, true);
 		await eventually(async () => (await look(tea)).working === 0, "it stopped");
 		assert.equal((await look(tea)).paused, true);
@@ -86,7 +93,7 @@ describe("all work paused", () => {
 		await pause(tea, false);
 		const said = await saidIn(world, thread!, (text) => text.includes("Went on."), "it going on");
 		assert.match(said, /In green, too\./);
-		assert.match(said, /goes on[\s\S]*The docs, too\./);
+		assert.match(said, /goes on[\s\S]*The docs, too\.[\s\S]*Another[\s\S]*Mind the tests\./);
 		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 3, "the second");
 		await saidIn(world, names.get("Two")!, (text) => text.includes("Done."), "the second's work");
 		await queueOf(world, world.owner, tea, (all) => all.length === 0, "nothing left");
@@ -167,6 +174,46 @@ describe("all work paused", () => {
 		assert.doesNotMatch(await saidIn(world, thread!, () => true, "nothing"), /Do One/);
 		await pause(tea, false);
 		assert.match(await saidIn(world, thread!, (text) => text.includes("Done."), "its work"), /Do One/);
+	});
+
+	it("leaves what is resolved so, and asked again stops what a person began, once told to go on", async () => {
+		const repo = await testRepo(world.t.home);
+		const slow = callAnswer("bash", { command: "sleep 120" });
+		const model = await modelAnswering(world, [slow, slow, "Went on.", "And that."]);
+		const tea = await coordinatorAnswering(world, ["Heard.", "Heard."], { folder: repo.root });
+		const start = (title: string) =>
+			coordinatingAs(world, tea, (ref, ctx) => ref.start({ title, brief: `Do ${title}`, model }, ctx));
+		const { thread } = await start("One");
+		await saidIn(world, thread!, (text) => text.includes("sleep 120"), "it at work");
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "configure")!.setWork({ setup: "sleep 5" }, ctx),
+		);
+		const { thread: done } = await start("Two");
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.setResolved({ thread: done!, resolved: true }, ctx),
+		);
+		await pause(tea, true);
+		const waits = await queueOf(world, world.owner, tea, () => true, "it");
+		assert.deepEqual(
+			waits.map((one) => one.thread),
+			[thread],
+		);
+		await say(world, thread!, "Look at this first");
+		await saidIn(world, thread!, (text) => text.split("sleep 120").length === 3, "at work for a person");
+		await pause(tea, true);
+		await eventually(async () => (await look(tea)).working === 0, "it stopped again");
+		await pause(tea, false);
+		const said = await saidIn(world, thread!, (text) => text.includes("Went on."), "it going on");
+		assert.equal(said.split("goes on now").length, 2);
+		await foldersOf(
+			world,
+			world.owner,
+			tea,
+			(all) => all.every(({ state }) => state !== "preparing"),
+			"both folders",
+		);
+		assert.equal((await look(tea)).threads.find((one) => one.thread === done)?.resolved, true);
+		assert.doesNotMatch(await saidIn(world, done!, () => true, "nothing"), /Do Two/);
 	});
 
 	it("is an Editor's to do, never an agent's", async () => {

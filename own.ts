@@ -27,7 +27,10 @@ export const AtWork = coordinatorPlugin.remote("at-work", {
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
 	methods: {
-		/** The conversations with a run, the main one last, and what session `by`'s agent told it that it didn't hear yet. */
+		/**
+		 * The conversations with a run, the main one first, and what agents told that one that it didn't hear yet: `by`'s,
+		 * the coordinator's session, as it is, others' with their names.
+		 */
 		now: method(obj({ by: SessionId }), obj({ conversations: arr(ConversationKey), unheard: arr(str()) })),
 	},
 });

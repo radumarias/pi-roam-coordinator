@@ -1,4 +1,4 @@
-// `AtWork` on a thread's worker: what a stop of all it does has to reach, and what of the coordinator's it would drop.
+// `AtWork` on a thread's worker: what a stop of all it does has to reach, and what agents told it that would be dropped.
 
 import type { FacetHost, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { conversationId, inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
@@ -15,11 +15,7 @@ export function serveAtWork(host: FacetHost<PiRoamPrincipal>): void {
 			return {
 				now: async ({ by }, ctx) => {
 					const { open, main, known } = await find(ctx);
-					// Subagents first: what tells the main agent of their end then waits behind its run, and starts none.
-					const all = [
-						...new Set([...known.conversations.keys()].filter((one) => one !== known.main)),
-						known.main,
-					];
+					const all = [...new Set([known.main, ...known.conversations.keys()])];
 					const runs = await Promise.all(
 						all.map(async (one) => (await open.durable.snapshot(LiveDoc, conversationId(one), ctx))?.run),
 					);
@@ -27,10 +23,11 @@ export function serveAtWork(host: FacetHost<PiRoamPrincipal>): void {
 					const unheard = inbox.flatMap((item) => {
 						if (item.mode === "write") return [];
 						const author = inputAuthor(item.entry);
-						if (author?.kind !== "agent" || author.session !== by) return [];
+						if (author?.kind !== "agent") return [];
 						// Cast: an input the harness placed is a user message's parts, the sender block first (`inputDraft`).
 						const parts = saidParts(item.content as readonly { type: string; text?: string }[], item.entry);
-						return [parts.map(({ text = "" }) => text).join("\n\n")];
+						const said = parts.map(({ text = "" }) => text).join("\n\n");
+						return [author.session === by ? said : `${author.name}, another agent, told you: ${said}`];
 					});
 					return { conversations: all.filter((_one, at) => runs[at] !== undefined), unheard };
 				},

@@ -82,8 +82,8 @@ threads.
 - **Pause all**, above the threads, stops those at work with their subagents and holds all that is to begin: what the
   coordinator starts or tells and news of pull requests wait in the queue. The app sees to it, not the model. The
   stopped threads wait there first, to go on at **Resume**, as many at once as may work; take one out and it stays
-  stopped. You can still write to the coordinator, and to a thread yourself, which answers. A Private session is left
-  alone.
+  stopped. You can still write to the coordinator, and to a thread yourself, which answers. What people had written to a
+  thread at work that it didn't read yet goes back to their composer, as with any Stop. A Private session is left alone.
 - **Two models:** the settings have the coordinator's model, the one under its chat, and the one new threads begin with.
   A strong one to plan and a smaller one for the work saves credit. A task may still name another when you ask for one.
 - **A branch and folder per thread:** where the place's folder is in a git repository, each thread the coordinator starts

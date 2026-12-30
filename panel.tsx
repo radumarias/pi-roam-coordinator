@@ -98,11 +98,12 @@ function Lists({ workspace, held, threads, shown }: PanelProps) {
 	const { paused, queue } = held.data;
 	// Where nothing is at work there is nothing to pause.
 	const isIdle = threads.kind !== "ready" || (threads.count === 0 && queue.rows.length === 0);
+	const atWork = threads.kind === "ready" && threads.groups.get("working")!.length > 0;
 	const list = context ? (
 		<ContextTab workspace={workspace} />
 	) : (
 		<>
-			{isIdle && !paused ? null : <PauseBar configure={held.can.configure} paused={paused} />}
+			{isIdle && !paused ? null : <PauseBar atWork={atWork} configure={held.can.configure} paused={paused} />}
 			<Overview
 				folders={held.data.folders.rows}
 				queue={queue.rows}

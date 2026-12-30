@@ -16,9 +16,12 @@ import {
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { AtWork } from "./own.ts";
 import { PauseStore } from "./pause-store.ts";
-import { enqueue, giving, toHear } from "./room.ts";
+import { QueueStore } from "./queue-store.ts";
+import { enqueue, giving, toHear, waiting } from "./room.ts";
 import { type Own, ownOf, standing } from "./standing.ts";
+import { CoordinatorStore } from "./store.ts";
 import { type Acting, calledOff } from "./threads.ts";
+import { WorkStore } from "./work-store.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
@@ -32,12 +35,16 @@ const LOOKS_MAX = 40;
 const LOOKS_MS = 250;
 
 /** Pauses all work, or has it go on: a person's to say. Asked again, it stops what began since. */
-export async function setPaused(acting: Acting, isPaused: boolean): Promise<null> {
-	const { caller, coordinator, turns, next, bell } = acting;
+export async function setPaused(asked: Acting, isPaused: boolean): Promise<null> {
+	const { caller, coordinator, turns, next, bell } = asked;
 	if (caller.kind !== "person") throw forbidden("coordinator: a person pauses work and has it go on");
 	// To its end, though whoever asked is gone: what is stopped must be known to go on. And one after another.
 	return turns.in(`pause:${coordinator}`, () =>
-		acting.host().root(async (root) => {
+		asked.host().root(async (root) => {
+			// Of its own: the page's end with it.
+			const store = await root.get(CoordinatorStore, {});
+			const queue = await root.get(QueueStore, {});
+			const acting = { ...asked, store, queue, work: await root.get(WorkStore, {}) };
 			try {
 				if (isPaused) await pause(acting, root);
 				else await (await root.get(PauseStore, {})).clear({ coordinator }, root);
@@ -60,18 +67,25 @@ async function pause(acting: Acting, root: Root): Promise<void> {
 		return { own, found: await standing(acting, own, root) };
 	});
 	const atWork = found.threads.map(({ session }) => session).filter((session) => found.working.has(session));
+	// One that is resolved goes on with nothing: it is only stopped.
+	const goOn = atWork.filter((session) => found.rows.get(session)?.resolved !== true);
+	const queued = await waiting(acting, found, root);
 	// Known before it is stopped: a restart between loses none. The last first, as each goes before the others.
 	const waits = new Map<SessionId, string>();
-	for (const thread of atWork.toReversed()) {
+	for (const thread of goOn.toReversed()) {
+		const texts = queued.filter((one) => one.thread === thread).map(({ id }) => queue.text({ id }, root));
+		// Paused before, it is to hear that already.
+		if ((await Promise.all(texts)).some((text) => text.includes(GO_ON))) continue;
 		const id = await enqueue(acting, thread, toHear(GO_ON), root);
 		await queue.first({ id, coordinator }, root);
 		waits.set(thread, id);
 	}
 	const ends = await Promise.allSettled(
 		atWork.map(async (thread) => {
-			if (await quieted(acting, own, thread, root)) return;
+			const isStopped = await quieted(acting, own, thread, goOn.includes(thread), root);
+			const id = waits.get(thread);
+			if (isStopped || id === undefined) return;
 			// It was done just then: only what it was told since still waits.
-			const id = waits.get(thread)!;
 			await giving(acting, async () => {
 				if ((await queue.text({ id }, root)) === GO_ON) await queue.remove({ id, coordinator }, root);
 			});
@@ -87,11 +101,12 @@ async function pause(acting: Acting, root: Root): Promise<void> {
 }
 
 /**
- * Stops all a thread does, its subagents too, until it is quiet: the end of one may wake another. What the coordinator
- * told it that it didn't hear yet, which a stop drops, waits with what it hears first. `false` where it did nothing.
+ * Stops all a thread does, its subagents too, until it is quiet: the end of one may wake another. Where it
+ * `goesOn`, what agents told it that it didn't hear yet, which a stop drops, waits with what it hears first; what is
+ * resolved keeps its brief as it is. `false` where it did nothing.
  */
-async function quieted(acting: Acting, own: Own, thread: SessionId, root: Root): Promise<boolean> {
-	let isStopped = await calledOff(acting, thread, root);
+async function quieted(acting: Acting, own: Own, thread: SessionId, goesOn: boolean, root: Root): Promise<boolean> {
+	let isStopped = goesOn && (await calledOff(acting, thread, root));
 	const atWork = await root.get(AtWork, { session: thread });
 	const control = await root.get(SessionControl, { session: thread });
 	for (let looks = 0, quiet = 0; quiet < 2; looks += 1) {
@@ -100,7 +115,7 @@ async function quieted(acting: Acting, own: Own, thread: SessionId, root: Root):
 		const { conversations, unheard } = await atWork.now({ by: own.session }, root);
 		quiet = conversations.length === 0 ? quiet + 1 : 0;
 		if (quiet > 0) continue;
-		for (const text of unheard) await enqueue(acting, thread, toHear(text), root);
+		if (goesOn) for (const text of unheard) await enqueue(acting, thread, toHear(text), root);
 		for (const conversation of conversations)
 			isStopped = (await control.stop({ conversation }, root)).stopped || isStopped;
 	}

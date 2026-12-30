@@ -155,6 +155,7 @@ export const messages = coordinatorPlugin.messages({
 		pauseText: "The threads at work are stopped, and nothing new begins. You can still write to the coordinator.",
 		pausedNow: "All work is paused. What was stopped goes on once you resume it.",
 		resume: "Resume",
+		pauseRest: "Stop what still works",
 		modelOwn: "The coordinator's model",
 		modelOwnUse:
 			"What it plans and answers with, from its next answer on. It is the one under the chat's message box.",
@@ -339,6 +340,7 @@ export const messages = coordinatorPlugin.messages({
 			"Threads bei der Arbeit werden gestoppt, und nichts Neues beginnt. Dem Koordinator kannst du weiter schreiben.",
 		pausedNow: "Alle Arbeit ist angehalten. Was gestoppt wurde, geht beim Fortsetzen weiter.",
 		resume: "Fortsetzen",
+		pauseRest: "Stoppen, was noch arbeitet",
 		modelOwn: "Modell des Koordinators",
 		modelOwnUse: "Womit er plant und antwortet, ab der nächsten Antwort. Es ist das unter dem Eingabefeld des Chats.",
 		modelThreads: "Modell neuer Threads",

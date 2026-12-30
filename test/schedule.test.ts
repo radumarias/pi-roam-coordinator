@@ -90,5 +90,6 @@ it("says in words when it runs", () => {
 	const text = runText("Check the dependencies.", { every: "week", on: WEEKDAYS, at: "09:00" }, ZONE);
 	assert.match(text, /^Check the dependencies\.\n\n/);
 	assert.match(text, /every weekday at 09:00/);
-	assert.match(text, /quiet/);
+	assert.match(text, /nothing new and nothing to do[^.]*quiet/);
+	assert.match(text, /Never call it here where people should see/);
 });

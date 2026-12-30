@@ -76,7 +76,10 @@ export const SCHEDULE_MEMBERS = {
 	schedule: method(obj(Known), union([StoredSchedule, nul()])),
 	/** Keeps a new one; `false` where there are as many as there may be. */
 	addSchedule: method(obj(Made), bool()),
-	/** Changes one, and takes its run that waits out of the queue where it is off now; `false` where it is gone. */
+	/**
+	 * Changes one, and with it its run that waits in the queue: out of there where it is off now, else `work`, what a run of
+	 * the changed one is; `false` where it is gone.
+	 */
 	changeSchedule: method(
 		obj({
 			...Known,
@@ -90,13 +93,14 @@ export const SCHEDULE_MEMBERS = {
 				zone: opt(Said.zone),
 				next: opt(Said.next),
 			}),
+			work: obj({ id: str(), ...Task }),
 		}),
 		bool(),
 	),
 	/** Drops one, with its run that waits in the queue; `false` where it is gone. */
 	dropSchedule: method(obj(Known), bool()),
 	/** Those due at `at`, the longest due first, and when the first after these is (`NO_TIME`: there is none). */
-	dueSchedules: method(obj({ at: EpochMs }), obj({ due: arr(StoredSchedule), next: EpochMs })),
+	dueSchedules: method(obj({ at: EpochMs }), obj({ due: arr(obj(Known)), next: EpochMs })),
 	/**
 	 * Has one that was due at `was` be due at `next` from now on, or gone at `NO_TIME`, and puts `work` in the queue; whether it
 	 * did. Not beside its last run: while that waits there, or its thread, `thread` when it was found to be as `last`
@@ -150,6 +154,8 @@ type Queueing = {
 	/** Whether a thread is still to hear something. */
 	readonly hears: (tx: Tx, thread: string) => Promise<boolean>;
 	readonly drop: (tx: Tx, id: string) => void;
+	/** Has work `id` that waits be `work` in its place, under its id if that still says what it is; gives the id. */
+	readonly swap: (tx: Tx, id: string, work: { readonly id: string } & Task) => Promise<string>;
 	readonly put: (
 		tx: Tx,
 		work: { readonly id: string; readonly coordinator: CoordinatorId; readonly thread: "" } & Task,
@@ -160,7 +166,7 @@ type Queueing = {
 type ScheduleMembers = Pick<Implementation<typeof QueueStore, Ctx<PiRoamPrincipal>>, keyof typeof SCHEDULE_MEMBERS>;
 
 /** `SCHEDULE_MEMBERS` over the store `self`, and what else goes on with schedules in transactions of that store. */
-export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, hears, drop, put }: Queueing) {
+export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, hears, drop, swap, put }: Queueing) {
 	const schedules = self.table(Schedules);
 	const runs = self.table(Runs);
 	// Index `by_coordinator`.
@@ -197,13 +203,16 @@ export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, hears, dr
 					tx.put(schedules, { ...added, place: (items[0]?.place ?? 0) + 1, last: "", thread: "" });
 					return true;
 				}, ctx),
-			changeSchedule: ({ changes, ...one }, ctx) =>
+			changeSchedule: ({ changes, work, ...one }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await own(tx, one);
 					if (row === undefined) return false;
 					// The table takes no change that changes nothing.
-					if (Object.keys(changes).length > 0) tx.update(schedules, { id: one.id }, changes);
-					if (changes.next === NO_TIME) await callOff(tx, row.last);
+					if (Object.keys(changes).length === 0) return true;
+					let { last } = row;
+					if (changes.next === NO_TIME) await callOff(tx, last);
+					else if (await waits(tx, last)) last = await swap(tx, last, work);
+					tx.update(schedules, { id: one.id }, { ...changes, last });
 					return true;
 				}, ctx),
 			dropSchedule: (one, ctx) =>
@@ -222,8 +231,8 @@ export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, hears, dr
 				const later = query(Schedules)
 					.where((row) => gt(row.next, at))
 					.orderBy((row) => row.next);
-				const found: StoredSchedule[] = [];
-				for await (const { place: _place, last: _last, ...row } of schedules.rows(due, ctx)) found.push(row);
+				const found: Pick<StoredSchedule, keyof typeof Known>[] = [];
+				for await (const { id, coordinator } of schedules.rows(due, ctx)) found.push({ id, coordinator });
 				return { due: found, next: (await schedules.page(later, 1, ctx)).items[0]?.next ?? NO_TIME };
 			},
 			runSchedule: ({ id, was, next, thread, last, work }, ctx) =>

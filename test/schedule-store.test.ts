@@ -154,7 +154,7 @@ it("begins the only run of one whatever its last does", async () => {
 it("takes the run that waits out of the queue with one that is dropped or switched off, but none that began", async () => {
 	const waiting = async () => (await queued()).map(({ id }) => id);
 	const change = (id: string, changes: { title?: string; next?: typeof NO_TIME }) =>
-		store.changeSchedule({ id, coordinator: COORDINATOR, changes }, context);
+		store.changeSchedule({ id, coordinator: COORDINATOR, changes, work: work("run-other") }, context);
 	for (const id of ["drops", "rests", "begun"]) {
 		await add(id, 100);
 		await runs({ id, was: 100, next: 200, work: `run-${id}` });
@@ -170,10 +170,43 @@ it("takes the run that waits out of the queue with one that is dropped or switch
 	assert.deepEqual(await waiting(), ["run-begun"]);
 });
 
+it("has the run that waits be as its schedule is now, in its place and once", async () => {
+	await add("tea", 100);
+	await runs({ was: 100, next: 200, work: "run-one" });
+	await store.add({ ...work("after"), coordinator: COORDINATOR, thread: "" }, context);
+	await store.held({ id: "run-one", why: "no such model" }, context);
+	const change = (id: string, text: string) =>
+		store.changeSchedule(
+			{ id: "tea", coordinator: COORDINATOR, changes: { title: text }, work: { ...work(id), title: text, text } },
+			context,
+		);
+	const waiting = async () =>
+		Promise.all(
+			(await queued()).map(async ({ id, title, why }) => [id, title, await store.text({ id }, context), why]),
+		);
+	await change("run-two", "Cups");
+	assert.deepEqual(await waiting(), [
+		["run-one", "Cups", "Cups", ""],
+		["after", "Tea", "Do it", ""],
+	]);
+	// Its id says that it only reads.
+	await change("reads-run-three", "Pots");
+	assert.deepEqual((await waiting())[0], ["reads-run-three", "Pots", "Pots", ""]);
+	assert.equal((await queued()).length, 2);
+	assert.equal(await runs({ was: 200, next: 300, work: "run-four" }), false);
+	await store.made({ id: "reads-run-three", thread: "t1", folder: "" }, context);
+	assert.equal((await store.schedule({ id: "tea", coordinator: COORDINATOR }, context))?.thread, "t1");
+	await change("run-five", "Kettles");
+	assert.deepEqual((await waiting())[0], ["reads-run-three", "Pots", "Pots", ""]);
+});
+
 it("changes and drops only a Coordinator's own, and holds only so many", async () => {
 	await add("tea", 100);
 	const change = (coordinator: typeof COORDINATOR) =>
-		store.changeSchedule({ id: "tea", coordinator, changes: { title: "Cups", next: NO_TIME } }, context);
+		store.changeSchedule(
+			{ id: "tea", coordinator, changes: { title: "Cups", next: NO_TIME }, work: work("run") },
+			context,
+		);
 	assert.equal(await change(OTHER), false);
 	assert.equal(await change(COORDINATOR), true);
 	assert.deepEqual(

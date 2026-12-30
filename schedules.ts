@@ -64,7 +64,7 @@ export function schedule(
 	{ id, on, when, ...rest }: SetSchedule,
 	ctx: Root,
 ): Promise<Schedule> {
-	const { queue, coordinator, turns, due } = acting;
+	const { queue, coordinator, due } = acting;
 	const said = { ...rest, ...(when === undefined ? {} : { when: tidied(when) }) };
 	const act = async (_own: unknown, root: Root) => {
 		if (said.zone !== undefined && !isZone(said.zone))
@@ -99,12 +99,23 @@ export function schedule(
 		// One whose time stays goes on as it was, said again or not: a run that is due isn't put off by another name.
 		const isMoved = before.next === NO_TIME || whenText(when, zone) !== whenText(before.when, before.zone);
 		const next = !isOn ? { next: NO_TIME } : isMoved ? { next: nextOf(when, zone) } : {};
-		const store = () => queue.changeSchedule({ id, coordinator, changes: { ...changes, ...next } }, root);
-		// Off, it takes its run out of the queue, but not while that is being given.
-		if (!(await (isOn ? store() : giving(acting, store)))) throw none(id);
-		return { ...before, ...changes, ...next };
+		const now = { ...before, ...changes, ...next };
+		const kept = { id, coordinator, changes: { ...changes, ...next }, work: runOf(now) };
+		// Its run that waits changes with it, but not while that is being given.
+		if (!(await giving(acting, () => queue.changeSchedule(kept, root)))) throw none(id);
+		return now;
 	};
-	return turns.in(`schedule:${coordinator}`, () => inWorkspace(acting, opened, act, ctx));
+	return inOrder(acting, () => inWorkspace(acting, opened, act, ctx));
+}
+
+/** Runs `act` after what else changes a Coordinator's schedules or has them run: each knows what the last made of them. */
+const inOrder = <T>({ turns, coordinator }: Pick<Known, "turns" | "coordinator">, act: () => Promise<T>): Promise<T> =>
+	turns.in(`schedule:${coordinator}`, act);
+
+/** A run of a schedule as it is now, as work that waits. */
+function runOf({ title, brief, model, code, readOnly, when, zone }: StoredSchedule) {
+	const { readOnly: reads, ...task } = taskOf({ title, brief, model: model ?? undefined, code, readOnly });
+	return { ...task, id: runId(reads), text: runText(brief, when, zone) };
 }
 
 /** Drops schedule `id` (see `inWorkspace` for who may); what it started stays. */
@@ -159,7 +170,8 @@ export function serveSchedules(
 									host,
 									async (root) => {
 										const store = await root.get(CoordinatorStore, {});
-										if (await runAll({ store, coordinator, turns }, rows, root)) next.ring();
+										const known = { store, coordinator, turns };
+										if (await inOrder(known, () => runAll(known, rows, root))) next.ring();
 									},
 									"starting what is due",
 									ctx,
@@ -181,24 +193,26 @@ export function serveSchedules(
 }
 
 /**
- * Has a Coordinator's schedules `rows` run, which are due, and be due again; whether any run went into the queue. While
+ * Has a Coordinator's schedules `due` run, and be due again; whether any run went into the queue. While
  * its own session is away nothing starts: they stay due, and run once when that is back.
  */
-async function runAll(known: Known, rows: readonly StoredSchedule[], root: Root): Promise<boolean> {
+async function runAll(known: Known, due: readonly { readonly id: string }[], root: Root): Promise<boolean> {
 	const own = await ownOf(known, root);
 	if (!(await isHome(own, root))) return false;
 	const found = await standing(known, own, root);
 	const queue = await root.get(QueueStore, {});
 	let any = false;
-	for (const { id, when, zone, next: was, thread, brief, ...said } of rows) {
+	for (const { id } of due) {
 		const now = epochNow();
+		// As it is now: it may have been changed since it was found.
+		const row = await queue.schedule({ id, coordinator: known.coordinator }, root);
+		if (row === null || row.next === NO_TIME || row.next > now) continue;
+		const { when, zone, next: was, thread } = row;
 		// From when it was due on: every so many hours stays that, however late this look is.
 		const planned = when.every === "once" ? NO_TIME : (nextRun(when, zone, was) ?? NO_TIME);
 		const next = planned === NO_TIME || planned > now ? planned : (nextRun(when, zone, now) ?? NO_TIME);
-		const { readOnly, ...task } = taskOf({ ...said, model: said.model ?? undefined, brief });
-		const work = { ...task, id: runId(readOnly), text: runText(brief, when, zone) };
-		if (await queue.runSchedule({ id, was, next, thread, last: lastRun(thread as SessionId, found), work }, root))
-			any = true;
+		const last = lastRun(thread as SessionId, found);
+		if (await queue.runSchedule({ id, was, next, thread, last, work: runOf(row) }, root)) any = true;
 	}
 	return any;
 }

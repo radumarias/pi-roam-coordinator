@@ -6,13 +6,15 @@ import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, epochOf, NO_TIME, sleep, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import type { Schedule, SetSchedule, When } from "../contract.ts";
+import type { QueuedWork, Schedule, SetSchedule, When } from "../contract.ts";
 import { QueueStore } from "../queue-store.ts";
+import { testRepo } from "./repo.ts";
 import {
 	coordinating,
 	coordinatingAs,
 	coordinatorAnswering,
 	eventually,
+	foldersOf,
 	modelAnswering,
 	moving,
 	notesOf,
@@ -44,6 +46,8 @@ afterEach(async () => {
 	assert.deepEqual(errors, []);
 });
 
+const QUIET = script(`return await ${TOOLS}quiet({});`);
+
 const DAILY: When = { every: "week", on: [1, 2, 3, 4, 5, 6, 7], at: "09:00" };
 
 const set = (tea: Tea, schedule: SetSchedule, who = world.owner) =>
@@ -56,7 +60,8 @@ const schedulesOf = (tea: Tea, test: (all: readonly Schedule[]) => boolean, what
 const dueSince = (tea: Tea, id: string, at: number) =>
 	world.t.host.root(async (ctx) => {
 		const store = await ctx.get(QueueStore, {});
-		await store.changeSchedule({ id, coordinator: tea.coordinator, changes: { next: epochOf(at) } }, ctx);
+		const work = { id: "run", title: "", text: "", line: "", model: null, code: false };
+		await store.changeSchedule({ id, coordinator: tea.coordinator, changes: { next: epochOf(at) }, work }, ctx);
 	}, context);
 
 /** Has schedule `id` be due now, and waits until it is to run again. */
@@ -121,14 +126,30 @@ describe("a schedule", () => {
 		const ask = script(
 			`return await tools.pi__things__workspace__ask({ question: 'Oak?', choices: ['Yes', 'No'] });`,
 		);
-		const model = await modelAnswering(world, [ask, "I asked."]);
+		const model = await modelAnswering(world, [ask, "I asked.", QUIET, "None."]);
 		const tea = await coordinatorAnswering(world, ["Hi."]);
 		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, when: DAILY });
 		await isDue(tea, id);
 		await notesOf(world, world.owner, tea, ([note]) => note?.asking === true, "it asking");
 		await isDue(tea, id);
 		assert.deepEqual(await queueOf(world, world.owner, tea, () => true, "it"), []);
-		assert.equal((await threadsOf(tea)).length, 1);
+		const [one, ...more] = await threadsOf(tea);
+		assert.deepEqual(more, []);
+		// It has nothing new to say, but still waits for an answer.
+		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread: one!.thread, message: "Any news?" }, ctx));
+		const said = await notesOf(world, world.owner, tea, ([note]) => note?.line === "None.", "its answer");
+		assert.deepEqual([said[0]!.asking, said[0]!.resolved], [true, false]);
+	});
+
+	it("has done with a run that found nothing new, also with a branch of its own", async () => {
+		const model = await modelAnswering(world, [QUIET, "All fresh."]);
+		const { root } = await testRepo(world.t.home);
+		const tea = await coordinatorAnswering(world, ["Hi."], { folder: root });
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, when: DAILY });
+		await isDue(tea, id);
+		await foldersOf(world, world.owner, tea, ([folder]) => folder !== undefined, "its folder");
+		const [note] = await notesOf(world, world.owner, tea, ([one]) => one?.resolved === true, "it done with");
+		assert.equal(note!.line, "All fresh.");
 	});
 
 	it("begins no thread beside one the pause stopped, and none once it is off or deleted", async () => {
@@ -153,6 +174,11 @@ describe("a schedule", () => {
 			others.push(other.id);
 		}
 		assert.deepEqual(await waiting(3), [thread, "", ""]);
+		// What waits is as its schedule is now.
+		await set(tea, { id: others[0]!, title: "Cups", brief: "Look at the cups", readOnly: true });
+		const isRenamed = (all: readonly QueuedWork[]) => all.some(({ title }) => title === "Cups");
+		const renamed = await queueOf(world, world.owner, tea, isRenamed, "its new name");
+		assert.match(renamed.find(({ title }) => title === "Cups")!.id, /^reads-/);
 		await set(tea, { id: others[0]!, on: false });
 		await coordinatingAs(world, tea, (ref, ctx) => ref.unschedule({ id: others[1]! }, ctx));
 		assert.deepEqual(await waiting(1), [thread]);
@@ -197,8 +223,7 @@ describe("a schedule", () => {
 	});
 
 	it("waits for a coordinator that is archived, and has done with a run that needs nothing", async () => {
-		const quiet = script(`return await ${TOOLS}quiet({});`);
-		const model = await modelAnswering(world, [quiet, "Fresh."]);
+		const model = await modelAnswering(world, [QUIET, "Fresh."]);
 		const tea = await coordinatorAnswering(world, ["Heard."]);
 		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, readOnly: true, when: DAILY });
 		const archive = (archived: boolean) =>

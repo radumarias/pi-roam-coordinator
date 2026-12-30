@@ -19,6 +19,7 @@ import type { CoordinatorKind, DecideLetter, Letter } from "./contract.ts";
 import { useCoordinators } from "./coordinators.ts";
 import { useCloseWhileShown } from "./kept.ts";
 import { messages } from "./messages.ts";
+import { WaitingRow } from "./waiting-row.tsx";
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -47,25 +48,17 @@ export function LetterList({ workspace, letters, configure }: LetterListProps) {
 				{t("letters")} <span className={styles.count}>{letters.length}</span>
 			</h3>
 			{letters.map((one) => (
-				<div className={styles.queued} data-coordinator-letter={one.project} key={one.id}>
-					<span aria-hidden="true" className={styles.mark} />
-					<span className={styles.words}>
-						<span className={styles.name}>{t("letterTo", one.project)}</span>
-						<span className={styles.line}>{one.text}</span>
-					</span>
-					<Button
-						aria-label={`${t("adviceOpen")}: ${t("letterTo", one.project)}`}
-						data-coordinator-letter-open=""
-						density="compact"
-						hierarchy="secondary"
-						onClick={() => {
-							setOpened(one);
-							sheet.open(WHOLE);
-						}}
-					>
-						{t("adviceOpen")}
-					</Button>
-				</div>
+				<WaitingRow
+					data={{ "data-coordinator-letter": one.project }}
+					key={one.id}
+					line={one.text}
+					name={t("letterTo", one.project)}
+					open={() => {
+						setOpened(one);
+						sheet.open(WHOLE);
+					}}
+					openData={{ "data-coordinator-letter-open": "" }}
+				/>
 			))}
 			{isOpen ? (
 				<SheetFrame onClose={sheet.close} title={t("letterTo", opened.project)}>
@@ -98,21 +91,13 @@ function Whole({
 	readonly configure: Configure | undefined;
 	readonly close: () => void;
 }) {
-	const { id, project, text } = letter;
 	return (
 		<Stack align="stretch" gap="medium">
 			<pre className={styles.advised} data-coordinator-letter-text="">
-				{text}
+				{letter.text}
 			</pre>
 			{configure === undefined ? null : (
-				<Decision
-					close={close}
-					configure={configure}
-					id={id}
-					isThere={isThere}
-					project={project}
-					workspace={workspace}
-				/>
+				<Decision close={close} configure={configure} isThere={isThere} letter={letter} workspace={workspace} />
 			)}
 		</Stack>
 	);
@@ -121,15 +106,13 @@ function Whole({
 /** Where it goes, found by its name where one project alone is called so, and whether it does. */
 function Decision({
 	workspace,
-	id,
-	project,
+	letter: { id, project },
 	isThere,
 	configure,
 	close,
 }: {
 	readonly workspace: WorkspaceId;
-	readonly id: string;
-	readonly project: string;
+	readonly letter: Letter;
 	readonly isThere: boolean;
 	readonly configure: Configure;
 	readonly close: () => void;
@@ -142,8 +125,8 @@ function Decision({
 	const others = all.kind === "ready" ? all.rows.filter((row) => row.workspace !== workspace) : [];
 	const named = others.filter(({ name }) => foldName(name) === foldName(project));
 	const place = others.find((row) => row.workspace === picked) ?? (named.length === 1 ? named[0] : undefined);
-	if (!isThere && !action.pending) return <Text>{t("letterGone")}</Text>;
-	const decide = (to: DecideLetter["to"]) => async () => {
+	if (!isThere && !action.pending) return <Text>{t("adviceGone")}</Text>;
+	const decide = async (to: DecideLetter["to"]) => {
 		const goes = to === "deny" || place === undefined ? {} : { place: place.workspace };
 		if ((await action.run((ctx) => configure.decideLetter({ id, to, ...goes }, ctx))).kind === "done") done();
 	};
@@ -168,7 +151,7 @@ function Decision({
 					data-coordinator-letter-deny=""
 					disabled={action.pending}
 					hierarchy="tertiary"
-					onClick={() => void decide("deny")()}
+					onClick={() => void decide("deny")}
 				>
 					{t("letterDeny")}
 				</Button>
@@ -176,14 +159,14 @@ function Decision({
 					data-coordinator-letter-always=""
 					disabled={place === undefined || action.pending}
 					hierarchy="secondary"
-					onClick={() => void decide("always")()}
+					onClick={() => void decide("always")}
 				>
 					{t("letterAlways")}
 				</Button>
 				<Button
 					data-coordinator-letter-once=""
 					disabled={place === undefined || action.pending}
-					onClick={() => void decide("once")()}
+					onClick={() => void decide("once")}
 				>
 					{t("letterOnce")}
 				</Button>

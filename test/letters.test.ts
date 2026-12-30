@@ -144,12 +144,22 @@ describe("what a coordinator writes to another project", () => {
 		assert.match(await toldIn(world, tea.session, "workspace_projects"), /^- Shop$/m);
 		assert.deepEqual(await write(tea, { project: " SHOP ", message: "Two" }), { as: "sent" });
 		await heardIn(shop, "Two");
+		// By the name it has now.
+		await as(world, world.owner, async (ctx) => {
+			await withTicks(await ctx.get(Workspace, { workspace: shop.place }), "rename")!.setName(
+				{ name: "Store" },
+				ctx,
+			);
+		});
+		assert.deepEqual(await write(tea, { project: "Shop", message: "No more" }), { as: "waits" });
+		assert.deepEqual(await write(tea, { project: "Store", message: "Renamed" }), { as: "sent" });
+		assert.equal((await linksOf(tea, 1))[0]!.name, "Store");
 		// One way only.
 		assert.deepEqual(await write(shop, { project: "Tea", message: "Hello" }), { as: "waits" });
 		await coordinating(world, world.owner, tea, (ref, ctx) =>
 			withTicks(ref, "configure")!.dropLink({ to: link!.to }, ctx),
 		);
-		assert.deepEqual(await write(tea, { project: "Shop", message: "Three" }), { as: "waits" });
+		assert.deepEqual(await write(tea, { project: "Store", message: "Three" }), { as: "waits" });
 	});
 
 	it("waits again once who allowed it may no more write there", async () => {

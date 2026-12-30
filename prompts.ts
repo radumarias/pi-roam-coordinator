@@ -201,7 +201,7 @@ export function letterText({
 	/** Whether it answers what was written there. */
 	readonly isAnswer: boolean;
 }): string {
-	const words = text.replace(/<(?=\s*\/\s*message)/gi, "&lt;");
+	const words = text.replace(endOf("message"), "&lt;");
 	const [who, then] = isAnswer
 		? [`The coordinator of another project, "${from}", answers what you wrote there.`, "It expects no answer."]
 		: [
@@ -232,8 +232,12 @@ export function projectsText(links: readonly { readonly name: string }[]): strin
 }
 
 /** `text` without the tags that would end the sections of these; all else as it is, as notes are found by name. */
-const tagless = (text: string) =>
-	text.replace(/<(?=\s*\/\s*workspace_(?:memory|files|repositories|projects))/gi, "&lt;");
+const tagless = (text: string) => text.replace(endOf("workspace_(?:memory|files|repositories|projects)"), "&lt;");
+
+/** What begins the tags that end those that `names` matches. */
+function endOf(names: string): RegExp {
+	return new RegExp(`<(?=\\s*/\\s*${names})`, "gi");
+}
 
 /** What the workspace remembers, by name, and how the coordinator and the threads keep it. */
 export function memoryText(notes: readonly MemoryHead[]): string {

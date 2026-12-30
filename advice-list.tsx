@@ -17,6 +17,7 @@ import type { Advice, CoordinatorKind } from "./contract.ts";
 import { useCloseWhileShown } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { useRepeatText } from "./schedule-part.tsx";
+import { WaitingRow } from "./waiting-row.tsx";
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -96,21 +97,13 @@ function Proposed({
 	const name = useAdviceName()(one);
 	const time = useAdviceTime()(one);
 	return (
-		<div className={styles.queued} data-coordinator-advised={one.kind}>
-			<span aria-hidden="true" className={styles.mark} />
-			<span className={styles.words}>
-				<span className={styles.name}>{name}</span>
-				<span className={styles.line}>{time ?? one.text}</span>
-			</span>
-			<Button
-				aria-label={`${t("adviceOpen")}: ${name}`}
-				data-coordinator-advice-open=""
-				density="compact"
-				hierarchy="secondary"
-				onClick={open}
-			>
-				{t("adviceOpen")}
-			</Button>
+		<WaitingRow
+			data={{ "data-coordinator-advised": one.kind }}
+			line={time ?? one.text}
+			name={name}
+			open={open}
+			openData={{ "data-coordinator-advice-open": "" }}
+		>
 			{configure === undefined ? null : (
 				<IconButton
 					aria-label={`${t("suggestDismiss")}: ${name}`}
@@ -124,7 +117,7 @@ function Proposed({
 				</IconButton>
 			)}
 			<ErrorLine text={action.error} />
-		</div>
+		</WaitingRow>
 	);
 }
 

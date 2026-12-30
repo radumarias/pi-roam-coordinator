@@ -1,7 +1,7 @@
 // The words the server puts together: the line a thread shows from an answer, a thread's first input, and a thread's
 // report to the coordinator with what people said in it. Pure functions; English where the agents read them.
 
-import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
+import { type EpochMs, epochOf, invalid } from "@earendil-works/pi-roam/v1";
 import { LINE_MAX, type Made, type Outcome } from "./contract.ts";
 import type { Question, Said } from "./run.ts";
 import { toolName } from "./tool-names.ts";
@@ -20,7 +20,16 @@ const SHOWN_AS_EMOJI =
 const UNSEEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|\n(?:[^\S\n]*\n){4}|[^\S\n]{100}/u;
 
 /** Whether someone who reads `text` sees all of it. */
-export const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(SHOWN_AS_EMOJI, ""));
+const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(SHOWN_AS_EMOJI, ""));
+
+/** Refuses `texts` that people are to read whole before they agree, where they can't see all of them. */
+export function mustBeSeen(...texts: readonly string[]): void {
+	if (!texts.every(isSeen))
+		throw invalid(
+			"args",
+			"coordinator: people can't see all of that: leave out characters that show nothing and long gaps",
+		);
+}
 
 /**
  * The line a thread shows of `text`: its first line with words, without Markdown's marks, cut at `LINE_MAX`. One that

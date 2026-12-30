@@ -29,7 +29,7 @@ import { ownZone, tidied } from "./schedule.ts";
 import { nextOf, schedule } from "./schedules.ts";
 import { exploredBy, type Own, ownOf, standing } from "./standing.ts";
 import { type Acting, asPerson, taskOf, threadAt } from "./threads.ts";
-import { isSeen } from "./words.ts";
+import { mustBeSeen } from "./words.ts";
 import { setWork } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
@@ -89,11 +89,7 @@ export function propose(
 			{ text: instructions ?? "" },
 			...[...schedules, ...tasks].map(({ title, brief }) => ({ title, text: brief })),
 		])
-			if (!isSeen(title) || !isSeen(text))
-				throw invalid(
-					"args",
-					"coordinator: people can't see all of that: leave out characters that show nothing and long gaps",
-				);
+			mustBeSeen(title, text);
 		const none = { title: "", when: null, zone: "", readOnly: false };
 		const advice: Omit<Advice, "id">[] = [
 			...(command === undefined ? [] : [{ ...none, kind: "command" as const, text: command }]),

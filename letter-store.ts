@@ -7,6 +7,7 @@ import {
 	bool,
 	EpochMs,
 	epochNow,
+	epochPlus,
 	eq,
 	type FacetHost,
 	lt,
@@ -21,7 +22,6 @@ import {
 	type Static,
 	str,
 	union,
-	uuidv7,
 } from "@earendil-works/pi-roam/v1";
 import { CoordinatorId, LETTERS_MAX, Letter, LetterFacts, LINKS_MAX, LinkFacts } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -30,8 +30,8 @@ const Of = obj({ coordinator: CoordinatorId });
 const One = obj({ id: str() });
 const Pair = { coordinator: CoordinatorId, to: CoordinatorId };
 
-/** A letter as the server knows it: whose, `to` whom it went (`""`: it waits), and whether it was answered. */
-const Kept = obj({ ...LetterFacts, coordinator: CoordinatorId, to: str(), answered: bool() });
+/** A letter as the server knows it: whose, and `to` whom it went (`""`: it waits); once it went, without its text. */
+const Kept = obj({ ...LetterFacts, coordinator: CoordinatorId, to: str() });
 
 /** To whom a coordinator may write by itself, and `by` whose word. */
 const KeptLink = obj({ ...LinkFacts, to: CoordinatorId, by: PersonId });
@@ -39,7 +39,7 @@ const KeptLink = obj({ ...LinkFacts, to: CoordinatorId, by: PersonId });
 /** To whom a coordinator may write by itself (see `KeptLink`). */
 export type KeptLink = Static<typeof KeptLink>;
 
-/** How long one that was sent may be answered. */
+/** How long one that was sent may be answered; answered, it is dropped. */
 const ANSWERS_MS = 30 * 24 * 3_600_000;
 
 export const LetterStore = coordinatorPlugin.local("letters", {
@@ -50,10 +50,9 @@ export const LetterStore = coordinatorPlugin.local("letters", {
 		letters: queries(Letter, { waiting: Of }),
 		/** One, whoever's. */
 		one: method(One, union([Kept, nul()])),
-		/** Keeps one, `to` whom it goes at once or `""` to wait; its id, `null` where too many wait. */
-		put: method(obj({ coordinator: CoordinatorId, project: str(), text: str(), to: str() }), union([str(), nul()])),
+		/** Keeps one, `to` whom it went already or `""` to wait; `false` where too many wait. */
+		put: method(Kept, bool()),
 		sent: method(obj({ id: str(), to: CoordinatorId }), nul()),
-		answered: method(One, nul()),
 		/** Drops one; `false` where it is gone. */
 		drop: method(obj({ coordinator: CoordinatorId, id: str() }), bool()),
 		/** To whom a Coordinator's may write by itself. */
@@ -76,11 +75,10 @@ const Letters = coordinatorPlugin.table("project-letter", {
 		project: str(),
 		text: str(),
 		to: str(),
-		answered: bool(),
 		at: EpochMs,
 	},
 	key: ["id"],
-	indexes: { by_coordinator: ["coordinator", "to", "id"], by_target: ["to"] },
+	indexes: { by_coordinator: ["coordinator", "to", "id"], by_age: ["coordinator", "at"], by_target: ["to"] },
 });
 
 const Links = coordinatorPlugin.table("project-link", {
@@ -100,6 +98,11 @@ export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
 			query(Letters)
 				.where((row) => and(eq(row.coordinator, coordinator), eq(row.to, "")))
 				.orderBy((row) => row.id);
+		/** What went out, the oldest first: index `by_age`. */
+		const sent = (coordinator: CoordinatorId) =>
+			query(Letters)
+				.where((row) => and(eq(row.coordinator, coordinator), ne(row.to, "")))
+				.orderBy((row) => row.at);
 		/** The key. */
 		const of = ({ coordinator }: { coordinator: CoordinatorId }) =>
 			query(Links)
@@ -113,30 +116,28 @@ export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
 				const { at: _, ...one } = row;
 				return one;
 			},
-			put: (letter, ctx) =>
+			put: ({ text, ...letter }, ctx) =>
 				self.tx(async (tx) => {
-					const { coordinator } = letter;
-					// Cast: a moment, reckoned.
-					const before = (epochNow() - ANSWERS_MS) as EpochMs;
-					tx.deleteWhere(letters, (row) =>
-						and(eq(row.coordinator, coordinator), ne(row.to, ""), lt(row.at, before)),
-					);
-					if (letter.to === "") {
+					const { coordinator, to } = letter;
+					const at = epochNow();
+					// Looked at first: deleting has everyone who reads letters read them again.
+					const [oldest] = (await tx.page(letters, sent(coordinator), 1)).items;
+					const old = epochPlus(at, -ANSWERS_MS);
+					if (oldest !== undefined && oldest.at < old)
+						tx.deleteWhere(letters, (row) =>
+							and(eq(row.coordinator, coordinator), ne(row.to, ""), lt(row.at, old)),
+						);
+					if (to === "") {
 						const { items } = await tx.page(letters, waiting({ coordinator }), LETTERS_MAX);
-						if (items.length >= LETTERS_MAX) return null;
+						if (items.length >= LETTERS_MAX) return false;
 					}
-					const id = uuidv7();
-					tx.put(letters, { id, ...letter, answered: false, at: epochNow() });
-					return id;
+					tx.put(letters, { ...letter, text: to === "" ? text : "", at });
+					return true;
 				}, ctx),
 			sent: ({ id, to }, ctx) =>
 				self.tx(async (tx) => {
-					if ((await tx.get(letters, { id })) !== undefined) tx.update(letters, { id }, { to, at: epochNow() });
-					return null;
-				}, ctx),
-			answered: (key, ctx) =>
-				self.tx(async (tx) => {
-					if ((await tx.get(letters, key)) !== undefined) tx.update(letters, key, { answered: true });
+					if ((await tx.get(letters, { id })) !== undefined)
+						tx.update(letters, { id }, { to, text: "", at: epochNow() });
 					return null;
 				}, ctx),
 			drop: ({ coordinator, id }, ctx) =>

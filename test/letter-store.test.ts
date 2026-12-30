@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type PersonId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type PersonId, uuidv7 } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind, LETTERS_MAX, LINKS_MAX } from "../contract.ts";
 import { LetterStore, serveLetterStore } from "../letter-store.ts";
@@ -28,8 +28,11 @@ async function opened() {
 	const store = await host.get(LetterStore, {}, context);
 	const waiting = async (of = tea) => (await store.letters.waiting.page({ coordinator: of }, 100, context)).items;
 	const links = async (of = tea) => (await store.links.of.page({ coordinator: of }, 100, context)).items;
-	const put = (text: string, to = "", coordinator = tea) =>
-		store.put({ coordinator, project: "Shop", text, to }, context);
+	/** Keeps one; its id, `undefined` where it wasn't kept. */
+	const put = async (text: string, to = "", coordinator = tea) => {
+		const id = uuidv7();
+		return (await store.put({ id, coordinator, project: "Shop", text, to }, context)) ? id : undefined;
+	};
 	return { store, close, waiting, links, put };
 }
 
@@ -56,22 +59,22 @@ it("keeps what waits in the order it was written, until it is sent or dropped, a
 	await close();
 });
 
-it("lets one be answered once, by whom it went to", async () => {
+it("knows where one went, no longer what it said", async () => {
 	const { store, close, put } = await opened();
-	const id = (await put("One", shop))!;
-	assert.equal((await store.one({ id }, context))?.answered, false);
-	await store.answered({ id }, context);
-	assert.equal((await store.one({ id }, context))?.answered, true);
+	const id = (await put("One"))!;
+	assert.equal((await store.one({ id }, context))?.text, "One");
+	await store.sent({ id, to: shop }, context);
+	assert.deepEqual(await store.one({ id }, context), { id, coordinator: tea, project: "Shop", text: "", to: shop });
 	assert.equal(await store.one({ id: "none" }, context), null);
 	await close();
 });
 
 it("holds no more than people can look through", async () => {
 	const { close, put, waiting } = await opened();
-	for (let n = 0; n < LETTERS_MAX; n++) assert.notEqual(await put(`${n}`), null);
-	assert.equal(await put("One more"), null);
+	for (let n = 0; n < LETTERS_MAX; n++) assert.notEqual(await put(`${n}`), undefined);
+	assert.equal(await put("One more"), undefined);
 	// What goes by itself waits for nobody.
-	assert.notEqual(await put("Goes", shop), null);
+	assert.notEqual(await put("Goes", shop), undefined);
 	assert.equal((await waiting()).length, LETTERS_MAX);
 	await close();
 });

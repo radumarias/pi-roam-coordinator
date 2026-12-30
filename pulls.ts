@@ -299,8 +299,9 @@ async function askedOf(
 			return on !== branch && (await isOwn(on, "", on)) && (await goes(on));
 		};
 		return { row, thread, heads: found.flat(), since, goesOn: beyond };
-	} catch {
+	} catch (error) {
 		root.abortSignal?.throwIfAborted();
+		reportError("coordinator: looking at a thread's branch", error, root);
 		await later(known, row, RETRY_MS, "", root);
 		return undefined;
 	}

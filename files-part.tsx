@@ -325,10 +325,13 @@ function useWhere(workspace: WorkspaceId, session: SessionId) {
 	const machines =
 		hold.kind === "ready" ? hold.rows.filter(({ access, agentsWork }) => access !== "none" && agentsWork) : [];
 	const set = nearest.kind === "ready" ? nearest.defaults?.location : undefined;
-	const at = set?.kind === "folder" ? set.location : own.kind === "ready" ? own.chosen : null;
+	const ownPlace = own.kind === "ready" ? own.chosen : null;
+	// Threads with an empty folder each have a computer, but no folder to begin in.
+	const at =
+		set == null ? ownPlace : set.kind === "folder" ? set.location : { machine: set.machine, folder: undefined };
 	const has = (one: MachineId | undefined) => machines.find(({ machine }) => machine === one)?.machine;
 	// None is named before it is known where threads work: another would be taken for it.
-	const isSettled = nearest.kind !== "loading" && (set?.kind === "folder" || own.kind !== "loading");
+	const isSettled = nearest.kind !== "loading" && (set != null || own.kind !== "loading");
 	const machine = isSettled ? (has(chosen) ?? has(at?.machine) ?? machines[0]?.machine) : undefined;
 	const folder = at?.machine === machine ? at?.folder : undefined;
 	return { machine, machines, choose, folder, known: isSettled ? hold : ({ kind: "loading" } as const) };

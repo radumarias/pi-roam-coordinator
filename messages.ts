@@ -1,6 +1,7 @@
 // The plugin's texts people read. Prompts and tool descriptions stay in the worker, in English.
 
 import { type EpochMs, formatTime } from "@earendil-works/pi-roam/v1";
+import type { AlertEvent, AlertForm } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 
 /** The short name of day `day` of the week, 1 Monday to 7 Sunday. */
@@ -161,6 +162,38 @@ export const messages = coordinatorPlugin.messages({
 		scheduleFull: (most: number) => `There are ${most} schedules, the most there may be. Delete one first.`,
 		schedulePast: "There is no such day ahead.",
 		scheduleZone: (zone: string) => `${zone} is no time zone.`,
+		alerts: "Alerts",
+		alertsUse: "What you hear of while you look elsewhere.",
+		alertEvent: (event: AlertEvent) =>
+			({
+				asks: "A thread asks something",
+				fails: "A thread can't go on",
+				review: "A pull request is ready for review",
+				done: "A thread is done",
+			})[event],
+		alertsHere: "Alerts in this browser",
+		alertsHereUse: "From all your coordinators, while Pi is open in a tab.",
+		alertsHereNone: "This browser can't show them for this page. Some only do for an https address.",
+		alertsHereRefused: "This browser doesn't let this page show them. Its settings for this site change that.",
+		alertTo: "Send alerts to",
+		alertToNone: "Nowhere",
+		alertToUse:
+			"For your phone, choose a long name nobody guesses for a topic at ntfy.sh, open it in the ntfy app and paste its address here. An incoming webhook of Slack works, too.",
+		alertAddress: "Address",
+		alertAddressUse: "Whoever knows it can send you alerts, so it isn't shown again once it is saved.",
+		alertForm: "Sent as",
+		alertFormName: (form: AlertForm) => ({ ntfy: "ntfy", slack: "Slack message", json: "JSON" })[form],
+		alertAddressNone: "Write a whole address, beginning with https://.",
+		alertAddressInside: "Only an https address on the internet can be used here.",
+		alertTest: "Send a test",
+		alertTested: "Sent",
+		alertRemove: "Send no more",
+		alertTrouble: (trouble: string) =>
+			trouble === "away"
+				? "The last alert didn't arrive: no answer there."
+				: `The last alert was refused there (${trouble}).`,
+		alertTitle: (event: AlertEvent, project: string, name: string, isPull: boolean) =>
+			`${project}: ${name} ${isPull && event === "fails" ? "can't mend its pull request" : { asks: "asks you something", fails: "needs help", review: "has a pull request ready for review", done: "is done" }[event]}`,
 		cardSchedule: "Set a schedule",
 		cardUnschedule: "Dropped a schedule",
 		suggested: "Suggested",
@@ -398,6 +431,40 @@ export const messages = coordinatorPlugin.messages({
 		scheduleFull: (most: number) => `Es gibt ${most} Zeitpläne, mehr geht nicht. Lösche erst einen.`,
 		schedulePast: "So einen Tag gibt es nicht mehr.",
 		scheduleZone: (zone: string) => `${zone} ist keine Zeitzone.`,
+		alerts: "Hinweise",
+		alertsUse: "Wovon du hörst, während du woanders hinsiehst.",
+		alertEvent: (event: AlertEvent) =>
+			({
+				asks: "Ein Thread fragt etwas",
+				fails: "Ein Thread kommt nicht weiter",
+				review: "Ein Pull Request ist bereit zur Durchsicht",
+				done: "Ein Thread ist fertig",
+			})[event],
+		alertsHere: "Hinweise in diesem Browser",
+		alertsHereUse: "Von all deinen Koordinatoren, solange Pi in einem Tab offen ist.",
+		alertsHereNone:
+			"Dieser Browser kann sie für diese Seite nicht zeigen. Manche tun es nur bei einer https-Adresse.",
+		alertsHereRefused:
+			"Dieser Browser lässt diese Seite sie nicht zeigen. Das ändern seine Einstellungen für diese Seite.",
+		alertTo: "Hinweise senden an",
+		alertToNone: "Nirgendwohin",
+		alertToUse:
+			"Fürs Telefon: Wähle bei ntfy.sh einen langen Namen für ein Thema, den niemand errät, öffne es in der ntfy-App und füge seine Adresse hier ein. Ein eingehender Webhook von Slack geht auch.",
+		alertAddress: "Adresse",
+		alertAddressUse: "Wer sie kennt, kann dir Hinweise senden, darum wird sie nach dem Speichern nicht mehr gezeigt.",
+		alertForm: "Gesendet als",
+		alertFormName: (form: AlertForm) => ({ ntfy: "ntfy", slack: "Slack-Nachricht", json: "JSON" })[form],
+		alertAddressNone: "Schreib eine ganze Adresse, die mit https:// beginnt.",
+		alertAddressInside: "Hier geht nur eine https-Adresse im Internet.",
+		alertTest: "Zur Probe senden",
+		alertTested: "Gesendet",
+		alertRemove: "Nichts mehr senden",
+		alertTrouble: (trouble: string) =>
+			trouble === "away"
+				? "Der letzte Hinweis kam nicht an: Dort antwortet niemand."
+				: `Der letzte Hinweis wurde dort abgelehnt (${trouble}).`,
+		alertTitle: (event: AlertEvent, project: string, name: string, isPull: boolean) =>
+			`${project}: ${name} ${isPull && event === "fails" ? "bekommt den Pull Request nicht in Ordnung" : { asks: "fragt dich etwas", fails: "braucht Hilfe", review: "hat einen Pull Request zur Durchsicht", done: "ist fertig" }[event]}`,
 		cardSchedule: "Zeitplan gesetzt",
 		cardUnschedule: "Zeitplan gelöscht",
 		suggested: "Vorgeschlagen",

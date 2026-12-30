@@ -26,8 +26,9 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { RequestOutcomeOf, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { ReportEntry } from "./contract.ts";
+import { type CoordinatorId, ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
+import { notify } from "./notify.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -260,14 +261,35 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 				const done = isRun && isQuiet && !news.asking && (await onlyReads(known, session, root));
 				await store.record({ coordinator, session, ...news, ...(done ? { resolved: true } : {}) }, root);
 				if (isRun) await queue.endRun({ thread: session }, root);
+				const isLoud = !isQuiet && news.reports.some((one) => one.run === run.run);
+				await tellPeople(coordinator, session, run, isLoud, root);
 			});
-		}
+		} else await tellPeople(known.coordinator, session, run, false, root);
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
 		const goes = async (own: Ctx<PiRoamPrincipal>) =>
 			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own, session);
 		void scoped(host, goes, "delivering reports", BACKGROUND_CONTEXT);
 		return null;
 	}, BACKGROUND_CONTEXT);
+}
+
+/** Has people be told of what a run came to: a question, a failure or, of one that `isDone`, its answer. */
+async function tellPeople(
+	coordinator: CoordinatorId,
+	session: SessionId,
+	run: Run,
+	isDone: boolean,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<void> {
+	const news = { session, key: `${session}:${run.run}` };
+	const open = await openOf(run.asks, root);
+	if (open.length > 0) {
+		const text = open.map((one) => one.text).join("\n");
+		await notify(coordinator, { ...news, event: "asks", text }, root);
+	} else if (run.outcome === "failed" && run.news)
+		await notify(coordinator, { ...news, event: "fails", text: run.text }, root);
+	else if (isDone && run.outcome === "answered")
+		await notify(coordinator, { ...news, event: "done", text: run.text }, root);
 }
 
 /**
@@ -334,9 +356,13 @@ async function told(run: Run, row: StoredThread | undefined, root: Ctx<PiRoamPri
 }
 
 /** Whether one of `questions` still waits for a person. */
-async function anyOpen(questions: readonly Question[], root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+const anyOpen = async (questions: readonly Question[], root: Ctx<PiRoamPrincipal>): Promise<boolean> =>
+	(await openOf(questions, root)).length > 0;
+
+/** Those of `questions` that still wait for a person. */
+async function openOf(questions: readonly Question[], root: Ctx<PiRoamPrincipal>): Promise<readonly Question[]> {
 	const outcomes = await Promise.all(questions.map(({ request }) => outcomeOf(request, root)));
-	return outcomes.some(({ kind }) => kind === "open");
+	return questions.filter((_, at) => outcomes[at]!.kind === "open");
 }
 
 /** How request `request` stands. */

@@ -16,6 +16,7 @@ import {
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
+import { AlertsPart } from "./alert-part.tsx";
 import styles from "./app.module.css";
 import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, SETUP_MAX, type WorkShown } from "./contract.ts";
 import { InstructionsPart, MemoryPart } from "./memory.tsx";
@@ -24,7 +25,7 @@ import { ModelsPart } from "./models.tsx";
 import { SchedulesPart } from "./schedule-part.tsx";
 
 /** What the part reads. */
-export const SETTINGS_READ = ["goal", "limit", "work", "gh", "memory", "schedules", "session"] as const;
+export const SETTINGS_READ = ["goal", "limit", "work", "gh", "memory", "schedules", "alerts", "session"] as const;
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -49,6 +50,7 @@ export function CoordinatorSettings({
 			<>
 				<MemoryPart configure={configure} notes={held.data.memory} read={read} />
 				<SchedulesPart configure={configure} read={read} schedules={held.data.schedules} />
+				{held.data.alerts === null ? null : <AlertsPart alerts={held.data.alerts} configure={configure} />}
 			</>
 		);
 	// `readOnly`: shown at a place below, whose own instructions are others.

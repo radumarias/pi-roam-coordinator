@@ -61,6 +61,7 @@ import {
 	repositoryOf,
 } from "./git.ts";
 import { hostIn, isGitHub, isGitHubs, pullText, type Repository, repositoryAt } from "./github.ts";
+import { notify } from "./notify.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { NO_PULLS_SET, PullStore, type StoredPull } from "./pull-store.ts";
 import { isBusy, isPaused, type Known, type Own, ownOf, placed, pullsOf, rowsOf, sessionsAt } from "./standing.ts";
@@ -856,6 +857,7 @@ async function failed(known: Known & Working, { deliver }: Seeing, { id }: Store
 		const session = now.session as SessionId;
 		// Before the state, which is not looked at again: cut off between them, it is tried and told once more.
 		await store.record({ coordinator, session, givenAt: NO_TIME, reports: [report] }, ctx);
+		await notify(coordinator, { event: "fails", session, key: `folder:${id}:${at}`, text: why }, ctx);
 	}
 	await work.move({ id, from: "preparing", to: "failed", why, at }, ctx);
 	await deliver(known, ctx);

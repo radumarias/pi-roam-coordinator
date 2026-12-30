@@ -35,6 +35,7 @@ import {
 	modelAnswering,
 	moving,
 	notesOf,
+	noticesFor,
 	pluginCopy,
 	questionsFor,
 	saidIn,
@@ -200,6 +201,27 @@ describe("a thread's pull request", () => {
 			context,
 		);
 		assert.equal(due.items.length, 1);
+	});
+
+	it("is told to people once it is ready for review, and again with another commit", async () => {
+		const one = await oneThread([WRITE], ["Opened.", "More.", "More.", "More.", "More.", "More."]);
+		const { tea, thread } = one;
+		const told = (many: number) =>
+			noticesFor(world, world.owner, tea, ({ length }) => length === many, `${many} notices`);
+		await seen(one, pullNode("draft"), "draft");
+		assert.deepEqual(await told(0), []);
+		const checked = (headRefOid: string) =>
+			pullNode("open", 12, { headRefOid, statusCheckRollup: { state: "PENDING", contexts: null } });
+		await seen(one, pullNode("open", 12, { headRefOid: "c1" }), "open");
+		const [ready] = await told(1);
+		assert.deepEqual([ready!.event, ready!.session, ready!.name], ["review", thread, "Green"]);
+		assert.match(ready!.url, /\/pull\/12$/);
+		await seen(one, checked("c1"), "running");
+		await seen(one, pullNode("open", 12, { headRefOid: "c1" }), "open");
+		await told(1);
+		await seen(one, checked("c2"), "running");
+		await seen(one, pullNode("open", 12, { headRefOid: "c2" }), "open");
+		await told(2);
 	});
 
 	it("merged, is no word on another one that could not be asked about", async () => {
@@ -655,6 +677,9 @@ describe("a thread sees to its own pull request", () => {
 		// It left the last one as it is: nothing new to say of that.
 		await dueNow(folder.branch);
 		await pullsOf(tea, ([pull]) => pull?.stuck === true, "it given up");
+		const [notice] = await noticesFor(world, world.owner, tea, ({ length }) => length === 1, "people told");
+		assert.deepEqual([notice!.event, notice!.session], ["fails", thread]);
+		assert.match(notice!.url, /\/pull\/12$/);
 		assert.deepEqual(
 			(await stateOf(tea, "failed")).map(({ stuck }) => stuck),
 			[true],

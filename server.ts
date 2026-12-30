@@ -52,6 +52,7 @@ import {
 	CoordinatorToolsKind,
 	FIRST_LIMIT,
 	MEMORY_MAX,
+	NOTICES_MAX,
 	Results,
 	SCHEDULES_MAX,
 	SUGGESTED_MAX,
@@ -63,6 +64,8 @@ import { followsSet } from "./following.ts";
 import { forget, recall, remember } from "./memory.ts";
 import { MemoryStore, serveMemoryStore } from "./memory-store.ts";
 import { messages } from "./messages.ts";
+import { NoticeStore, serveNoticeStore } from "./notice-store.ts";
+import { serveNotices, setAlerts, shownAlerts, testAlert } from "./notices.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { PauseStore, servePauseStore } from "./pause-store.ts";
 import { servePauses, setPaused } from "./pausing.ts";
@@ -116,6 +119,7 @@ export default defineFacet((host, self) => {
 	serveMemoryStore(host);
 	servePauseStore(host);
 	serveReadOnlyStore(host);
+	serveNoticeStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -126,6 +130,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(FollowStore, {})).forget({ session }, ctx);
 		await (await ctx.get(QuietStore, {})).forget({ session }, ctx);
 		await (await ctx.get(ReadOnlyStore, {})).forget({ session }, ctx);
+		await (await ctx.get(NoticeStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -133,6 +138,7 @@ export default defineFacet((host, self) => {
 	servePauses(host, { turns, bell, next });
 	servePulls(host, { turns, bell, next, pulls });
 	serveSchedules(host, { turns, next, due });
+	serveNotices(host, turns);
 	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 
 	workspaceServer(host, CoordinatedWorkspace, {
@@ -192,6 +198,7 @@ export default defineFacet((host, self) => {
 			const memory = self.get(MemoryStore, {});
 			const pauses = self.get(PauseStore, {});
 			const readers = self.get(ReadOnlyStore, {});
+			const notices = self.get(NoticeStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -343,6 +350,17 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(queue.schedules.of, { coordinator }, { first: SCHEDULES_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
+				notices: () => {
+					const kept = self.liveQuery(notices.notices.of, { coordinator }, { first: NOTICES_MAX });
+					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
+						const visible = new Set(sessions.split(" "));
+						return own === null ? [] : rows.filter(({ session }) => visible.has(session));
+					});
+				},
+				alerts: () => {
+					const kept = self.liveQuery(notices.settings.one, { coordinator }, { first: 1 });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? null : shownAlerts(rows[0])));
+				},
 				readOnly: () => {
 					const kept = self.liveQuery(readers.marks.of, { coordinator }, { first: NOTES_MAX });
 					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
@@ -378,6 +396,8 @@ export default defineFacet((host, self) => {
 				},
 				schedule: (args, ctx) => schedule({ ...acting, due }, workspace, args, ctx),
 				unschedule: ({ id }, ctx) => unschedule(acting, workspace, id, ctx),
+				setAlerts: (changes, ctx) => setAlerts(acting, workspace, changes, ctx),
+				testAlert: (_args, ctx) => testAlert(acting, workspace, ctx),
 				letWrite: async ({ thread }, ctx) => {
 					const seen = (await until(seenSessions(), () => true, ctx)).split(" ");
 					return letWrite(acting, workspace, thread, seen.includes(thread), ctx);
@@ -450,6 +470,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(MemoryStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(PauseStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(ReadOnlyStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(NoticeStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

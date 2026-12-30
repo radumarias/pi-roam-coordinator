@@ -38,6 +38,7 @@ import {
 	moving,
 	newSession,
 	notesOf,
+	noticesFor,
 	pluginCopy,
 	saidIn,
 	say,
@@ -447,6 +448,9 @@ describe("threads that work on code", () => {
 		await setWork(tea, { base: "release" });
 		await say(world, tea.session, "Write it");
 		const { session, folder } = await folderIn(tea, "failed");
+		const [notice] = await noticesFor(world, world.owner, tea, ({ length }) => length === 1, "people told");
+		assert.deepEqual([notice!.event, notice!.session, notice!.name], ["fails", session, "Green"]);
+		assert.match(notice!.text, /no branch "release"/);
 		await say(world, session as SessionId, "What holds you up?");
 		const said = await saidIn(world, session as SessionId, (text) => text.includes("I can't."), "its answer");
 		assert.match(said, /no branch "release"/);

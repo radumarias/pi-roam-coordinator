@@ -53,6 +53,7 @@ import {
 	CoordinatedWorkspace,
 	type CoordinatorId,
 	CoordinatorKind,
+	type Notice,
 	type QueuedWork,
 	type ThreadFolder,
 	type ThreadNote,
@@ -230,6 +231,16 @@ async function asAgent<T>(
 /** Has only `limit` threads of `tea` work at once. */
 export const limitTo = (world: World, tea: Tea, limit: number) =>
 	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setLimit({ limit }, ctx));
+
+/** What `who` was told happened in `tea`, the newest first, once `test` holds of it. */
+export const noticesFor = (
+	world: World,
+	who: PagePerson,
+	tea: Tea,
+	test: (all: readonly Notice[]) => boolean,
+	what: string,
+): Promise<readonly Notice[]> =>
+	coordinating(world, who, tea, (ref, ctx) => until(withTicks(ref, "read")!.notices, test, within(what, ctx)));
 
 /** Pauses all work of `tea`, or has it go on. */
 export const pauseAll = (world: World, tea: Tea, paused: boolean) =>

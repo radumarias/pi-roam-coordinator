@@ -1,0 +1,264 @@
+// The store of what people are told of (`NoticeStore`): each thing once, by its id, for the page to show and, where a
+// Coordinator's people gave an address, waiting to be sent there; and what they chose. Tables of their own.
+
+import {
+	and,
+	arr,
+	bool,
+	type ColumnsOf,
+	type Ctx,
+	EpochMs,
+	epochPlus,
+	eq,
+	type FacetHost,
+	gt,
+	type Implementation,
+	int,
+	json,
+	lt,
+	lte,
+	method,
+	NO_TIME,
+	nul,
+	obj,
+	opt,
+	type PiRoamPrincipal,
+	queries,
+	query,
+	type RowOf,
+	SessionId,
+	type Static,
+	str,
+	type Tx,
+} from "@earendil-works/pi-roam/v1";
+import { AlertEvent, AlertForm, CoordinatorId, FIRST_ALERTS, Notice, NoticeFacts } from "./contract.ts";
+import { coordinatorPlugin } from "./plugin.ts";
+
+const Of = { coordinator: CoordinatorId };
+
+/**
+ * What a Coordinator's people chose; `address` where alerts go (`""`: nowhere), `origin` the address they open Pi at,
+ * `trouble` what kept the last alert from arriving (`""`: nothing).
+ */
+export const AlertSetting = obj({
+	...Of,
+	events: arr(AlertEvent),
+	address: str(),
+	form: AlertForm,
+	origin: str(),
+	trouble: str(),
+});
+
+/** What a Coordinator's people chose (see `AlertSetting`). */
+export type AlertSetting = Static<typeof AlertSetting>;
+
+/** A notice that waits to be sent, tried `tries` times. */
+const Waiting = obj({ ...NoticeFacts, tries: int() });
+
+/** A notice that waits to be sent (see `Waiting`). */
+export type Waiting = Static<typeof Waiting>;
+
+/** The most notices sent in one alert. */
+const AT_ONCE = 100;
+
+/** How long a notice is kept, so the same is no news again. */
+const KEPT_MS = 7 * 24 * 3_600_000;
+
+export const NoticeStore = coordinatorPlugin.local("notices", {
+	version: 1,
+	params: {},
+	members: {
+		/** Keeps a notice, to be sent where there is an address; `false` where it is known, or people chose not to hear of it. */
+		add: method(obj({ ...Of, ...NoticeFacts }), bool()),
+		/** A Coordinator's, the newest first. */
+		notices: queries(Notice, { of: obj(Of) }),
+		/** The Coordinators something of waits to be sent at `at`, and when the next after these is (`NO_TIME`: there is none). */
+		due: method(obj({ at: EpochMs }), obj({ due: arr(CoordinatorId), next: EpochMs })),
+		/** That something waits, or waits longer: each change of it. */
+		waits: queries(obj({ id: str(), due: EpochMs }), { all: obj({}) }),
+		/** What of a Coordinator's waits to be sent at `at`, the oldest first. */
+		waiting: method(obj({ ...Of, at: EpochMs }), arr(Waiting)),
+		/** Notes that nothing more is to be sent of `ids`, and what is in the way. */
+		sent: method(obj({ ...Of, ids: arr(str()), trouble: str() }), nul()),
+		/** Has `ids` be tried again at `at`, for `trouble`. */
+		later: method(obj({ ...Of, ids: arr(str()), at: EpochMs, trouble: str() }), nul()),
+		/** What a Coordinator's people chose. */
+		setting: method(obj(Of), AlertSetting),
+		settings: queries(AlertSetting, { one: obj(Of) }),
+		/** Changes that. With another address nothing is in its way yet; without one nothing waits. */
+		set: method(
+			obj({
+				...Of,
+				events: opt(arr(AlertEvent)),
+				address: opt(str()),
+				form: opt(AlertForm),
+				origin: opt(str()),
+				trouble: opt(str()),
+			}),
+			nul(),
+		),
+		/** Forgets a deleted session's. */
+		forget: method(obj({ session: SessionId }), nul()),
+		clear: method(obj(Of), nul()),
+	},
+});
+
+/** The notices; `due`: when one is to be sent (`NO_TIME`: never, or it was). */
+const Notices = coordinatorPlugin.table("notice", {
+	version: 1,
+	columns: { ...Of, ...NoticeFacts, event: str(), due: EpochMs, tries: int() },
+	key: ["coordinator", "id"],
+	indexes: { by_coordinator: ["coordinator", "at"], by_due: ["due"], by_session: ["session"] },
+});
+
+/** What they chose, a row once they did. */
+const Settings = coordinatorPlugin.table("alert-setting", {
+	version: 1,
+	columns: {
+		...Of,
+		events: json(arr(AlertEvent), { version: 1 }),
+		address: str(),
+		form: str(),
+		origin: str(),
+		trouble: str(),
+	},
+	key: ["coordinator"],
+});
+
+/** Serves `NoticeStore` on `host`. */
+export function serveNoticeStore(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(NoticeStore, (_params, self) => {
+		const notices = self.table(Notices);
+		const settings = self.table(Settings);
+		/** The settings of one whose people chose nothing yet. */
+		const unset = (coordinator: CoordinatorId): AlertSetting => ({
+			coordinator,
+			events: [...FIRST_ALERTS],
+			address: "",
+			form: "ntfy",
+			origin: "",
+			trouble: "",
+		});
+		type Row = RowOf<ColumnsOf<typeof Notices>>;
+		const factsOf = ({ coordinator: _coordinator, due: _due, tries: _tries, event, ...facts }: Row): Notice => ({
+			...facts,
+			// Cast: written from a `Notice`.
+			event: event as AlertEvent,
+		});
+		// Cast: written from an `AlertSetting`.
+		const settingOf = (row: RowOf<ColumnsOf<typeof Settings>>) => ({ ...row, form: row.form as AlertForm });
+		// Index `by_coordinator`.
+		const of = ({ coordinator }: { coordinator: CoordinatorId }) =>
+			query(Notices)
+				.where((row) => eq(row.coordinator, coordinator))
+				.orderBy((row) => row.at, "desc");
+		// Index `by_due`.
+		const waiting = () =>
+			query(Notices)
+				.where((row) => gt(row.due, NO_TIME))
+				.orderBy((row) => row.due);
+		/** Changes a notice that is still there. */
+		const changed = async (
+			tx: Tx,
+			key: { readonly coordinator: CoordinatorId; readonly id: string },
+			change: (row: Row) => Partial<Pick<Row, "due" | "tries">> | undefined,
+		) => {
+			const row = await tx.get(notices, key);
+			const changes = row && change(row);
+			if (changes !== undefined) tx.update(notices, key, changes);
+		};
+		const noted = async (tx: Tx, coordinator: CoordinatorId, trouble: string) => {
+			const row = await tx.get(settings, { coordinator });
+			if (row !== undefined && row.trouble !== trouble) tx.update(settings, { coordinator }, { trouble });
+		};
+		const members: Implementation<typeof NoticeStore, Ctx<PiRoamPrincipal>> = {
+			notices: self.queries(notices, { map: factsOf }, { of }),
+			waits: self.queries(
+				notices,
+				{ map: ({ id, due }) => ({ id, due }), reads: ["id", "due"] },
+				{ all: (_args: object) => waiting() },
+			),
+			add: ({ coordinator, ...notice }, ctx) =>
+				self.tx(async (tx) => {
+					const { id, event, at } = notice;
+					if ((await tx.get(notices, { coordinator, id })) !== undefined) return false;
+					const { events, address } = (await tx.get(settings, { coordinator })) ?? unset(coordinator);
+					if (!events.includes(event)) return false;
+					tx.put(notices, { coordinator, ...notice, due: address === "" ? NO_TIME : at, tries: 0 });
+					const old = epochPlus(at, -KEPT_MS);
+					tx.deleteWhere(notices, (row) => and(eq(row.coordinator, coordinator), lt(row.at, old)));
+					return true;
+				}, ctx),
+			due: async ({ at }, ctx) => {
+				const due = new Set<CoordinatorId>();
+				let next = NO_TIME;
+				for await (const row of notices.rows(waiting(), ctx)) {
+					if (row.due > at) {
+						next = row.due;
+						break;
+					}
+					due.add(row.coordinator);
+				}
+				return { due: [...due], next };
+			},
+			waiting: async ({ coordinator, at }, ctx) => {
+				// Index `by_coordinator`: a week's at most.
+				const due = query(Notices)
+					.where((row) => and(eq(row.coordinator, coordinator), gt(row.due, NO_TIME), lte(row.due, at)))
+					.orderBy((row) => row.at);
+				const { items } = await notices.page(due, AT_ONCE, ctx);
+				return items.map((row) => ({ ...factsOf(row), tries: row.tries }));
+			},
+			sent: ({ coordinator, ids, trouble }, ctx) =>
+				self.tx(async (tx) => {
+					for (const id of ids) await changed(tx, { coordinator, id }, () => ({ due: NO_TIME }));
+					await noted(tx, coordinator, trouble);
+					return null;
+				}, ctx),
+			later: ({ coordinator, ids, at, trouble }, ctx) =>
+				self.tx(async (tx) => {
+					// Meanwhile people may have taken the address away.
+					for (const id of ids)
+						await changed(tx, { coordinator, id }, ({ due, tries }) =>
+							due === NO_TIME ? undefined : { due: at, tries: tries + 1 },
+						);
+					await noted(tx, coordinator, trouble);
+					return null;
+				}, ctx),
+			setting: async ({ coordinator }, ctx) => {
+				const row = await settings.get({ coordinator }, ctx);
+				return row === undefined ? unset(coordinator) : settingOf(row);
+			},
+			settings: self.queries(
+				settings,
+				{ map: settingOf },
+				{
+					// The key.
+					one: ({ coordinator }: { coordinator: CoordinatorId }) =>
+						query(Settings).where((row) => eq(row.coordinator, coordinator)),
+				},
+			),
+			set: ({ coordinator, ...changes }, ctx) =>
+				self.tx(async (tx) => {
+					const before = (await tx.get(settings, { coordinator })) ?? unset(coordinator);
+					const isOther = changes.address !== undefined && changes.address !== before.address;
+					tx.put(settings, { ...before, ...(isOther ? { trouble: "" } : {}), ...changes });
+					if (changes.address === "")
+						tx.updateWhere(notices, (row) => eq(row.coordinator, coordinator), { due: NO_TIME });
+					return null;
+				}, ctx),
+			forget: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					tx.deleteWhere(notices, (row) => eq(row.session, session));
+					return null;
+				}, ctx),
+			clear: ({ coordinator }, ctx) =>
+				self.tx(async (tx) => {
+					tx.deleteWhere(notices, (row) => eq(row.coordinator, coordinator));
+					tx.delete(settings, { coordinator });
+					return null;
+				}, ctx),
+		};
+		return members;
+	});
+}

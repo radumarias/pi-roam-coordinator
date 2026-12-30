@@ -25,6 +25,8 @@
 - Threads that only read: those that look something up, check or plan can't change files, until you let them.
 - **Schedules**: threads that start by themselves on days of the week, once a month, every few hours or once. Ask the
   coordinator for one or add it in the settings.
+- **Alerts** when a thread asks something, can't go on, has a pull request ready for review or is done: in your browser,
+  and sent to a phone or a chat through ntfy, Slack or any address that takes JSON.
 
 ### Fixed
 

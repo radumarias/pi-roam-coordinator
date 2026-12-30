@@ -1,8 +1,8 @@
 // What a thread's worker answers the server (`ThreadMessages`): what was said in the thread, read off the session's own
 // history when the coordinator asks to read it. And what the coordinator's own worker takes from the server (`OwnChat`).
 
-import { method, obj, oneOf, Session, SessionId, str, unknown } from "@earendil-works/pi-roam/v1";
-import { InputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import { arr, method, obj, oneOf, Session, SessionId, str, unknown } from "@earendil-works/pi-roam/v1";
+import { ConversationKey, InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { EntryText, MessagesFrom, TextFrom, ThreadWords } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 
@@ -17,6 +17,18 @@ export const ThreadMessages = coordinatorPlugin.remote("thread-messages", {
 		since: method(obj(MessagesFrom), ThreadWords),
 		/** One message whole. */
 		text: method(obj(TextFrom), EntryText),
+	},
+});
+
+/** What a thread is at now, served on its session's worker for the server alone (`at-work.ts`). */
+export const AtWork = coordinatorPlugin.remote("at-work", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	methods: {
+		/** The conversations with a run, the main one last, and what session `by`'s agent told it that it didn't hear yet. */
+		now: method(obj({ by: SessionId }), obj({ conversations: arr(ConversationKey), unheard: arr(str()) })),
 	},
 });
 

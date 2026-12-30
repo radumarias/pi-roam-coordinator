@@ -19,10 +19,12 @@ import {
 	coordinatingAs,
 	coordinatorAnswering,
 	eventually,
+	foldersOf,
 	modelAnswering,
 	pluginCopy,
 	queueOf,
 	saidIn,
+	script,
 	sessionsIn,
 	type Tea,
 	type World,
@@ -59,6 +61,8 @@ describe("all work paused", () => {
 			ref.start({ title: "One", brief: "Do One", model: slow }, ctx),
 		);
 		await saidIn(world, thread!, (text) => text.includes("sleep 120"), "it at work");
+		// Heard at the run's end, which a stop would drop.
+		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread: thread!, message: "The docs, too." }, ctx));
 		await pause(tea, true);
 		await eventually(async () => (await look(tea)).working === 0, "it stopped");
 		assert.equal((await look(tea)).paused, true);
@@ -82,7 +86,7 @@ describe("all work paused", () => {
 		await pause(tea, false);
 		const said = await saidIn(world, thread!, (text) => text.includes("Went on."), "it going on");
 		assert.match(said, /In green, too\./);
-		assert.match(said, /goes on/);
+		assert.match(said, /goes on[\s\S]*The docs, too\./);
 		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 3, "the second");
 		await saidIn(world, names.get("Two")!, (text) => text.includes("Done."), "the second's work");
 		await queueOf(world, world.owner, tea, (all) => all.length === 0, "nothing left");
@@ -92,6 +96,52 @@ describe("all work paused", () => {
 			await saidIn(world, tea.session, (text) => text.includes("Went on."), "its report"),
 			/stopped/,
 		);
+	});
+
+	it("stops subagents, too, and the agent their end wakes", async () => {
+		const slow = callAnswer("bash", { command: "sleep 120" });
+		const helper = await modelAnswering(world, [slow, "Helped."]);
+		const spawn = `return await tools.pi__subagents__tools__spawn({ name: 'helper', task: 'Help', model: ${JSON.stringify(helper)} });`;
+		const model = await modelAnswering(world, [script(spawn), "The helper is at it.", slow, "Went on."]);
+		const tea = await coordinatorAnswering(world, ["Heard.", "Heard.", "Heard."]);
+		const { thread } = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "One", brief: "Do One", model }, ctx),
+		);
+		await saidIn(world, tea.session, (text) => text.includes("The helper is at it."), "its own run's end");
+		await eventually(async () => (await look(tea)).working === 1, "the helper at work");
+		await pause(tea, true);
+		await eventually(async () => (await look(tea)).working === 0, "all quiet");
+		await new Promise((done) => setTimeout(done, 1_500));
+		assert.equal((await look(tea)).working, 0);
+		assert.doesNotMatch(await saidIn(world, thread!, () => true, "nothing"), /Went on/);
+		await pause(tea, false);
+		await saidIn(world, thread!, (text) => text.includes("Went on."), "it going on");
+	});
+
+	it("holds the brief of a thread opened again meanwhile", async () => {
+		const repo = await testRepo(world.t.home);
+		const model = await modelAnswering(world, ["Done."]);
+		const tea = await coordinatorAnswering(world, ["Heard."], { folder: repo.root });
+		const go = join(world.t.home, "go");
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "configure")!.setWork({ setup: `while [ ! -e '${go}' ]; do sleep 0.1; done` }, ctx),
+		);
+		const { thread } = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "One", brief: "Do One", model }, ctx),
+		);
+		const resolve = (resolved: boolean) =>
+			coordinating(world, world.owner, tea, (ref, ctx) =>
+				withTicks(ref, "mark")!.setResolved({ thread: thread!, resolved }, ctx),
+			);
+		await resolve(true);
+		await writeFile(go, "");
+		await foldersOf(world, world.owner, tea, ([folder]) => folder?.state === "ready", "its folder");
+		await pause(tea, true);
+		await resolve(false);
+		await new Promise((done) => setTimeout(done, 1_500));
+		assert.doesNotMatch(await saidIn(world, thread!, () => true, "nothing"), /Do One/);
+		await pause(tea, false);
+		assert.match(await saidIn(world, thread!, (text) => text.includes("Done."), "its work"), /Do One/);
 	});
 
 	it("holds the brief of a thread whose folder was being made ready", async () => {

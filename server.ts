@@ -338,7 +338,7 @@ export default defineFacet((host, self) => {
 					next.ring();
 					return null;
 				},
-				setPaused: ({ paused }, ctx) => setPaused(acting, paused, ctx),
+				setPaused: ({ paused }) => setPaused(acting, paused),
 				setResolved: async (args, ctx) => {
 					await resolve(acting, args, ctx);
 					// One resolved before it began leaves its place.

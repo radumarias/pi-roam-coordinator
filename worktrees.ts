@@ -63,7 +63,7 @@ import {
 import { hostIn, isGitHub, isGitHubs, pullText, type Repository, repositoryAt } from "./github.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { NO_PULLS_SET, PullStore, type StoredPull } from "./pull-store.ts";
-import { isBusy, type Known, type Own, ownOf, placed, pullsOf, rowsOf, sessionsAt } from "./standing.ts";
+import { isBusy, isPaused, type Known, type Own, ownOf, placed, pullsOf, rowsOf, sessionsAt } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import type { send } from "./threads.ts";
 import type { Turns } from "./turns.ts";
@@ -524,11 +524,11 @@ async function toDo(host: ServerHost, seeing: Seeing, under: ReadonlyMap<string,
 }
 
 /**
- * Whether a thread may be told now what waits for it: not while Private or elsewhere, and not behind what it does now,
+ * Whether a thread may be told now what waits for it: not while Private, paused or elsewhere, and not behind what it does now,
  * as a Stop of that would drop it.
  */
 function mayHear(thread: Thread | undefined): boolean {
-	return thread?.here === true && !thread.private && !thread.resolved && !thread.busy;
+	return thread?.here === true && !thread.private && !thread.paused && !thread.resolved && !thread.busy;
 }
 
 /** The folders there may be something to do about. */
@@ -544,8 +544,12 @@ async function standingFolders(root: Root): Promise<readonly StoredFolder[]> {
 	return rows;
 }
 
-/** A folder's thread now, with where it is. */
-export type Thread = ThreadNow & { readonly private: boolean; readonly place: WorkspaceId | null };
+/** A folder's thread now, with where it is and whether all work there is paused. */
+export type Thread = ThreadNow & {
+	readonly private: boolean;
+	readonly place: WorkspaceId | null;
+	readonly paused: boolean;
+};
 
 /** The threads folders `rows` are for, by the folder's id, as `isDue` asks; none for one archived, deleted or never made. */
 export async function threadsOf(known: Known, rows: readonly StoredFolder[], ctx: Root) {
@@ -556,7 +560,11 @@ export async function threadsOf(known: Known, rows: readonly StoredFolder[], ctx
 	const live = there ? await sessionsAt({ ...own, session: own.session as SessionId }, ctx) : [];
 	const here = new Map(live.map((one) => [one.session as string, one]));
 	const theirs = rows.flatMap(({ session }) => here.get(session)?.session ?? []);
-	const [notes, pulls] = await Promise.all([rowsOf(known, theirs, ctx), pullsOf(theirs, ctx)]);
+	const [notes, pulls, paused] = await Promise.all([
+		rowsOf(known, theirs, ctx),
+		pullsOf(theirs, ctx),
+		isPaused(known.coordinator, ctx),
+	]);
 	const threads = new Map<string, Thread>();
 	for (const { id, session } of rows) {
 		const one = here.get(session);
@@ -566,7 +574,7 @@ export async function threadsOf(known: Known, rows: readonly StoredFolder[], ctx
 		const [busy, touchedAt] = one === undefined ? [false, NO_TIME] : [isBusy(one), one.touchedAt];
 		const place = "parent" in at ? at.parent : own!.place;
 		const state = { resolved, busy, touchedAt, merged: isDone(pulls.get(session), touchedAt) };
-		threads.set(id, { here: one !== undefined, private: at.private, place, ...state });
+		threads.set(id, { here: one !== undefined, private: at.private, place, paused, ...state });
 	}
 	return threads;
 }

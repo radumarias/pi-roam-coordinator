@@ -131,6 +131,12 @@ export async function followsOf(sessions: readonly SessionId[], root: Ctx<PiRoam
 	return bySession(sessions, (some) => follows.ofSessions.page({ sessions: some }, ROWS, root));
 }
 
+/** Whether all work of `coordinator` is paused. */
+export async function isPaused(coordinator: CoordinatorId, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+	const { pauses } = await root.get(PauseStore, {});
+	return (await pauses.of.page({ coordinator }, 1, root)).items.length > 0;
+}
+
 /** How long a session is waited for that isn't shown idle yet: its run's end is known a moment before. */
 const SETTLE_MS = 5_000;
 
@@ -164,19 +170,19 @@ export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal
 	const [rows, folders, paused] = await Promise.all([
 		rowsOf(known, sessions, root),
 		foldersOf(sessions, root),
-		root.get(PauseStore, {}).then((pauses) => pauses.pauses.of.page({ coordinator }, 1, root)),
+		isPaused(coordinator, root),
 	]);
 	const since = epochNow() - GIVEN_MS;
 	const isResolved = ({ session }: Live) => rows.get(session)?.resolved === true;
 	const waits = (one: Live) => {
 		const folder = folders.get(one.session);
-		// Ready, it is told its work, unless someone made it Private or resolved it meanwhile.
-		const isTold = !one.private && !isResolved(one);
+		// Ready, it is told its work, unless someone made it Private, resolved it or paused all work meanwhile.
+		const isTold = !one.private && !isResolved(one) && !paused;
 		return folder?.due === true && (folder.state === "preparing" || (folder.state === "ready" && isTold));
 	};
 	const works = (one: Live) =>
 		isBusy(one) || (!isResolved(one) && (rows.get(one.session)?.givenAt ?? NO_TIME) > since) || waits(one);
 	const counts = (one: Live) => !one.private || rows.get(one.session)?.started === true;
 	const working = new Set(live.filter((one) => counts(one) && works(one)).map(({ session }) => session));
-	return { threads: live.filter((one) => !one.private), rows, folders, working, isPaused: paused.items.length > 0 };
+	return { threads: live.filter((one) => !one.private), rows, folders, working, isPaused: paused };
 }

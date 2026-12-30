@@ -326,16 +326,17 @@ export function stop(acting: Acting, thread: SessionId, ctx: Ctx<PiRoamPrincipal
 			const waited = await unqueue(acting, thread, true, root);
 			if (waited)
 				await acting.store.setThread({ coordinator: acting.coordinator, session: thread, givenAt: NO_TIME }, root);
-			const stopped = await halt(acting, thread, root);
+			const called = await calledOff(acting, thread, root);
+			const { stopped } = await (await root.get(SessionControl, { session: thread })).stop({}, root);
 			acting.next.ring();
-			return { stopped: stopped || waited };
+			return { stopped: stopped || waited || called };
 		},
 		ctx,
 	);
 }
 
-/** Stops what thread `thread` does or was about to begin; what it was to hear waits until it is told more. */
-export async function halt(
+/** Calls off what thread `thread` was about to begin once its folder is ready: that waits until it is told more. */
+export async function calledOff(
 	{ store, work, coordinator }: Pick<Acting, "store" | "work" | "coordinator">,
 	thread: SessionId,
 	root: Ctx<PiRoamPrincipal>,
@@ -343,8 +344,7 @@ export async function halt(
 	const folder = await folderOf(work, thread, root);
 	const called = folder !== undefined && (await work.callOff({ id: folder.id }, root));
 	if (called) await store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
-	const { stopped } = await (await root.get(SessionControl, { session: thread })).stop({}, root);
-	return stopped || called;
+	return called;
 }
 
 /** A thread's newest answers. */

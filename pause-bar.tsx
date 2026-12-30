@@ -24,8 +24,9 @@ export function PauseBar({
 				<ConfirmPopover
 					act={t("pause")}
 					data={{ "data-coordinator-pauses": "" }}
-					onConfirm={async (ctx) => {
-						await configure.setPaused({ paused: true }, ctx);
+					// By the bar, which stays: the paused state shows, and this goes, before all is stopped.
+					onConfirm={async () => {
+						void action.run((ctx) => configure.setPaused({ paused: true }, ctx));
 					}}
 					text={t("pauseText")}
 					title={t("pauseTitle")}

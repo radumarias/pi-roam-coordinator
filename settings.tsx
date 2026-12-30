@@ -44,7 +44,8 @@ export function CoordinatorSettings({
 	const { read } = held.can;
 	const told = (
 		<>
-			<InstructionsPart readOnly={readOnly} workspace={workspace} />
+			{/* `readOnly`: shown at a place below, whose own instructions are others. */}
+			{readOnly ? null : <InstructionsPart workspace={workspace} />}
 			{read === undefined ? null : <MemoryPart configure={configure} notes={held.data.memory} read={read} />}
 		</>
 	);

@@ -113,8 +113,8 @@ ${goalText(goal)}
   that it goes on with your result.`;
 }
 
-/** `text` with no tag in it that would end the section it stands in. */
-const tagless = (text: string) => text.replaceAll("<", "&lt;");
+/** `text` without the tag that would end the section it stands in; all else as it is, as notes are found by name. */
+const tagless = (text: string) => text.replace(/<(?=\s*\/\s*workspace_memory)/gi, "&lt;");
 
 /** What the workspace remembers, by name, and how the coordinator and the threads keep it. */
 export function memoryText(notes: readonly MemoryHead[]): string {

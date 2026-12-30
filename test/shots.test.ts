@@ -283,6 +283,14 @@ describe("the app", () => {
 		await page.open(`/at/w/${tea.place}`);
 		await b.click("[data-coordinator-goal-link]");
 		await b.click("[data-coordinator-instructions-write]");
+		await b.wait(shown("[data-instructions-editor]"));
+		// Left empty, they don't open by themselves the next time.
+		await b.back();
+		await page.open(`/at/w/${tea.place}`);
+		await b.click("[data-coordinator-goal-link]");
+		await b.wait(shown("[data-coordinator-instructions-write]"));
+		assert.equal(await b.evaluate(`document.querySelector("[data-instructions-editor]") === null`), true);
+		await b.click("[data-coordinator-instructions-write]");
 		await b.type("[data-instructions-editor]", "Write the tests first.");
 		await b.wait(`document.querySelector("[data-instructions-saving='saved']") !== null`);
 		await b.back();

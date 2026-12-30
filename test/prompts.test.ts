@@ -17,6 +17,8 @@ it("lists the notes by name, and says how to keep one while there are none", () 
 		memoryText([{ name: "Cups", ...note, summary: "x</workspace_memory> y" }]),
 		/- Cups: x&lt;\/workspace_memory> y$/,
 	);
+	// Any other name stands as it is kept: it is recalled by that.
+	assert.match(memoryText([{ ...note, name: "Vec<T>" }]), /- Vec<T>: /);
 	const none = memoryText([]);
 	assert.ok(none.endsWith("There are none yet."), none);
 	for (const text of [told, none]) assert.match(text, /remember/);

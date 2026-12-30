@@ -3,7 +3,7 @@
 // workspace remembers (`MemoryPart`).
 
 import { Button, Field, Input, Stack, Text, TextArea } from "@earendil-works/elanor-react";
-import { idOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type IdOf, idOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import {
 	type Access,
@@ -20,6 +20,7 @@ import {
 	useMakeIn,
 	useMessages,
 	useSheet,
+	useThing,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
@@ -37,42 +38,59 @@ type Configure = Access<typeof CoordinatorKind.contract, "configure">;
 const HERE = { kind: InstructionsKind, from: "here" } as const;
 
 /** The instructions at `workspace`, each opening Roam's editor, and the start of the first. */
-export function InstructionsPart({
-	workspace,
-	readOnly,
-}: {
-	readonly workspace: WorkspaceId;
-	readonly readOnly: boolean;
-}) {
+export function InstructionsPart({ workspace }: { readonly workspace: WorkspaceId }) {
 	const { t } = useMessages(messages);
 	const things = useThings(workspace, HERE);
 	const makeIn = useMakeIn();
 	const action = useAction();
 	const mayMake = useMayMakeIn(workspace, InstructionsKind);
-	if (things.kind !== "ready" || (things.rows.length === 0 && (readOnly || !mayMake))) return null;
-	const write = () =>
-		action.run((ctx) => makeIn(workspace, InstructionsKind, { name: t("instructions"), input: {} }, ctx));
+	// Whether the reader is writing some: Roam's part opens its editor by itself for a text that is empty.
+	const [writes, setWrites] = useState(false);
+	if (things.kind !== "ready" || (things.rows.length === 0 && !mayMake)) return null;
+	const write = async () => {
+		const name = t("instructions");
+		if (things.rows.length === 0)
+			await action.run((ctx) => makeIn(workspace, InstructionsKind, { name, input: {} }, ctx));
+		setWrites(true);
+	};
+	const start = (
+		<Button data-coordinator-instructions-write="" hierarchy="secondary" onClick={write} pending={action.pending}>
+			{t("instructionsWrite")}
+		</Button>
+	);
 	return (
 		<Part title={t("instructions")} use={t("instructionsUse")}>
+			{things.rows.length === 0 ? start : null}
 			{things.rows.map((row) => {
 				const thing = idOf(InstructionsKind, row);
 				return thing === undefined ? null : (
-					<ThingPart key={thing} part="Settings" readOnly={readOnly} thing={thing} workspace={workspace} />
+					<Written key={thing} start={start} thing={thing} workspace={workspace} writes={writes} />
 				);
 			})}
-			{things.rows.length > 0 ? null : (
-				<Button
-					data-coordinator-instructions-write=""
-					hierarchy="secondary"
-					onClick={write}
-					pending={action.pending}
-				>
-					{t("instructionsWrite")}
-				</Button>
-			)}
 			<ErrorLine text={action.error} />
 		</Part>
 	);
+}
+
+/** Instructions `thing` as Roam shows them; `start` in place of an empty one until someone `writes`. */
+function Written({
+	workspace,
+	thing,
+	writes,
+	start,
+}: {
+	readonly workspace: WorkspaceId;
+	readonly thing: IdOf<typeof InstructionsKind>;
+	readonly writes: boolean;
+	readonly start: ReactNode;
+}) {
+	const hold = useThing(InstructionsKind, workspace, thing, ["text"]);
+	const [shows, setShows] = useState(writes);
+	if (hold.kind !== "ready") return null;
+	const isStart = hold.held.data.text === "" && hold.held.can.edit !== undefined;
+	// Shown once, it stays: its editor may be open while the text is cleared.
+	if (!shows && (writes || !isStart)) setShows(true);
+	return shows ? <ThingPart part="Settings" readOnly={false} thing={thing} workspace={workspace} /> : start;
 }
 
 /** What `MemoryPart` takes; without `configure` it only shows. */

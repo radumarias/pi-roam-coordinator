@@ -113,12 +113,21 @@ async function oneThread(commands: readonly string[], more: readonly string[] = 
 	return { tea, thread, folder: folder! };
 }
 
+/** When the thread's pull request is asked about next; `undefined` before the first time and where it never is. */
+const nextAsked = (thread: SessionId) =>
+	world.t.host.root(async (ctx) => {
+		const { items } = await (await ctx.get(PullStore, {})).pulls.due.page({}, 9, ctx);
+		return items.find(({ session }) => session === thread)?.next;
+	}, context);
+
 /** Has `gh` answer `state` for the thread's branch, and the thread's person say something, whose answer has it asked. */
 async function seen(
 	{ tea, thread, folder }: Awaited<ReturnType<typeof oneThread>>,
 	node: object,
 	state: ThreadPull["state"],
 ) {
+	// Asked about after its first run: with this answer then, a merged one would close it before it is told to go on.
+	await eventually(async () => ((await nextAsked(thread)) ?? 0) > epochNow(), "it asked about");
 	ghAnswers({ [folder.branch]: [node] });
 	await say(world, thread, "Go on");
 	return stateOf(tea, state);
@@ -152,12 +161,7 @@ async function toldOnce({ tea: { coordinator }, thread }: Awaited<ReturnType<typ
 	await eventually(async () => (await heard()) > before, "its run heard of");
 	// That is asked for right after.
 	await new Promise((done) => setTimeout(done, 1_000));
-	const isDue = () =>
-		world.t.host.root(async (ctx) => {
-			const { items } = await (await ctx.get(PullStore, {})).pulls.due.page({}, 9, ctx);
-			return items.some(({ session, next }) => session === thread && next <= epochNow());
-		}, context);
-	await eventually(async () => !(await isDue()), "it asked about");
+	await eventually(async () => ((await nextAsked(thread)) ?? Infinity) > epochNow(), "it asked about");
 }
 
 /** What was asked of branches' pull requests, not of one in detail, which comes after. */

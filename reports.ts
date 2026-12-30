@@ -29,6 +29,7 @@ import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
 import { limited } from "./limits.ts";
 import { madeIn } from "./made.ts";
+import { authorNamed } from "./maker.ts";
 import { notifyMissed, notifyRun } from "./notify.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
@@ -264,7 +265,7 @@ export function ended(host: Root, known: Known, session: SessionId, ended: Run):
 		const own = await ownOf(known, root);
 		if ((await placed(session, root))?.parent !== own.place) return null;
 		await touched(own.place, root);
-		const { ran, goesOn } = await limited(known, session, ended, root);
+		const { ran, goesOn } = await limited(known, own, session, ended, root);
 		const run = explored && ran.outcome === "answered" ? { ...ran, text: EXPLORED, quiet: true } : ran;
 		// Its own run's end has what waited for that go.
 		if (session !== own.session) {
@@ -427,14 +428,6 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>, ran?: Se
 			after = page.next;
 		} while (after !== undefined);
 	});
-}
-
-/**
- * The plugin as who speaks, under the name its card shows: a report's thread, else the coordinator. Roam keeps a
- * plugin's messages through a Stop, unlike another session's, which it drops on the way.
- */
-export function authorNamed(name: string) {
-	return { kind: "plugin", plugin: coordinatorPlugin.name, name } as const;
 }
 
 /**

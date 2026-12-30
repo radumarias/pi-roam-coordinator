@@ -30,7 +30,7 @@ export type Thread<R = unknown> = ThreadRow & {
 	readonly requests: readonly R[];
 	/** Its own folder is being made ready: it hears its task after that. */
 	readonly preparing: boolean;
-	/** Its last run ended at a usage limit: when it goes on by itself. */
+	/** Its last run ended at a usage limit: when it goes on by itself, `NO_TIME` once there is room. */
 	readonly goesOnAt: EpochMs | undefined;
 	/** It changes no files. */
 	readonly readOnly: boolean;
@@ -58,7 +58,7 @@ export function groupThreads<R>(
 		/** How the threads' own folders stand. */
 		readonly folders: ReadonlyMap<string, FolderState>;
 		readonly pulls: ReadonlyMap<string, readonly ThreadPull[]>;
-		/** When those that wait for a usage limit go on. */
+		/** When those that wait for a usage limit go on, `NO_TIME` for those that wait for room by now. */
 		readonly limits: ReadonlyMap<string, EpochMs>;
 		/** The threads that only read. */
 		readonly readOnly: ReadonlySet<SessionId>;
@@ -75,7 +75,10 @@ export function groupThreads<R>(
 		const preparing = folder === "preparing";
 		const own = isNew(row.status, facts.readAt) ? "unread" : facts.markOf(row.status);
 		// It hears nothing of its work before there is a folder.
-		const mark = preparing ? "working" : folder === "failed" && own !== "working" ? "failed" : own;
+		const stands = preparing ? "working" : folder === "failed" && own !== "working" ? "failed" : own;
+		const goesOnAt = stands === "working" ? undefined : facts.limits.get(row.session);
+		// It needs nothing until then.
+		const mark = goesOnAt === undefined ? stands : "idle";
 		const resumed = note?.asking === true && mark === "working";
 		const thread: Thread<R> = {
 			...row,
@@ -86,7 +89,7 @@ export function groupThreads<R>(
 			asking: note?.asking === true && !resumed,
 			requests: facts.requests.get(row.session) ?? NONE,
 			preparing,
-			goesOnAt: mark === "working" ? undefined : facts.limits.get(row.session),
+			goesOnAt,
 			readOnly: facts.readOnly.has(row.session),
 			pulls: facts.pulls.get(row.session) ?? NONE,
 		};

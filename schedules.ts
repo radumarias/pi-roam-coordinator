@@ -18,6 +18,7 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import type { Bell } from "./bell.ts";
 import { SCHEDULES_MAX, type ScheduleWhole, type SetSchedule, type When } from "./contract.ts";
+import { LimitStore } from "./limit-store.ts";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore, runId, workId } from "./queue-store.ts";
@@ -201,6 +202,7 @@ async function runAll(known: Known, due: readonly { readonly id: string }[], roo
 	if (!(await isHome(own, root))) return false;
 	const found = await standing(known, own, root);
 	const queue = await root.get(QueueStore, {});
+	const limits = await root.get(LimitStore, {});
 	let any = false;
 	for (const { id } of due) {
 		const now = epochNow();
@@ -211,7 +213,10 @@ async function runAll(known: Known, due: readonly { readonly id: string }[], roo
 		// From when it was due on: every so many hours stays that, however late this look is.
 		const planned = when.every === "once" ? NO_TIME : (nextRun(when, zone, was) ?? NO_TIME);
 		const next = planned === NO_TIME || planned > now ? planned : (nextRun(when, zone, now) ?? NO_TIME);
-		const last = lastRun(row.thread as SessionId, found);
+		const thread = row.thread as SessionId;
+		// One that goes on after its usage limit is still at it.
+		const waits = (await limits.of({ session: thread }, root)) !== null;
+		const last = waits ? "works" : lastRun(thread, found);
 		if (await queue.runSchedule({ id, was, next, last, work: runOf(row) }, root)) any = true;
 	}
 	return any;

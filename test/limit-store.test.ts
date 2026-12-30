@@ -25,7 +25,7 @@ async function opened() {
 	const { host, close } = await storeHost(folder, serveLimitStore);
 	const store = await host.get(LimitStore, {}, context);
 	const waiting = async (coordinator = tea) =>
-		(await store.limits.waiting.page({ coordinator }, 100, context)).items.map(({ session, at }) => [session, at]);
+		(await store.limits.of.page({ coordinator }, 100, context)).items.map(({ session, at }) => [session, at]);
 	return { store, close, waiting };
 }
 
@@ -52,8 +52,11 @@ it("knows which are due and when the next is, also after a restart", async () =>
 it("remembers how often one was tried until its run comes to something", async () => {
 	const { store, close, waiting } = await opened();
 	await store.put({ coordinator: tea, session: green, tries: 2, at: epochOf(50) }, context);
-	assert.equal(await store.tried({ session: green }, context), null);
-	assert.deepEqual([await waiting(), (await store.due({ at: epochOf(99) }, context)).due], [[], []]);
+	await store.move({ session: green, from: epochOf(40), to: epochOf(70) }, context);
+	assert.deepEqual(await waiting(), [[green, 50]]);
+	await store.move({ session: green, from: epochOf(50), to: NO_TIME }, context);
+	await store.move({ session: black, from: NO_TIME, to: epochOf(70) }, context);
+	assert.deepEqual([await waiting(), (await store.due({ at: epochOf(99) }, context)).due], [[[green, NO_TIME]], []]);
 	assert.deepEqual(await store.of({ session: green }, context), { tries: 2, at: NO_TIME });
 	assert.equal(await store.forget({ session: green }, context), false);
 	assert.equal(await store.of({ session: green }, context), null);

@@ -38,12 +38,12 @@ import {
 	type Written,
 } from "./contract.ts";
 import { type Kept, LetterStore } from "./letter-store.ts";
+import { authorNamed } from "./maker.ts";
 import { messages } from "./messages.ts";
 import { letterKey, notify } from "./notify.ts";
 import { toItsEnd } from "./pausing.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { deniedText, letterText } from "./prompts.ts";
-import { authorNamed } from "./reports.ts";
 import { scoped } from "./scope.ts";
 import { coordinatorRow, isHome, namedAt, type Own, ownOf, placed } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";

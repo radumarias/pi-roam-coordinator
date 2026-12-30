@@ -193,7 +193,7 @@ export type WorkShown = Static<typeof WorkShown>;
 /** The most sessions that wait for a usage limit shown at once: those that go on next. */
 export const LIMITED_MAX = 1000;
 
-/** A session whose last run ended at its model's usage limit, and when it goes on by itself. */
+/** A session whose last run ended at its model's usage limit, and when it goes on by itself, `NO_TIME` once there is room. */
 export const Limited = obj({ session: SessionId, at: EpochMs });
 
 /** A session that waits for a usage limit (see `Limited`). */

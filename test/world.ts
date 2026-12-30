@@ -9,6 +9,7 @@ import {
 	agentKind,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
+	type EpochMs,
 	idOf,
 	type KindName,
 	PI_WORKSPACE,
@@ -59,6 +60,7 @@ import {
 	type ThreadFolder,
 	type ThreadNote,
 } from "../contract.ts";
+import { LimitStore } from "../limit-store.ts";
 import { coordinatorPlugin } from "../plugin.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -225,6 +227,13 @@ async function asAgent<T>(
 	const client = await t.client({ kind: "worker", session }, context);
 	return client.root(async (ctx) => fn(await heldAt(session, coordinator, ctx), ctx), context);
 }
+
+/** Has `session` go on by itself `at` then, after `tries` at its usage limit, `NO_TIME`: it was told to. */
+export const limitedUntil = (world: World, tea: Tea, session: SessionId, at: EpochMs, tries = 1) =>
+	world.t.host.root(
+		async (ctx) => (await ctx.get(LimitStore, {})).put({ coordinator: tea.coordinator, session, tries, at }, ctx),
+		context,
+	);
 
 /** Has only `limit` threads of `tea` work at once. */
 export const limitTo = (world: World, tea: Tea, limit: number) =>

@@ -2,7 +2,6 @@
 // when each is tried again (`limits.ts`). A table of its own, beside the others.
 
 import {
-	and,
 	arr,
 	bool,
 	EpochMs,
@@ -10,7 +9,6 @@ import {
 	type FacetHost,
 	gt,
 	int,
-	lte,
 	method,
 	NO_TIME,
 	nul,
@@ -27,22 +25,22 @@ import { coordinatorPlugin } from "./plugin.ts";
 const Of = { coordinator: CoordinatorId };
 const One = { session: SessionId };
 
-/** How often in a row it was tried or is to be, and when next; `NO_TIME`: it is being tried. */
+/** How often in a row it was tried or is to be, and when next; `NO_TIME`: it was told to go on. */
 const Tried = { tries: int(), at: EpochMs };
 
 export const LimitStore = coordinatorPlugin.local("limit", {
 	version: 1,
 	params: {},
 	members: {
-		/** Those of a Coordinator that wait, the next first. */
-		limits: queries(Limited, { waiting: obj(Of) }),
+		/** Those of a Coordinator that go on by themselves, the ones told to first, then the next. */
+		limits: queries(Limited, { of: obj(Of) }),
 		of: method(obj(One), union([obj(Tried), nul()])),
 		/** A session's run failed on a limit: it is tried again `at` then. */
 		put: method(obj({ ...Of, ...One, ...Tried }), nul()),
 		/** Those that are due, and when the next after them is (`NO_TIME`: there is none). */
 		due: method(obj({ at: EpochMs }), obj({ due: arr(obj({ ...Of, ...One })), next: EpochMs })),
-		/** One was told to go on: what comes of that says more. */
-		tried: method(obj(One), nul()),
+		/** Changes when one is next, unless that is another time than `from` by now. */
+		move: method(obj({ ...One, from: EpochMs, to: EpochMs }), nul()),
 		/** One's run came to something else, or it isn't to go on; whether it still waited. */
 		forget: method(obj(One), bool()),
 		clear: method(obj(Of), nul()),
@@ -65,9 +63,9 @@ export function serveLimitStore(host: FacetHost<PiRoamPrincipal>): void {
 				limits,
 				{ map: ({ session, at }) => ({ session, at }) },
 				{
-					waiting: ({ coordinator }: { coordinator: CoordinatorId }) =>
+					of: ({ coordinator }: { coordinator: CoordinatorId }) =>
 						query(Limits)
-							.where((row) => and(eq(row.coordinator, coordinator), gt(row.at, NO_TIME)))
+							.where((row) => eq(row.coordinator, coordinator))
 							.orderBy((row) => row.at),
 				},
 			),
@@ -81,19 +79,19 @@ export function serveLimitStore(host: FacetHost<PiRoamPrincipal>): void {
 					return null;
 				}, ctx),
 			due: async ({ at }, ctx) => {
-				const due = query(Limits)
-					.where((row) => and(gt(row.at, NO_TIME), lte(row.at, at)))
+				const waiting = query(Limits)
+					.where((row) => gt(row.at, NO_TIME))
 					.orderBy((row) => row.at);
-				const later = query(Limits)
-					.where((row) => gt(row.at, at))
-					.orderBy((row) => row.at);
-				const found: { coordinator: CoordinatorId; session: SessionId }[] = [];
-				for await (const { coordinator, session } of limits.rows(due, ctx)) found.push({ coordinator, session });
-				return { due: found, next: (await limits.page(later, 1, ctx)).items[0]?.at ?? NO_TIME };
+				const due: { coordinator: CoordinatorId; session: SessionId }[] = [];
+				for await (const row of limits.rows(waiting, ctx)) {
+					if (row.at > at) return { due, next: row.at };
+					due.push({ coordinator: row.coordinator, session: row.session });
+				}
+				return { due, next: NO_TIME };
 			},
-			tried: (key, ctx) =>
+			move: ({ session, from, to }, ctx) =>
 				self.tx(async (tx) => {
-					tx.update(limits, key, { at: NO_TIME });
+					if ((await tx.get(limits, { session }))?.at === from) tx.update(limits, { session }, { at: to });
 					return null;
 				}, ctx),
 			forget: (key, ctx) =>

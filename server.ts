@@ -270,6 +270,14 @@ export default defineFacet((host, self) => {
 				sessions ??= readSessions();
 				return sessions;
 			};
+			/** Of what is `kept` for sessions, that of those the caller sees. */
+			const seenRows = <R extends { readonly session: SessionId }>(
+				kept: ReturnType<typeof self.liveQuery<R, never>>,
+			) =>
+				self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
+					const visible = new Set(sessions.split(" "));
+					return own === null ? [] : rows.filter(({ session }) => visible.has(session));
+				});
 			/** Refuses a guest of one thread (see `theRow`). */
 			const mayRead = async (ctx: Ctx<PiRoamPrincipal>) => {
 				if ((await until(theRow(), () => true, ctx)) === null)
@@ -391,13 +399,7 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(queue.schedules.of, { coordinator }, { first: SCHEDULES_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
-				notices: () => {
-					const kept = self.liveQuery(notices.notices.of, { coordinator }, { first: NOTICES_MAX });
-					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
-						const visible = new Set(sessions.split(" "));
-						return own === null ? [] : rows.filter(({ session }) => visible.has(session));
-					});
-				},
+				notices: () => seenRows(self.liveQuery(notices.notices.of, { coordinator }, { first: NOTICES_MAX })),
 				alerts: () => {
 					const kept = self.liveQuery(notices.settings.one, { coordinator }, { first: 1 });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? null : shownAlerts(rows[0])));
@@ -444,14 +446,7 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(letters.letters.waiting, { coordinator }, { first: LETTERS_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
-				limits: () => {
-					const kept = self.liveQuery(limits.limits.waiting, { coordinator }, { first: LIMITED_MAX });
-					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
-						if (own === null) return [];
-						const visible = new Set(sessions.split(" "));
-						return rows.filter(({ session }) => visible.has(session));
-					});
-				},
+				limits: () => seenRows(self.liveQuery(limits.limits.of, { coordinator }, { first: LIMITED_MAX })),
 				usage: () => {
 					const kept = self.liveQuery(spend.spend.of, { coordinator }, { first: SPENDERS_MAX });
 					const total = self.liveQuery(spend.totals.of, { coordinator }, { first: 1 });

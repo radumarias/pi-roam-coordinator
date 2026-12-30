@@ -259,6 +259,7 @@ A thread whose run ends at its model's usage limit goes on by itself, and so doe
 - Write in the thread to have it go on now, perhaps after you gave it another model. Resolve it, or have the coordinator
   stop it, to keep it as it is.
 - What can't pass by waiting, such as an empty balance, is a failure as before.
+- A Private thread is left to you.
 
 ## Alerts
 

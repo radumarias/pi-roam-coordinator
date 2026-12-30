@@ -24,6 +24,7 @@ import { isOver, isReady } from "./contract.ts";
 import { followsSet, followUp, type Open } from "./following.ts";
 import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs, type Run, repositoryOf } from "./git.ts";
 import { askFor, type Found, type Heard, nextAsk, type Pull, projectKey, pullsIn, type Repository } from "./github.ts";
+import { LimitStore } from "./limit-store.ts";
 import { NoticeStore } from "./notice-store.ts";
 import { notify } from "./notify.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -475,6 +476,8 @@ async function landed(seeing: Seeing, known: Asking, { row, of, next, goesOn }: 
 		// Also with work that waits for its folder or for room, or was just sent; news of what is over is none.
 		const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
 		if (items.some((item) => item.thread === session && !isNews(item.id))) return true;
+		// As one that goes on after its usage limit: its end asks again.
+		if ((await (await root.get(LimitStore, {})).of({ session }, root)) !== null) return true;
 		const { working, rows, threads } = await standing(known, own, root);
 		const thread = rows.get(session);
 		const touchedAt = threads.find((one) => one.session === session)?.touchedAt ?? NO_TIME;

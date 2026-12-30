@@ -78,6 +78,18 @@ export const enqueue = (
 	root: Root,
 ): Promise<string> => queue.add({ id: workId(readOnly), coordinator, thread, ...task }, root);
 
+/** Has `thread` hear `text` before all else that waits, once there is room; gives its id there. */
+export async function enqueueFirst(
+	known: Pick<Known, "queue" | "coordinator">,
+	thread: SessionId,
+	text: string,
+	root: Root,
+): Promise<string> {
+	const id = await enqueue(known, thread, toHear(text), root);
+	await known.queue.first({ id, coordinator: known.coordinator }, root);
+	return id;
+}
+
 /** Has `task` wait for room behind what waits already, for a new thread (`""`) or with what waits for `thread`. */
 export async function wait(
 	known: Known,

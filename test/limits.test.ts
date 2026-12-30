@@ -26,15 +26,19 @@ import {
 	coordinatingAs,
 	coordinatorAnswering,
 	eventually,
+	limitedUntil,
 	modelAnswering,
 	newSession,
 	notesOf,
 	noticesFor,
 	pauseAll,
 	pluginCopy,
+	queueOf,
 	reportingAs,
 	saidIn,
 	say,
+	script,
+	setPrivate,
 	type Tea,
 	type World,
 	worldOf,
@@ -74,10 +78,7 @@ const kept = (session: SessionId) => inStore(async (ctx) => (await ctx.get(Limit
 
 /** Has it be time for `session` now, after `tries`, which the end of a run of `by` has the loop see. */
 async function isTime(tea: Tea, session: SessionId, by: SessionId, tries = 1) {
-	const { coordinator } = tea;
-	await inStore(async (ctx) =>
-		(await ctx.get(LimitStore, {})).put({ coordinator, session, tries, at: epochOf(epochNow() - 1) }, ctx),
-	);
+	await limitedUntil(world, tea, session, epochOf(epochNow() - 1), tries);
 	await ends(tea, by, { outcome: "answered", text: "", news: false, work: false });
 }
 
@@ -126,23 +127,26 @@ describe("a run that ends at its model's usage limit", () => {
 	});
 
 	it("waits longer each time, says nothing of that, and is left to people after the last try", async () => {
-		const tea = await coordinatorAnswering(world, ["Heard one.", "Heard of the limit.", "Heard it gave up."]);
+		const tea = await coordinatorAnswering(world, [
+			"Heard one.",
+			"Heard of the limit.",
+			"Heard again.",
+			"Heard it gave up.",
+		]);
 		const thread = await green(tea);
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
 		await saidIn(world, tea.session, (text) => text.includes("Heard of the limit."), "the report");
-		const { coordinator } = tea;
-		const tried = (tries: number) =>
-			inStore(async (ctx) =>
-				(await ctx.get(LimitStore, {})).put({ coordinator, session: thread, tries, at: NO_TIME }, ctx),
-			);
+		const tried = (tries: number) => limitedUntil(world, tea, thread, NO_TIME, tries);
 		await tried(1);
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
 		const second = await kept(thread);
 		assert.equal(second?.tries, 2);
 		assert.equal(Math.round((second!.at - epochNow()) / 60_000), 10);
-		// Someone gave it more meanwhile: no try of ours.
+		assert.equal((await saidIn(world, tea.session, () => true, "its chat")).includes("Heard again."), false);
+		// Someone gave it more meanwhile: no try of ours, and what they gave waits, which is news.
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
 		assert.equal((await kept(thread))?.tries, 2);
+		await saidIn(world, tea.session, (text) => text.includes("Heard again."), "that it waits");
 
 		await tried(TRIES_MAX);
 		await ends(tea, thread, { text: "model_error: 429 Too Many Requests" });
@@ -180,13 +184,55 @@ describe("a run that ends at its model's usage limit", () => {
 		await saidIn(world, thread, (text) => text.includes("All done."), "it done");
 	});
 
+	it("is looked at again later while its session is at work, and forgotten once its word is taken back", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard one.", "Heard."]);
+		const wait = script("await new Promise((done) => setTimeout(done, 60_000));");
+		const thread = await green(tea, wait);
+		await say(world, thread, "And this");
+		await eventually(async () => {
+			const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+			return threads[0]!.state === "working";
+		}, "it at work");
+		await isTime(tea, thread, tea.session);
+		await eventually(async () => ((await kept(thread))?.at ?? NO_TIME) > epochNow() + 30_000, "it put off");
+		await pauseAll(world, tea, true);
+		await eventually(async () => {
+			const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+			return threads[0]!.state !== "working";
+		}, "it stopped");
+		const other = await newSession(world, tea.place, "Black tea");
+		await isTime(tea, other, tea.session);
+		const queue = await queueOf(
+			world,
+			world.owner,
+			tea,
+			(all) => all.some((one) => one.thread === other),
+			"its word",
+		);
+		const { id } = queue.find((one) => one.thread === other)!;
+		assert.equal((await kept(other))?.at, NO_TIME);
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.arrange({ id, to: "out" }, ctx),
+		);
+		assert.equal(await kept(other), null);
+	});
+
+	it("isn't promised to a Private thread", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard one."]);
+		const thread = await green(tea);
+		await setPrivate(world, thread, true);
+		await ends(tea, thread);
+		assert.equal(await kept(thread), null);
+	});
+
 	it("goes on in the coordinator's own chat, too", async () => {
-		const tea = await coordinatorAnswering(world, ["Hi.", "Went on."]);
-		await say(world, tea.session, "Hello");
-		await saidIn(world, tea.session, (text) => text.includes("Hi."), "its answer");
+		const tea = await coordinatorAnswering(world, ["Went on."]);
 		const other = await newSession(world, tea.place, "Black tea");
 		await ends(tea, tea.session);
 		assert.equal((await kept(tea.session))?.tries, 1);
+		const [notice] = await noticesFor(world, world.owner, tea, ({ length }) => length === 1, "people told");
+		assert.deepEqual([notice!.event, notice!.session], ["fails", tea.session]);
+		assert.match(notice!.text, /It goes on by itself at /);
 		await isTime(tea, tea.session, other);
 		await saidIn(world, tea.session, (text) => text.includes("Went on."), "it gone on");
 		await eventually(async () => (await kept(tea.session)) === null, "it forgotten");

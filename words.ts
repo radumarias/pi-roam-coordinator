@@ -166,6 +166,10 @@ export function missedText({
 	);
 }
 
+/** How a session takes up again what it was stopped in. */
+export const GO_ON_FROM_THERE =
+	"See what is done already, then go on where you were, unless people told you otherwise since.";
+
 /** What is said of a run that ended at a usage limit and is tried again `at` then, `isKnown` when that resets. */
 export function limitedText({
 	at,

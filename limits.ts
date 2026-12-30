@@ -7,6 +7,7 @@ import {
 	type Ctx,
 	contribute,
 	epochNow,
+	epochOf,
 	type FacetHost,
 	NO_TIME,
 	type PiRoamPrincipal,
@@ -15,49 +16,57 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { Bell } from "./bell.ts";
-import { againAt, isLimit, resetOf } from "./limit.ts";
+import { againAt, isLimit } from "./limit.ts";
 import { LimitStore } from "./limit-store.ts";
+import { authorNamed } from "./maker.ts";
 import { AtWork } from "./own.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore } from "./queue-store.ts";
-import { enqueue, giving, toHear } from "./room.ts";
+import { enqueueFirst, giving, type Queueing } from "./room.ts";
 import type { Run } from "./run.ts";
 import { whenDue } from "./scope.ts";
-import { type Known, namedAt, ownOf } from "./standing.ts";
+import { type Known, namedAt, type Own, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import type { Turns } from "./turns.ts";
-import { limitedText } from "./words.ts";
+import { GO_ON_FROM_THERE, limitedText } from "./words.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
 /** What a session hears once it is tried again. */
-const GO_ON =
-	"Your last run ended at your model's usage limit, which may have reset by now. See what is done already, then go on " +
-	"where you were, unless people told you otherwise since.";
+const GO_ON = `Your last run ended at your model's usage limit, which may have reset by now. ${GO_ON_FROM_THERE}`;
+
+/** How long until one that does something else once it is time is looked at again. */
+const BUSY_MS = 60_000;
 
 /**
- * Run `run` of `session` as its report is to say it, and whether it `goesOn`: one that failed on a limit is tried again,
- * which is noted, and says so; of those that fail as well after it nothing is said until there are no more.
+ * Run `run` of `session` of `own` as its report is to say it, and whether it `goesOn`: one that failed on a limit is
+ * tried again, which is noted, and says so; nothing is reported of those tries that fail as well until there are no more.
+ * A Private session is left to its people: nothing is given to it here.
  */
 export async function limited(
 	{ coordinator }: Known,
+	own: Own,
 	session: SessionId,
 	run: Run,
 	root: Root,
 ): Promise<{ readonly ran: Run; readonly goesOn: boolean }> {
 	const limits = await root.get(LimitStore, {});
 	const before = await limits.of({ session }, root);
-	// One that someone gave more before its time wasn't tried by us.
-	const tries = before === null ? 1 : before.at === NO_TIME ? before.tries + 1 : before.tries;
-	const at = run.outcome === "failed" && isLimit(run.text) ? againAt(run.text, tries, run.endedAt) : undefined;
-	if (at === undefined) {
-		await limits.forget({ session }, root);
+	/** Whether this run was a try: one that someone gave more before its time wasn't tried by us. */
+	const isTry = before?.at === NO_TIME;
+	const tries = (before?.tries ?? 1) + (isTry ? 1 : 0);
+	const isIt = run.outcome === "failed" && isLimit(run.text) && (await namedAt(own, session, root)) !== undefined;
+	const again = isIt ? againAt(run.text, tries, run.endedAt) : undefined;
+	if (again === undefined) {
+		if (before !== null) await limits.forget({ session }, root);
 		return { ran: run, goesOn: false };
 	}
-	await limits.put({ coordinator, session, tries, at }, root);
-	const isKnown = resetOf(run.text, run.endedAt) !== undefined;
-	const text = limitedText({ at, isKnown, why: run.text });
-	return { ran: { ...run, text, news: run.news && before === null }, goesOn: true };
+	await limits.put({ coordinator, session, tries, at: again.at }, root);
+	return {
+		ran: { ...run, text: limitedText({ ...again, why: run.text }), work: run.work && !isTry },
+		// People see in the list when a thread goes on; that the coordinator does nothing until then they are told, once.
+		goesOn: session !== own.session || isTry,
+	};
 }
 
 /** Has sessions go on once it is time, for as long as the plugin runs (see the file's head). */
@@ -79,9 +88,12 @@ export function serveLimits(
 					act: async (coordinator, rows, root) => {
 						const known = { store: await root.get(CoordinatorStore, {}), coordinator, turns };
 						const queue = await root.get(QueueStore, {});
-						for (const { session } of rows)
-							await giving(known, () => goOn({ ...known, queue, next }, session, root));
+						const sessions = rows.map(({ session }) => session);
+						const own = await ownOf(known, root);
+						// In turn with what is given, stopped and resolved.
+						await giving(known, () => threadsGoOn({ ...known, queue }, own, sessions, root));
 						next.ring();
+						if (sessions.includes(own.session)) await ownGoesOn(own, root);
 					},
 					what: "going on after a usage limit",
 				},
@@ -92,32 +104,53 @@ export function serveLimits(
 	});
 }
 
-/** Has `session` go on, unless it does already, or isn't here for everyone any more. */
-async function goOn(
-	known: Known & Parameters<typeof enqueue>[0] & { readonly next: Bell },
-	session: SessionId,
+/** When `session` was to go on, where that is past; `undefined`: it isn't, or was called off or ran again meanwhile. */
+async function dueAt(session: SessionId, root: Root) {
+	const row = await (await root.get(LimitStore, {})).of({ session }, root);
+	return row === null || row.at === NO_TIME || row.at > epochNow() ? undefined : row.at;
+}
+
+/** Has those of `sessions` go on that are threads: after what they do now, and not those that are nobody's here by now. */
+async function threadsGoOn(
+	known: Known & Pick<Queueing, "queue">,
+	own: Own,
+	sessions: readonly SessionId[],
 	root: Root,
 ): Promise<void> {
 	const limits = await root.get(LimitStore, {});
-	// As it is now: it may have been stopped, or its run have ended again.
-	const row = await limits.of({ session }, root);
-	if (row === null || row.at === NO_TIME || row.at > epochNow()) return;
-	const own = await ownOf(known, root);
+	const { threads, working } = await standing(known, own, root);
+	const here = new Set(threads.map(({ session }) => session));
+	for (const session of sessions) {
+		if (session === own.session) continue;
+		const from = await dueAt(session, root);
+		if (from === undefined) continue;
+		if (!here.has(session)) await limits.forget({ session }, root);
+		else if (working.has(session)) await limits.move({ session, from, to: epochOf(epochNow() + BUSY_MS) }, root);
+		else {
+			await enqueueFirst(known, session, GO_ON, root);
+			await limits.move({ session, from, to: NO_TIME }, root);
+		}
+	}
+}
+
+/** Has the coordinator go on in its own chat, after what it does now. */
+async function ownGoesOn(own: Own, root: Root): Promise<void> {
+	const { session } = own;
+	const limits = await root.get(LimitStore, {});
+	const from = await dueAt(session, root);
+	if (from === undefined) return;
 	const name = await namedAt(own, session, root);
 	if (name === undefined) {
 		await limits.forget({ session }, root);
 		return;
 	}
-	const { conversations } = await (await root.get(AtWork, { session })).now({ by: own.session }, root);
-	const isAtWork = conversations.length > 0;
-	if (!isAtWork && session === own.session) {
-		const control = await root.get(SessionControl, { session });
-		const author = { kind: "plugin", plugin: coordinatorPlugin.name, name } as const;
-		const requestId = `coordinator:limit:${session}:${row.at}`;
-		await control.send({ text: GO_ON, author, requestId, whenBusy: "followUp" }, root);
-	} else if (!isAtWork) {
-		const id = await enqueue(known, session, toHear(GO_ON), root);
-		await known.queue.first({ id, coordinator: known.coordinator }, root);
+	const { conversations } = await (await root.get(AtWork, { session })).now({ by: session }, root);
+	if (conversations.length > 0) {
+		await limits.move({ session, from, to: epochOf(epochNow() + BUSY_MS) }, root);
+		return;
 	}
-	await limits.tried({ session }, root);
+	const requestId = `coordinator:limit:${session}:${from}`;
+	const control = await root.get(SessionControl, { session });
+	await control.send({ text: GO_ON, author: authorNamed(name), requestId, whenBusy: "followUp" }, root);
+	await limits.move({ session, from, to: NO_TIME }, root);
 }

@@ -394,12 +394,12 @@ async function unqueue(
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<boolean> {
 	const { queue, coordinator } = acting;
-	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
-	const theirs = items.filter((item) => item.thread === thread);
-	// Nor does it go on by itself.
-	const isOff = await (await root.get(LimitStore, {})).forget({ session: thread }, root);
-	if (theirs.length === 0) return isOff;
 	return giving(acting, async () => {
+		// Nor does it go on by itself after a usage limit.
+		const isOff = await (await root.get(LimitStore, {})).forget({ session: thread }, root);
+		const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
+		const theirs = items.filter((item) => item.thread === thread);
+		if (theirs.length === 0) return isOff;
 		const isOut = await queue.forget({ thread, coordinator }, root);
 		if (forGood) for (const item of theirs) await left(item, root);
 		return isOut || isOff;
@@ -562,8 +562,9 @@ export function look(
 /** When its sessions that wait for a usage limit go on. */
 async function limitsOf({ coordinator }: Acting, root: Ctx<PiRoamPrincipal>): Promise<ReadonlyMap<SessionId, EpochMs>> {
 	const { limits } = await root.get(LimitStore, {});
-	const { items } = await limits.waiting.page({ coordinator }, LIMITED_MAX, root);
-	return new Map(items.map(({ session, at }) => [session, at]));
+	const { items } = await limits.of.page({ coordinator }, LIMITED_MAX, root);
+	// The others wait in the queue by now, which is told of, too.
+	return new Map(items.flatMap(({ session, at }) => (at === NO_TIME ? [] : [[session, at] as const])));
 }
 
 /** What a Coordinator suggested that nobody decided on yet, where there is any. */

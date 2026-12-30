@@ -17,6 +17,9 @@ describe("a usage limit", () => {
 		"model_error: 429 Monthly Google AI Ultra allowance reached (resets in 12d 4h).",
 		"model_error: You have reached your specified API usage limits. You will regain access on 2026-11-01 at 00:00 UTC.",
 		"model_error: 429 Weekly usage limit reached",
+		"model_error: 429 rate_limit_error: This request would exceed your rate limit. Please reduce the prompt length or the maximum tokens requested, or try again later, or contact sales about billing.",
+		"model_error: You exceeded your current quota, please check your plan and billing details. Please retry in 35.1s.",
+		"model_error: 429 Rate limit reached for gpt-9. Please try again in 4.2s. You can increase your rate limit by adding a payment method.",
 	])
 		it(`is known: ${text.slice(13, 60)}`, () => assert.equal(isLimit(text), true));
 
@@ -27,6 +30,11 @@ describe("a usage limit", () => {
 		'model_error: 429 {"error":{"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details."}}',
 		"model_error: 429 gemini-9 is not available on the Google AI Ultra plan. Choose another model.",
 		"model_error: prompt is too long: 250000 tokens > 200000 maximum, the context limit",
+		"model_error: 429 You exceeded your current quota, please check your plan and billing details.",
+		"model_error: 413 Request size limit exceeded",
+		"model_error: 400 image limit exceeded: at most 100 images",
+		"model_error: 429 Request too large for gpt-9 on tokens per min: Limit 30000, Requested 41000. Visit https://platform.openai.com/account/rate-limits to learn more.",
+		"model_error: 500 Server error, see https://example.com/rate-limits",
 		"interrupted: rate limit",
 		"The API answers 429 when its rate limit is reached.",
 	])
@@ -48,6 +56,10 @@ describe("when it resets", () => {
 		["You will regain access on 2026-10-23 at 00:00 UTC.", 14 * HOUR],
 		["resets at 2026-10-22T12:30:00Z", 2.5 * HOUR],
 		["Rate limit reached for gpt-5-2025-08-07. Please try again in 6m0s.", 6 * MINUTE],
+		["Rate limit for gpt-5-2025-08-07 reached, resets at 2026-10-22T12:30:00Z", 2.5 * HOUR],
+		["resets at 2026-10-22T12:30:00+0200", HOUR / 2],
+		["Rate limit of 50 requests in 5 hours reached, try again in 20 minutes", 20 * MINUTE],
+		["Your quota will reset after 26h10m5s.", 26 * HOUR + 10 * MINUTE + 5_000],
 	];
 	for (const [text, after] of cases)
 		it(`is read from "${text.slice(0, 50)}"`, () => assert.equal(resetOf(text, NOW), NOW + after));
@@ -63,12 +75,15 @@ describe("when it resets", () => {
 
 describe("another try", () => {
 	it("comes soon after the reset, where that is known", () => {
-		const at = againAt("Try again in ~137 min.", 1, NOW)!;
+		const { at } = againAt("Try again in ~137 min.", 1, NOW)!;
 		assert.ok(at > NOW + 137 * MINUTE && at <= NOW + 140 * MINUTE);
 	});
 
 	it("comes after growing waits where it isn't, and at some time no more", () => {
-		const waits = Array.from({ length: TRIES_MAX }, (_none, tries) => againAt("Try later.", tries + 1, NOW)! - NOW);
+		const waits = Array.from(
+			{ length: TRIES_MAX },
+			(_none, tries) => againAt("Try later.", tries + 1, NOW)!.at - NOW,
+		);
 		assert.deepEqual(
 			waits.slice(0, 5),
 			[5, 10, 20, 40, 60].map((minutes) => minutes * MINUTE),
@@ -79,7 +94,7 @@ describe("another try", () => {
 	});
 
 	it("waits longer each time where the time given didn't hold", () => {
-		assert.ok(againAt("Try again in 2s.", 3, NOW)! >= NOW + 20 * MINUTE);
-		assert.ok(againAt("Try again in 2s.", 1, NOW)! < NOW + 5 * MINUTE);
+		assert.ok(againAt("Try again in 2s.", 3, NOW)!.at >= NOW + 20 * MINUTE);
+		assert.ok(againAt("Try again in 2s.", 1, NOW)!.at < NOW + 5 * MINUTE);
 	});
 });

@@ -1019,7 +1019,12 @@ describe("the app", () => {
 		await b.wait(shown(`${row} [data-coordinator-goes-on]`));
 		const words = await b.evaluate(`document.querySelector('${row} [data-coordinator-goes-on]').textContent`);
 		assert.match(String(words), /^Goes on \w+, .*\d\d:\d\d$/);
-		await b.settled(row);
+		// The coordinator's own, above all.
+		await reportingAs(world, tea, tea.session, (ref, ctx) =>
+			ref.ended({ ...run, endedAt: epochNow(), before: NO_TIME }, ctx),
+		);
+		await b.wait(shown("[data-coordinator-own-goes-on]"));
+		await b.settled("[data-coordinator-overview]");
 		await shot(b, "99-usage-limit");
 	});
 

@@ -138,6 +138,8 @@ function Lists({ workspace, held, threads, shown }: PanelProps) {
 				suggested={held.data.suggested}
 				advice={held.data.advice}
 				letters={held.data.letters}
+				limits={held.data.limits}
+				own={held.data.session}
 				configure={held.can.configure}
 				resolve={held.can.mark}
 				threads={threads}

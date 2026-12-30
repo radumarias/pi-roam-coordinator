@@ -138,6 +138,7 @@ export const messages = coordinatorPlugin.messages({
 		toolMake: "Make coordinators",
 		preparingFolder: "Getting its folder ready",
 		goesOnAt: (at: EpochMs) => `Goes on ${soonText(at)}`,
+		ownGoesOnAt: (at: EpochMs) => `The coordinator reached its model's usage limit. It goes on ${soonText(at)}.`,
 		branchFrom: (base: string) => `from ${base}`,
 		folderFailed: (why: string) => `Its folder could not be made: ${why}`,
 		queued: "Queued",
@@ -503,6 +504,8 @@ export const messages = coordinatorPlugin.messages({
 		toolMake: "Koordinatoren anlegen",
 		preparingFolder: "Sein Ordner wird vorbereitet",
 		goesOnAt: (at: EpochMs) => `Geht weiter: ${soonText(at)}`,
+		ownGoesOnAt: (at: EpochMs) =>
+			`Der Koordinator hat das Nutzungslimit seines Modells erreicht. Er macht weiter: ${soonText(at)}.`,
 		branchFrom: (base: string) => `von ${base}`,
 		folderFailed: (why: string) => `Sein Ordner ließ sich nicht anlegen: ${why}`,
 		queued: "In der Schlange",

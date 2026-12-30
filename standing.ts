@@ -161,10 +161,10 @@ export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal
 	const live = await sessionsAt(own, root);
 	const sessions = live.map(({ session }) => session);
 	const { coordinator } = known;
-	const [rows, folders, pausedAt] = await Promise.all([
+	const [rows, folders, paused] = await Promise.all([
 		rowsOf(known, sessions, root),
 		foldersOf(sessions, root),
-		root.get(PauseStore, {}).then((pauses) => pauses.at({ coordinator }, root)),
+		root.get(PauseStore, {}).then((pauses) => pauses.pauses.of.page({ coordinator }, 1, root)),
 	]);
 	const since = epochNow() - GIVEN_MS;
 	const isResolved = ({ session }: Live) => rows.get(session)?.resolved === true;
@@ -178,5 +178,5 @@ export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal
 		isBusy(one) || (!isResolved(one) && (rows.get(one.session)?.givenAt ?? NO_TIME) > since) || waits(one);
 	const counts = (one: Live) => !one.private || rows.get(one.session)?.started === true;
 	const working = new Set(live.filter((one) => counts(one) && works(one)).map(({ session }) => session));
-	return { threads: live.filter((one) => !one.private), rows, folders, working, isPaused: pausedAt !== null };
+	return { threads: live.filter((one) => !one.private), rows, folders, working, isPaused: paused.items.length > 0 };
 }

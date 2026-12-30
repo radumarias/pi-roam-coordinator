@@ -72,7 +72,7 @@ describe("all work paused", () => {
 		assert.equal(told.queued?.paused, true);
 		world = { ...world, t: await world.t.restart(context) };
 		await coordinating(world, world.owner, tea, (ref, ctx) =>
-			until(withTicks(ref, "read")!.paused, (at) => at !== null, within("still paused", ctx)),
+			until(withTicks(ref, "read")!.paused, (paused) => paused, within("still paused", ctx)),
 		);
 		// Longer than the queue takes to give what may go.
 		await new Promise((done) => setTimeout(done, 1_500));

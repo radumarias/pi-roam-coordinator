@@ -1,11 +1,11 @@
 // Pauses all work of a Coordinator and has it go on (`setPaused`). While it is paused there is room for nothing
-// (`hasRoom` in `room.ts`), so whatever the coordinator gives, and what is news at a pull request, waits in the queue;
-// the threads at work are stopped, and told to go on afterwards, before all else that waits. People still talk to the
-// coordinator, and a thread they write in themselves answers them.
+// (`hasRoom` in `room.ts`), so whatever the coordinator gives, and what is news at a pull request, waits in the queue.
+// The threads at work are stopped, and that they are to go on waits there before all else: who takes that out, or stops
+// the thread, has it stay stopped. People still talk to the coordinator, and a thread they write in themselves answers.
 
-import { type Ctx, epochNow, forbidden, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { type Ctx, forbidden, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { PauseStore } from "./pause-store.ts";
-import { giving, toHear } from "./room.ts";
+import { enqueue, giving, toHear } from "./room.ts";
 import { ownOf, standing } from "./standing.ts";
 import { type Acting, halt } from "./threads.ts";
 
@@ -15,41 +15,27 @@ const GO_ON =
 
 /** Pauses all work, or has it go on: a person's to say. Asked again, it stops what began since. */
 export function setPaused(acting: Acting, isPaused: boolean, ctx: Ctx<PiRoamPrincipal>): Promise<null> {
-	if (acting.caller.kind !== "person") throw forbidden("coordinator: a person pauses work and has it go on");
+	const { caller, coordinator, next } = acting;
+	if (caller.kind !== "person") throw forbidden("coordinator: a person pauses work and has it go on");
 	return acting.host().root(async (root) => {
-		await (isPaused ? paused(acting, root) : goesOn(acting, root));
+		if (isPaused) await pause(acting, root);
+		else await (await root.get(PauseStore, {})).clear({ coordinator }, root);
+		next.ring();
 		return null;
 	}, ctx);
 }
 
-async function paused(acting: Acting, root: Ctx<PiRoamPrincipal>): Promise<void> {
-	const { coordinator } = acting;
+async function pause(acting: Acting, root: Ctx<PiRoamPrincipal>): Promise<void> {
+	const { coordinator, queue } = acting;
 	const pauses = await root.get(PauseStore, {});
 	// In turn with what is being given: that is at work by then, and nothing is given after.
 	const { threads, working } = await giving(acting, async () => {
-		await pauses.pause({ coordinator, at: epochNow() }, root);
+		await pauses.pause({ coordinator }, root);
 		return standing(acting, await ownOf(acting, root), root);
 	});
-	await Promise.all(
-		threads.map(async ({ session }) => {
-			if (working.has(session) && (await halt(acting, session, root)))
-				await pauses.stopped({ coordinator, session }, root);
-		}),
-	);
-}
-
-async function goesOn(acting: Acting, root: Ctx<PiRoamPrincipal>): Promise<void> {
-	const { coordinator, queue, next } = acting;
-	const pauses = await root.get(PauseStore, {});
-	await giving(acting, async () => {
-		const { threads, rows } = await standing(acting, await ownOf(acting, root), root);
-		const isHere = new Set(threads.map(({ session }) => session));
-		for (const thread of (await pauses.sessions({ coordinator }, root)).reverse()) {
-			if (!isHere.has(thread) || rows.get(thread)?.resolved === true) continue;
-			const added = { id: crypto.randomUUID().slice(0, 8), coordinator, thread, ...toHear(GO_ON) };
-			await queue.first({ id: await queue.add(added, root), coordinator }, root);
-		}
-		await pauses.resume({ coordinator }, root);
-	});
-	next.ring();
+	const atWork = threads.map(({ session }) => session).filter((session) => working.has(session));
+	const isStopped = await Promise.all(atWork.map((session) => halt(acting, session, root)));
+	// Each goes before the last.
+	for (const thread of atWork.filter((_session, at) => isStopped[at]).reverse())
+		await queue.first({ id: await enqueue(acting, thread, toHear(GO_ON), root), coordinator }, root);
 }

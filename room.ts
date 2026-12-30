@@ -59,6 +59,14 @@ export function nextOf<T extends Pick<StoredQueued, "thread">>(
 /** What a thread is to hear, as work that waits. */
 export const toHear = (text: string): Task => ({ title: "", text, line: lineOf(text), model: null, code: false });
 
+/** Puts `task` in the queue, for a new thread (`""`) or with what waits for `thread`; gives its id there. */
+export const enqueue = (
+	{ queue, coordinator }: Pick<Known, "queue" | "coordinator">,
+	thread: SessionId | "",
+	task: Task,
+	root: Root,
+): Promise<string> => queue.add({ id: crypto.randomUUID().slice(0, 8), coordinator, thread, ...task }, root);
+
 /** Has `task` wait for room behind what waits already, for a new thread (`""`) or with what waits for `thread`. */
 export async function wait(
 	known: Known,
@@ -67,9 +75,8 @@ export async function wait(
 	found: Standing,
 	root: Root,
 ): Promise<{ queued: NonNullable<Static<typeof Told>["queued"]> }> {
-	const { queue, coordinator, next } = known;
-	const id = await queue.add({ id: crypto.randomUUID().slice(0, 8), coordinator, thread, ...task }, root);
-	next.ring();
+	const id = await enqueue(known, thread, task, root);
+	known.next.ring();
 	const before = (await waiting(known, found, root)).findIndex((item) => item.id === id);
 	const paused = found.isPaused ? { paused: true } : {};
 	return { queued: { id, before: before < 0 ? QUEUE_MAX : before, ...paused } };

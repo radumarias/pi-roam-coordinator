@@ -25,7 +25,6 @@ import { KeptFolders } from "./folders.tsx";
 import { GROUPS, type Group, type Thread } from "./groups.ts";
 import { HoldState } from "./hold-state.tsx";
 import { messages } from "./messages.ts";
-import { PauseBar, type Pauses } from "./pause-bar.tsx";
 import { PullLink } from "./pull-link.tsx";
 import { QueueList } from "./queue-list.tsx";
 import { ClosedThread, ResolvedOpen } from "./slots.ts";
@@ -40,10 +39,8 @@ export function Overview({
 	threads,
 	folders,
 	queue,
-	paused,
 	workspace,
 	resolve,
-	configure,
 }: {
 	readonly threads: ThreadsHeld;
 	/** The threads' own folders: the ones kept show under the threads. */
@@ -53,14 +50,10 @@ export function Overview({
 	readonly workspace: WorkspaceId;
 	/** What a reader who may resolve does it with. */
 	readonly resolve: Resolve | undefined;
-	/** Whether all work is paused. */
-	readonly paused: boolean;
-	/** What a reader who may pause it does it with. */
-	readonly configure: Pauses | undefined;
 }) {
 	const { t } = useMessages(messages);
 	if (threads.kind !== "ready") return <HoldState hold={threads} />;
-	if (threads.count === 0 && queue.length === 0 && !paused && !folders.some(({ state }) => state === "kept"))
+	if (threads.count === 0 && queue.length === 0 && !folders.some(({ state }) => state === "kept"))
 		return (
 			<EmptyState.Root data-coordinator-no-threads="">
 				<EmptyState.Body>
@@ -73,7 +66,6 @@ export function Overview({
 		);
 	return (
 		<div className={styles.groups} data-coordinator-overview="">
-			<PauseBar configure={configure} paused={paused} />
 			{GROUPS.map((group) => {
 				const rows = threads.groups.get(group)!;
 				const list = rows.map((thread) => (

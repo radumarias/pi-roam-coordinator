@@ -115,7 +115,6 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(PullStore, {})).forget({ session }, ctx);
 		await (await ctx.get(FollowStore, {})).forget({ session }, ctx);
 		await (await ctx.get(QuietStore, {})).forget({ session }, ctx);
-		await (await ctx.get(PauseStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -313,7 +312,7 @@ export default defineFacet((host, self) => {
 				},
 				paused: () => {
 					const kept = self.liveQuery(pauses.pauses.of, { coordinator }, { first: 1 });
-					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? null : (rows[0]?.at ?? null)));
+					return self.derive([theRow(), kept], ([own, { rows }]) => own !== null && rows.length > 0);
 				},
 				memory: () => {
 					const kept = self.liveQuery(memory.heads.of, { coordinator }, { first: MEMORY_MAX });

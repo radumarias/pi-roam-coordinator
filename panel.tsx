@@ -29,6 +29,7 @@ import { Branch } from "./folders.tsx";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
 import { Overview } from "./overview.tsx";
+import { PauseBar } from "./pause-bar.tsx";
 import { type AppRoute, appRoute, CHAT, type Route, type Shown } from "./route.ts";
 import { ClosedThread } from "./slots.ts";
 import { type ThreadActs, ThreadHead } from "./thread-head.tsx";
@@ -94,18 +95,22 @@ const CONTEXT: AppRoute = { kind: "context" };
 function Lists({ workspace, held, threads, shown }: PanelProps) {
 	const narrow = useNarrowViewport();
 	const context = shown.kind === "context";
+	const { paused, queue } = held.data;
+	// Where nothing is at work there is nothing to pause.
+	const isIdle = threads.kind !== "ready" || (threads.count === 0 && queue.rows.length === 0);
 	const list = context ? (
 		<ContextTab workspace={workspace} />
 	) : (
-		<Overview
-			configure={held.can.configure}
-			folders={held.data.folders.rows}
-			paused={held.data.paused !== null}
-			queue={held.data.queue.rows}
-			resolve={held.can.mark}
-			threads={threads}
-			workspace={workspace}
-		/>
+		<>
+			{isIdle && !paused ? null : <PauseBar configure={held.can.configure} paused={paused} />}
+			<Overview
+				folders={held.data.folders.rows}
+				queue={queue.rows}
+				resolve={held.can.mark}
+				threads={threads}
+				workspace={workspace}
+			/>
+		</>
 	);
 	if (narrow) return list;
 	const tab = context ? "context" : "threads";

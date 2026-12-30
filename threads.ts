@@ -229,8 +229,8 @@ export function tell(
 			const all = await waiting(acting, found, root);
 			const waits = all.some((item) => item.thread === thread);
 			// It hears what waits for it first, once it is done with what it does now; only what steers goes past that.
-			// Paused, not even one at work, by a person who writes there, hears it.
-			if (works && !found.isPaused ? waits && steer !== true : waits || !mayBegin(own, found, all))
+			// While all is paused, not even one at work, as a person writes there.
+			if (found.isPaused || (works ? waits && steer !== true : waits || !mayBegin(own, found, all)))
 				return wait(acting, thread, toHear(message), found, root);
 			await give(acting, own, thread, message, `coordinator:tell:${crypto.randomUUID()}`, steer === true, root);
 			return {};

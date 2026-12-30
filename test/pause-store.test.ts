@@ -5,15 +5,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type EpochMs } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { CoordinatorKind } from "../contract.ts";
+import { type CoordinatorId, CoordinatorKind } from "../contract.ts";
 import { PauseStore, servePauseStore } from "../pause-store.ts";
 import { storeHost } from "./store-host.ts";
 
-const coordinator = ids.thing("c1", CoordinatorKind);
-const [one, two] = [ids.session("s1"), ids.session("s2")];
-const AT = 1_000 as EpochMs;
+const [one, two] = [ids.thing("c1", CoordinatorKind), ids.thing("c2", CoordinatorKind)];
 
 let folder: string;
 beforeEach(async () => {
@@ -23,40 +21,23 @@ afterEach(() => rm(folder, { recursive: true, force: true }));
 
 async function opened() {
 	const { host, close } = await storeHost(folder, servePauseStore);
-	return { store: await host.get(PauseStore, {}, context), close };
+	const store = await host.get(PauseStore, {}, context);
+	const isPaused = async (coordinator: CoordinatorId) =>
+		(await store.pauses.of.page({ coordinator }, 1, context)).items.length > 0;
+	return { store, isPaused, close };
 }
 
-it("keeps since when work is paused and what that stopped, until it goes on", async () => {
+it("keeps each Coordinator paused until its work goes on", async () => {
 	const first = await opened();
-	assert.equal(await first.store.at({ coordinator }, context), null);
-	await first.store.pause({ coordinator, at: AT }, context);
-	await first.store.stopped({ coordinator, session: one }, context);
-	await first.store.stopped({ coordinator, session: two }, context);
-	await first.store.stopped({ coordinator, session: one }, context);
-	// Paused again, it is since the first time.
-	await first.store.pause({ coordinator, at: 2_000 as EpochMs }, context);
+	assert.equal(await first.isPaused(one), false);
+	await first.store.pause({ coordinator: one }, context);
+	await first.store.pause({ coordinator: one }, context);
 	await first.close();
-	const { store, close } = await opened();
-	assert.equal(await store.at({ coordinator }, context), AT);
-	assert.equal(await store.at({ coordinator: ids.thing("c2", CoordinatorKind) }, context), null);
-	assert.deepEqual(await store.sessions({ coordinator }, context), [one, two]);
-	await store.resume({ coordinator }, context);
-	assert.equal(await store.at({ coordinator }, context), null);
-	assert.deepEqual(await store.sessions({ coordinator }, context), []);
-	// Nothing is stopped by a pause that is over.
-	await store.stopped({ coordinator, session: one }, context);
-	assert.deepEqual(await store.sessions({ coordinator }, context), []);
-	await close();
-});
-
-it("forgets a deleted session, and a Coordinator's with it", async () => {
-	const { store, close } = await opened();
-	await store.pause({ coordinator, at: AT }, context);
-	await store.stopped({ coordinator, session: one }, context);
-	await store.stopped({ coordinator, session: two }, context);
-	await store.forget({ session: one }, context);
-	assert.deepEqual(await store.sessions({ coordinator }, context), [two]);
-	await store.clear({ coordinator }, context);
-	assert.equal(await store.at({ coordinator }, context), null);
+	const { store, isPaused, close } = await opened();
+	assert.deepEqual([await isPaused(one), await isPaused(two)], [true, false]);
+	await store.pause({ coordinator: two }, context);
+	await store.clear({ coordinator: one }, context);
+	await store.clear({ coordinator: one }, context);
+	assert.deepEqual([await isPaused(one), await isPaused(two)], [false, true]);
 	await close();
 });

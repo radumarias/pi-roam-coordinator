@@ -265,7 +265,7 @@ function NoteForm({
 				<TextArea {...field("text")} rows={8} />
 			</Field.Root>
 			<ErrorLine text={action.error} />
-			<div className={styles.noteActs}>
+			<div className={styles.acts}>
 				{note === undefined ? null : (
 					<ConfirmPopover
 						act={t("memoryForget")}

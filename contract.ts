@@ -333,8 +333,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		session: union([SessionId, nul()]),
 		limit: union([int({ min: 1, max: LIMIT_MAX }), nul()]),
 		threads: listOf(ThreadNote),
-		/** Since when all work is paused; `null` while it isn't. */
-		paused: union([EpochMs, nul()]),
+		/** Whether all work is paused. */
+		paused: bool(),
 		/** What the workspace remembers, by name. */
 		memory: arr(MemoryHead),
 		/** How threads work on code. */

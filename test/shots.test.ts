@@ -388,7 +388,7 @@ describe("the app", () => {
 			await b.click(`[data-providers-group="${provider}"] [data-providers-model="${model}"]`);
 		};
 		await pick("own", chief);
-		await pick("threads", small);
+		await pick("new", small);
 		const usedBy = (session: SessionId) =>
 			steering(world, world.owner, session, async ({ agent }, ctx) => {
 				const { rows } = await until(agent.settings, () => true, within("its choices", ctx));
@@ -403,7 +403,7 @@ describe("the app", () => {
 		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "the thread");
 		assert.equal(await usedBy(names.get("Green tea")!), small.provider);
 		// With none of their own they take the coordinator's again.
-		await b.click(`[data-coordinator-model="threads"] [data-providers-model-trigger]`);
+		await b.click(`[data-coordinator-model="new"] [data-providers-model-trigger]`);
 		await b.click("[data-providers-no-model]");
 		await eventually(
 			async () => (await world.t.host.root((ctx) => nearestDefaults(tea.place, ctx), context)).model === null,

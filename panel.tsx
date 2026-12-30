@@ -51,6 +51,7 @@ export const COORDINATOR_READ = [
 	"advice",
 	"letters",
 	"readOnly",
+	"limits",
 	"paused",
 ] as const;
 

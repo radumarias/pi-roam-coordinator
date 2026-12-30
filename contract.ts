@@ -190,6 +190,12 @@ export const WorkShown = obj({
 /** How threads work on code as the settings show it (see `WorkShown`). */
 export type WorkShown = Static<typeof WorkShown>;
 
+/** A session whose last run ended at its model's usage limit, and when it goes on by itself. */
+export const Limited = obj({ session: SessionId, at: EpochMs });
+
+/** A session that waits for a usage limit (see `Limited`). */
+export type Limited = Static<typeof Limited>;
+
 /** The most sessions whose usage is read at once: those that spent the most. */
 export const SPENDERS_MAX = 1000;
 
@@ -212,6 +218,8 @@ export const ThreadLook = obj({
 	line: str(),
 	/** Its own branch, where it has one. */
 	branch: opt(str()),
+	/** Its last run ended at its model's usage limit: when it goes on by itself. */
+	goesOnAt: opt(EpochMs),
 	/** It changes no files. */
 	readOnly: opt(bool()),
 	/** Where it has one in several: what the repositories are called, the one it works in first. */
@@ -765,6 +773,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		links: whileFollowed(arr(Link)),
 		/** What the sessions here spent. */
 		usage: whileFollowed(union([UsageShown, nul()])),
+		/** The sessions that wait for a usage limit. */
+		limits: whileFollowed(arr(Limited)),
 	},
 	methods: {
 		setGoal: method(obj({ goal: Goal }), nul()),
@@ -891,6 +901,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"links",
 				"isElsewhere",
 				"usage",
+				"limits",
 			],
 			atLeast: viewer,
 		},

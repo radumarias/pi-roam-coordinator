@@ -1,0 +1,84 @@
+// Which failures are a model's usage limit, when that resets, and when a run is tried again (`limit.ts`).
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { epochOf } from "@earendil-works/pi-roam/v1";
+import { againAt, isLimit, resetOf, TRIES_MAX } from "../limit.ts";
+
+const NOW = epochOf(Date.parse("2026-10-22T10:00:00Z"));
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+describe("a usage limit", () => {
+	for (const text of [
+		"model_error: You have hit your ChatGPT usage limit (plus plan). Try again in ~137 min.",
+		'model_error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account\'s rate limit. Please try again later."}}',
+		"model_error: Server requested 7200s retry delay (max: 60s). 429 Too Many Requests",
+		"model_error: 429 Monthly Google AI Ultra allowance reached (resets in 12d 4h).",
+		"model_error: You have reached your specified API usage limits. You will regain access on 2026-11-01 at 00:00 UTC.",
+		"model_error: 429 Weekly usage limit reached",
+	])
+		it(`is known: ${text.slice(13, 60)}`, () => assert.equal(isLimit(text), true));
+
+	for (const text of [
+		"model_error: 401 invalid x-api-key",
+		"model_error: overloaded_error",
+		"model_error: Your credit balance is too low to access the API",
+		'model_error: 429 {"error":{"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details."}}',
+		"model_error: 429 gemini-9 is not available on the Google AI Ultra plan. Choose another model.",
+		"model_error: prompt is too long: 250000 tokens > 200000 maximum, the context limit",
+		"interrupted: rate limit",
+		"The API answers 429 when its rate limit is reached.",
+	])
+		it(`is none, as waiting changes nothing: ${text.slice(0, 60)}`, () => assert.equal(isLimit(text), false));
+});
+
+describe("when it resets", () => {
+	const cases: readonly (readonly [string, number])[] = [
+		["Try again in ~137 min.", 137 * MINUTE],
+		["Please try again in 6m0s.", 6 * MINUTE],
+		["Please try again in 1h2m3.5s.", HOUR + 2 * MINUTE + 3_500],
+		["Please try again in 859ms.", 859],
+		["Resets in 5h 18m.", 5 * HOUR + 18 * MINUTE],
+		["(resets in 12d 4h)", (12 * 24 + 4) * HOUR],
+		["Your limit resets in 3 hours and 20 minutes", 3 * HOUR + 20 * MINUTE],
+		["Server requested 7200s retry delay (max: 60s).", 2 * HOUR],
+		['{"error":{"type":"usage_limit_reached","resets_in_seconds":5400}}', 90 * MINUTE],
+		[`{"error":{"resets_at":${(NOW + HOUR) / 1000}}}`, HOUR],
+		["You will regain access on 2026-10-23 at 00:00 UTC.", 14 * HOUR],
+		["resets at 2026-10-22T12:30:00Z", 2.5 * HOUR],
+	];
+	for (const [text, after] of cases)
+		it(`is read from "${text.slice(0, 50)}"`, () => assert.equal(resetOf(text, NOW), NOW + after));
+
+	for (const text of [
+		"Please try again later.",
+		"resets at 3pm",
+		"regain access on 2020-01-01 at 00:00 UTC",
+		"Try again in 4000 days",
+	])
+		it(`is unknown for "${text}"`, () => assert.equal(resetOf(text, NOW), undefined));
+});
+
+describe("another try", () => {
+	it("comes soon after the reset, where that is known", () => {
+		const at = againAt("Try again in ~137 min.", 1, NOW)!;
+		assert.ok(at > NOW + 137 * MINUTE && at <= NOW + 140 * MINUTE);
+	});
+
+	it("comes after growing waits where it isn't, and at some time no more", () => {
+		const waits = Array.from({ length: TRIES_MAX }, (_none, tries) => againAt("Try later.", tries + 1, NOW)! - NOW);
+		assert.deepEqual(
+			waits.slice(0, 5),
+			[5, 10, 20, 40, 60].map((minutes) => minutes * MINUTE),
+		);
+		assert.equal(waits.at(-1), HOUR);
+		assert.equal(againAt("Try later.", TRIES_MAX + 1, NOW), undefined);
+		assert.equal(againAt("Try again in 1 min.", TRIES_MAX + 1, NOW), undefined);
+	});
+
+	it("waits longer each time where the time given didn't hold", () => {
+		assert.ok(againAt("Try again in 2s.", 3, NOW)! >= NOW + 20 * MINUTE);
+		assert.ok(againAt("Try again in 2s.", 1, NOW)! < NOW + 5 * MINUTE);
+	});
+});

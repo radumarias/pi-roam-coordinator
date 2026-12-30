@@ -30,6 +30,8 @@ export type Thread<R = unknown> = ThreadRow & {
 	readonly requests: readonly R[];
 	/** Its own folder is being made ready: it hears its task after that. */
 	readonly preparing: boolean;
+	/** Its last run ended at a usage limit: when it goes on by itself. */
+	readonly goesOnAt: EpochMs | undefined;
 	/** It changes no files. */
 	readonly readOnly: boolean;
 	/** The pull requests of its branch, one of each repository it works in. */
@@ -41,7 +43,8 @@ export const QUIET_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * `rows` by group, each group the last active first: ready for review (its pull request is open), waiting for the reader
- * (an open request they may answer, or it failed, or gave up on its pull request), working, landing (its pull request merges by itself), new to them,
+ * (an open request they may answer, or it failed, or gave up on its pull request), working (or it goes on by itself
+ * after a usage limit), landing (its pull request merges by itself), new to them,
  * idle, and resolved (marked so, or idle for a week without an open pull request). An open request comes before all
  * else, work before being resolved (someone gave it more), being resolved before a failure or news (the coordinator told
  * what came of it in the chat, and its row keeps the mark of an answer not read), and a failure before how its pull
@@ -55,6 +58,8 @@ export function groupThreads<R>(
 		/** How the threads' own folders stand. */
 		readonly folders: ReadonlyMap<string, FolderState>;
 		readonly pulls: ReadonlyMap<string, readonly ThreadPull[]>;
+		/** When those that wait for a usage limit go on. */
+		readonly limits: ReadonlyMap<string, EpochMs>;
 		/** The threads that only read. */
 		readonly readOnly: ReadonlySet<SessionId>;
 		readonly markOf: (row: RowStatus) => SessionStatus;
@@ -81,6 +86,7 @@ export function groupThreads<R>(
 			asking: note?.asking === true && !resumed,
 			requests: facts.requests.get(row.session) ?? NONE,
 			preparing,
+			goesOnAt: mark === "working" ? undefined : facts.limits.get(row.session),
 			readOnly: facts.readOnly.has(row.session),
 			pulls: facts.pulls.get(row.session) ?? NONE,
 		};
@@ -116,6 +122,7 @@ function groupOf(thread: Thread, now: number): Group {
 	if (thread.requests.length > 0) return "waiting";
 	if (thread.mark === "working") return "working";
 	if (thread.resolved) return "resolved";
+	if (thread.goesOnAt !== undefined) return "working";
 	// It tried what it could to have its pull request's checks pass.
 	if (thread.mark === "failed" || thread.pulls.some(({ stuck }) => stuck)) return "waiting";
 	const groups = thread.pulls.map(({ state }) => PULL_GROUPS[state]);

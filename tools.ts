@@ -162,7 +162,7 @@ function reading(coordinator: CoordinatorId): readonly HarnessTool[] {
 			name: toolName("look"),
 			description:
 				"The workspace's threads as they stand, the last active first: `state` preparing (its folder is being made ready), working, asking (it waits for a person's answer), idle, failed or stopped, " +
-				"`line` where each says it stands, `branch` its own git branch (of that name in each of `repositories`, where it works in several), `pulls` its pull requests, `readOnly` one that changes no files, `resolved` (`more`: how many older resolved ones aren't listed, `look({ all: true })` lists them, too), who started it (people start threads too); and `limit`, how " +
+				"`line` where each says it stands, `branch` its own git branch (of that name in each of `repositories`, where it works in several), `pulls` its pull requests, `goesOnAt` when one that reached its model's usage limit goes on by itself (`stop` or resolve it to keep it from that), `readOnly` one that changes no files, `resolved` (`more`: how many older resolved ones aren't listed, `look({ all: true })` lists them, too), who started it (people start threads too); and `limit`, how " +
 				"many may work at once, with `working`, how many do; `queue` what waits for room, the next one first, `why` what keeps one from starting; `suggested` what you suggested and nobody decided on yet; `schedules` the threads that start by themselves, with when each does next. With `usage: true` also what was spent, at list prices, as of each one's last run: `usage` of each thread, and of `all` that ever were together, the `coordinator`'s own among it. Sessions people made Private are not among them.",
 			parameters: Looking,
 			structuredOutputSchema: Threads,

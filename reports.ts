@@ -27,6 +27,7 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
+import { limited } from "./limits.ts";
 import { madeIn } from "./made.ts";
 import { notifyMissed, notifyRun } from "./notify.ts";
 import { OwnChat } from "./own.ts";
@@ -256,14 +257,15 @@ async function markAbsent(
  * It takes no context of its caller's: a worker with nothing left to do stops by itself, which may be while the
  * coordinator's is still starting, and must not take this with it.
  */
-export function ended(host: Root, known: Known, session: SessionId, ran: Run): Promise<null> {
+export function ended(host: Root, known: Known, session: SessionId, ended: Run): Promise<null> {
 	return host.root(async (root) => {
 		// Of an answer in a thread that was asked for a setup only that there is one.
 		const explored = (await exploredBy([session], root)).size > 0;
-		const run = explored && ran.outcome === "answered" ? { ...ran, text: EXPLORED, quiet: true } : ran;
 		const own = await ownOf(known, root);
 		if ((await placed(session, root))?.parent !== own.place) return null;
 		await touched(own.place, root);
+		const ran = await limited(known, session, ended, root);
+		const run = explored && ran.outcome === "answered" ? { ...ran, text: EXPLORED, quiet: true } : ran;
 		// Its own run's end has what waited for that go.
 		if (session !== own.session) {
 			const { store, coordinator, turns } = known;

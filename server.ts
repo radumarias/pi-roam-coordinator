@@ -93,6 +93,8 @@ import { RepositoryStore, serveRepositoryStore } from "./repository-store.ts";
 import { QUEUE_MAX, shownQueue } from "./room.ts";
 import { schedule, scheduled, serveSchedules, unschedule } from "./schedules.ts";
 import { spentNow, usageSeen } from "./spend.ts";
+import { LimitStore, serveLimitStore } from "./limit-store.ts";
+import { serveLimits } from "./limits.ts";
 import { SpendStore, serveSpendStore } from "./spend-store.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
@@ -124,6 +126,8 @@ export default defineFacet((host, self) => {
 	const pulls = new Bell();
 	/** Rung when a schedule may be due earlier. */
 	const due = new Bell();
+	/** Rung when a session may be to go on after its usage limit. */
+	const resets = new Bell();
 	serveStore(host);
 	serveCloner(host);
 	serveQueueStore(host);
@@ -140,6 +144,7 @@ export default defineFacet((host, self) => {
 	serveRepositoryStore(host);
 	serveLetterStore(host);
 	serveSpendStore(host);
+	serveLimitStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -153,6 +158,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(NoticeStore, {})).forget({ session }, ctx);
 		await (await ctx.get(AdviceStore, {})).forget({ session }, ctx);
 		await (await ctx.get(SpendStore, {})).forget({ session }, ctx);
+		await (await ctx.get(LimitStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -161,6 +167,7 @@ export default defineFacet((host, self) => {
 	servePauses(host, { turns, bell, next });
 	servePulls(host, { turns, bell, next, pulls });
 	serveSchedules(host, { turns, next, due });
+	serveLimits(host, { turns, next, resets });
 	serveNotices(host, turns);
 	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 
@@ -230,6 +237,7 @@ export default defineFacet((host, self) => {
 			const repositories = self.get(RepositoryStore, {});
 			const letters = self.get(LetterStore, {});
 			const spend = self.get(SpendStore, {});
+			const limits = self.get(LimitStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -434,6 +442,14 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(letters.letters.waiting, { coordinator }, { first: LETTERS_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
+				limits: () => {
+					const kept = self.liveQuery(limits.limits.waiting, { coordinator }, { first: NOTES_MAX });
+					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
+						if (own === null) return [];
+						const visible = new Set(sessions.split(" "));
+						return rows.filter(({ session }) => visible.has(session));
+					});
+				},
 				usage: () => {
 					const kept = self.liveQuery(spend.spend.of, { coordinator }, { first: SPENDERS_MAX });
 					return self.derive([theRow(), kept, seenSessions()], ([own, { rows, more }, sessions]) =>
@@ -519,6 +535,7 @@ export default defineFacet((host, self) => {
 						await ended(host(), known, caller.session, run);
 					} finally {
 						next.ring();
+						resets.ring();
 						// Also where the report couldn't be told, or the caller's worker stopped meanwhile.
 						const isAsked = await host().root((root) => askSoon(caller.session, root), BACKGROUND_CONTEXT);
 						if (isAsked) pulls.ring();
@@ -560,6 +577,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(RepositoryStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(LetterStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(SpendStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(LimitStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

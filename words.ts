@@ -166,6 +166,20 @@ export function missedText({
 	);
 }
 
+/** What is said of a run that ended at a usage limit and is tried again `at` then, `isKnown` when that resets. */
+export function limitedText({
+	at,
+	isKnown,
+	why,
+}: {
+	readonly at: EpochMs;
+	readonly isKnown: boolean;
+	readonly why: string;
+}): string {
+	const how = isKnown ? "when that resets" : "to see whether that has reset";
+	return `It reached its model's usage limit. It goes on by itself at ${timeText(at)}, ${how}: nothing is needed.\n\n${why}`;
+}
+
 /** Up to when a thread was seen that just began. */
 export const BEFORE_ALL: EpochMs = epochOf(1);
 

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, epochOf, NO_TIME, sleep, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import type { Schedule, SetSchedule, When } from "../contract.ts";
 import { QueueStore } from "../queue-store.ts";
@@ -14,6 +14,9 @@ import {
 	coordinatorAnswering,
 	eventually,
 	modelAnswering,
+	moving,
+	notesOf,
+	pauseAll,
 	pluginCopy,
 	queueOf,
 	saidIn,
@@ -53,7 +56,7 @@ const schedulesOf = (tea: Tea, test: (all: readonly Schedule[]) => boolean, what
 const dueSince = (tea: Tea, id: string, at: number) =>
 	world.t.host.root(async (ctx) => {
 		const store = await ctx.get(QueueStore, {});
-		await store.changeSchedule({ id, coordinator: tea.coordinator, changes: { next: at } }, ctx);
+		await store.changeSchedule({ id, coordinator: tea.coordinator, changes: { next: epochOf(at) } }, ctx);
 	}, context);
 
 const threadsOf = (tea: Tea) => coordinatingAs(world, tea, async (ref, ctx) => (await ref.look({}, ctx)).threads);
@@ -126,9 +129,7 @@ describe("a schedule", () => {
 	it("waits while all work is paused, and once only", async () => {
 		const model = await modelAnswering(world, ["Fresh."]);
 		const tea = await coordinatorAnswering(world, ["Heard."]);
-		const pause = (paused: boolean) =>
-			coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setPaused({ paused }, ctx));
-		await pause(true);
+		await pauseAll(world, tea, true);
 		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, readOnly: true, when: DAILY });
 		for (let times = 0; times < 2; times++) {
 			await dueSince(tea, id, Date.now() - 1_000);
@@ -140,10 +141,30 @@ describe("a schedule", () => {
 			waits.map(({ title }) => title),
 			["Leaves"],
 		);
-		await pause(false);
+		await pauseAll(world, tea, false);
 		await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
 		await eventually(async () => (await threadsOf(tea))[0]?.readOnly === true, "that it only reads");
 		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
+	});
+
+	it("waits for a coordinator that is archived, and has done with a run that needs nothing", async () => {
+		const quiet = script(`return await ${TOOLS}quiet({});`);
+		const model = await modelAnswering(world, [quiet, "Fresh."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, readOnly: true, when: DAILY });
+		const archive = (archived: boolean) =>
+			moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: tea.session, archived }, ctx));
+		await archive(true);
+		const was = Date.now() - 1_000;
+		await dueSince(tea, id, was);
+		await set(tea, { id, title: "Check" });
+		await sleep(1_000, context);
+		const [away] = await schedulesOf(tea, () => true, "it");
+		assert.deepEqual([away!.title, away!.next], ["Check", was]);
+		await archive(false);
+		await set(tea, { id, title: "Leaves" });
+		await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "it done with");
 	});
 
 	it("goes away after its one time, and rests while it is off", async () => {
@@ -158,12 +179,12 @@ describe("a schedule", () => {
 		});
 		const { id: rests } = await set(tea, { title: "Rests", brief: "Look", model, when: DAILY });
 		await set(tea, { id: rests, on: false });
-		await schedulesOf(tea, (all) => all.some(({ on }) => !on), "one off");
+		await schedulesOf(tea, (all) => all.some(({ next }) => next === NO_TIME), "one off");
 		await dueSince(tea, id, Date.now() - 1_000);
 		await set(tea, { id, title: "Once" });
 		await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
 		const [left, ...more] = await schedulesOf(tea, ({ length }) => length === 1, "the other");
-		assert.deepEqual([left!.title, left!.on, left!.next, more], ["Rests", false, 0, []]);
+		assert.deepEqual([left!.title, left!.next, more], ["Rests", NO_TIME, []]);
 		const { next } = await set(tea, { id: rests, on: true });
 		assert.ok(next > Date.now());
 		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
@@ -217,6 +238,11 @@ describe("who sets a schedule", () => {
 			/no such time ahead/,
 		);
 		await assert.rejects(set(tea, { id: "gone", title: "Cups" }), /no schedule/);
+		const days = { every: "week", on: [5, 1, 5], at: "09:00" } as const;
+		assert.deepEqual((await set(tea, { ...whole, when: { ...days, on: [...days.on] } })).when, {
+			...days,
+			on: [1, 5],
+		});
 		// One that stays as it is keeps its time; another time moves it.
 		const { id, next } = await set(tea, { ...whole, zone: "UTC" });
 		assert.equal((await set(tea, { id, brief: "Look closely" })).next, next);

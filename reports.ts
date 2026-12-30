@@ -26,15 +26,27 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { RequestOutcomeOf, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { ReportEntry } from "./contract.ts";
+import { type CoordinatorId, ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { QueueStore } from "./queue-store.ts";
 import { QuietStore } from "./quiet-store.ts";
 import type { Question, Run, Said } from "./run.ts";
 import { scoped } from "./scope.ts";
-import { isBusy, isHome, type Known, type Live, type Own, ownOf, placed, rowsOf, sessionsAt } from "./standing.ts";
+import {
+	foldersOf,
+	isBusy,
+	isHome,
+	type Known,
+	type Live,
+	type Own,
+	ownOf,
+	placed,
+	rowsOf,
+	sessionsAt,
+} from "./standing.ts";
 import { CoordinatorStore, type StoredReport, type StoredThread, UNKNOWN } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { lineOf, missedText, reportText, saidText, settledLine, wroteLine } from "./words.ts";
@@ -241,9 +253,10 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 				const row = await wholeOf(store, { coordinator, session }, root);
 				const news = await told(run, row, root);
 				// First: it would be told loudly otherwise if this stopped in between.
-				if (needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === ""))
-					await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
-				await store.record({ coordinator, session, ...news }, root);
+				const isQuiet = needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === "");
+				if (isQuiet) await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
+				const done = isQuiet && (await isOver(coordinator, session, root)) ? { resolved: true } : {};
+				await store.record({ coordinator, session, ...news, ...done }, root);
 			});
 		}
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
@@ -259,6 +272,17 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
  * said there).
  */
 const needsNothing = ({ quiet, outcome }: Run) => quiet === true && outcome === "answered";
+
+/**
+ * Whether a schedule's run is done with once it needs nothing: else one would be left each time, with nobody to look at it.
+ * Not one with a branch of its own, on which something may be that is still to be merged.
+ */
+async function isOver(coordinator: CoordinatorId, session: SessionId, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+	const queue = await root.get(QueueStore, {});
+	return (
+		(await queue.isRun({ thread: session, coordinator }, root)) && !(await foldersOf([session], root)).has(session)
+	);
+}
 
 /** The most questions kept of a thread until their end is seen. */
 const QUESTIONS_KEPT = 20;

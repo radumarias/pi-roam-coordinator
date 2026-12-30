@@ -2,12 +2,13 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { epochOf } from "@earendil-works/pi-roam/v1";
 import type { When } from "../contract.ts";
 import { isZone, nextRun, ownZone, runText, timeIn, whenText } from "../schedule.ts";
 
 const ZONE = "Europe/Bucharest";
 const WEEKDAYS = [1, 2, 3, 4, 5];
-const at = (text: string) => Date.parse(text);
+const at = (text: string) => epochOf(Date.parse(text));
 
 /** The next run of `when` after `from`, as UTC. */
 const next = (when: When, from: string, zone = ZONE) => {
@@ -67,9 +68,9 @@ it("knows a time zone from any other word", () => {
 it("says in words when it runs", () => {
 	const texts = (
 		[
-			{ every: "week", on: [7, 6, 5, 4, 3, 2, 1], at: "09:00" },
+			{ every: "week", on: [1, 2, 3, 4, 5, 6, 7], at: "09:00" },
 			{ every: "week", on: WEEKDAYS, at: "09:00" },
-			{ every: "week", on: [6, 1], at: "09:00" },
+			{ every: "week", on: [1, 6], at: "09:00" },
 			{ every: "month", day: 2, at: "08:30" },
 			{ every: "hours", hours: 1 },
 			{ every: "hours", hours: 6 },

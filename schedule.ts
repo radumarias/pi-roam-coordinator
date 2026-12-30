@@ -1,6 +1,7 @@
 // When a schedule runs (`nextRun`), by the wall clock of its time zone, and how the agents read that (`whenText`). Pure
 // functions over what `Intl` knows of time zones.
 
+import { type EpochMs, epochOf, NO_TIME } from "@earendil-works/pi-roam/v1";
 import type { Schedule, ScheduleLook, When } from "./contract.ts";
 import { toolName } from "./tool-names.ts";
 
@@ -30,7 +31,8 @@ function clockOf(zone: string): Intl.DateTimeFormat {
 /** Whether `zone` names a time zone. */
 export function isZone(zone: string): boolean {
 	try {
-		return zone !== "" && clockOf(zone) !== undefined;
+		clockOf(zone);
+		return true;
 	} catch {
 		return false;
 	}
@@ -98,19 +100,23 @@ function daysOf(when: Exclude<When, { every: "hours" }>, today: number): readonl
 }
 
 /** When `when` is next after `after`, by the clocks of `zone`; `undefined` for never again. */
-export function nextRun(when: When, zone: string, after: number): number | undefined {
-	if (when.every === "hours") return after + when.hours * HOUR_MS;
+export function nextRun(when: When, zone: string, after: EpochMs): EpochMs | undefined {
+	if (when.every === "hours") return epochOf(after + when.hours * HOUR_MS);
 	const today = Math.floor(shownAt(after, zone) / DAY_MS) * DAY_MS;
-	return daysOf(when, today)
+	const found = daysOf(when, today)
 		.map((day) => instantOf(day + timeOf(when.at), zone))
 		.find((at) => at > after);
+	return found === undefined ? undefined : epochOf(found);
 }
+
+/** `when` as it is kept: its days once each, in their order. */
+export const tidied = (when: When): When =>
+	when.every === "week" ? { ...when, on: [...new Set(when.on)].sort((a, b) => a - b) } : when;
 
 const NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 /** The days of the week `on`, in words. */
-function daysText(on: readonly number[]): string {
-	const days = [...new Set(on)].sort((a, b) => a - b);
+function daysText(days: readonly number[]): string {
 	if (days.length === 7) return "every day";
 	if (days.join() === "1,2,3,4,5") return "every weekday";
 	const names = days.map((day) => NAMES[day - 1]);
@@ -133,15 +139,15 @@ export function whenText(when: When, zone: string): string {
 }
 
 /** Time `at` by the clocks of `zone`, as the agents read it. */
-export function timeIn(at: number, zone: string): string {
+export function timeIn(at: EpochMs, zone: string): string {
 	const shown = shownAt(at, zone);
 	const [date, time] = new Date(shown).toISOString().slice(0, 16).split("T");
 	return `${NAMES[weekdayOf(shown) - 1]}, ${date} ${time} (${zone})`;
 }
 
 /** A schedule as the coordinator's agent reads it. */
-export const lookOfSchedule = ({ id, title, when, zone, next }: Omit<Schedule, "on" | "readOnly">): ScheduleLook => {
-	return { id, title, when: whenText(when, zone), next: next === 0 ? "off" : timeIn(next, zone) };
+export const lookOfSchedule = ({ id, title, when, zone, next }: Schedule): ScheduleLook => {
+	return { id, title, when: whenText(when, zone), next: next === NO_TIME ? "off" : timeIn(next, zone) };
 };
 
 /** What the thread of a schedule's run hears first: its task, and what it is to know of that. */

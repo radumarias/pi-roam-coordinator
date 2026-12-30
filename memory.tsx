@@ -24,9 +24,10 @@ import {
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useState } from "react";
 import styles from "./app.module.css";
 import { type CoordinatorKind, MEMORY_LONGEST, type MemoryHead, type MemoryNote } from "./contract.ts";
+import { useCloseWhileShown, useReadOnce } from "./kept.ts";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
 import { Part } from "./part.tsx";
@@ -166,7 +167,7 @@ export function MemoryPart({ notes, read, configure }: MemoryPartProps) {
 	);
 }
 
-/** Note `name` whole, read as it is opened: what someone changes meanwhile doesn't touch what is typed. */
+/** Note `name` whole. */
 function WholeNote({
 	name,
 	read,
@@ -179,17 +180,11 @@ function WholeNote({
 	readonly close: () => void;
 }) {
 	const { t } = useMessages(messages);
-	const action = useAction(read);
-	const [note, setNote] = useState<MemoryNote>();
-	const load = useEffectEvent(async () => {
-		const got = await action.run((ctx) => read.recall({ name }, ctx));
-		if (got.kind === "done") setNote(got.value);
-	});
-	useEffect(() => void load(), []);
+	const { value: note, error } = useReadOnce(read, (ctx) => read.recall({ name }, ctx));
 	const by = { person: "memoryByPerson", coordinator: "memoryByCoordinator", thread: "memoryByThread" } as const;
 	return (
 		<Stack align="stretch" gap="medium">
-			<ErrorLine text={action.error} />
+			<ErrorLine text={error} />
 			{note === undefined ? null : configure === undefined ? (
 				<>
 					<Text>{note.summary}</Text>
@@ -224,17 +219,7 @@ function NoteForm({
 		summary: note?.summary ?? "",
 		text: note?.text ?? "",
 	});
-	const shown = useRef(false);
-	useEffect(() => {
-		shown.current = true;
-		return () => {
-			shown.current = false;
-		};
-	}, []);
-	// An answer that comes when the reader left already closes no sheet they opened since.
-	const done = () => {
-		if (shown.current) close();
-	};
+	const done = useCloseWhileShown(close);
 	const isWhole = Object.values(draft).every((text) => text.trim() !== "");
 	const save = async () => {
 		const version = note === undefined ? {} : { version: note.version };

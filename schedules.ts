@@ -6,8 +6,11 @@
 import {
 	type Ctx,
 	contribute,
+	type EpochMs,
+	epochNow,
 	type FacetHost,
 	invalid,
+	NO_TIME,
 	type PiRoamPrincipal,
 	reportError,
 	type SessionId,
@@ -18,11 +21,11 @@ import type { Bell } from "./bell.ts";
 import { SCHEDULES_MAX, type Schedule, type ScheduleWhole, type SetSchedule, type When } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { QueueStore, workId } from "./queue-store.ts";
-import { isZone, nextRun, ownZone, runText, whenText } from "./schedule.ts";
+import { QueueStore, runId, workId } from "./queue-store.ts";
+import { isZone, nextRun, ownZone, runText, tidied, whenText } from "./schedule.ts";
 import type { StoredSchedule } from "./schedule-store.ts";
-import { scoped } from "./scope.ts";
-import { ownOf, standing } from "./standing.ts";
+import { Beside, scoped } from "./scope.ts";
+import { isHome, type Known, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, inWorkspace, taskOf } from "./threads.ts";
 import type { Turns } from "./turns.ts";
@@ -32,23 +35,24 @@ type Root = Ctx<PiRoamPrincipal>;
 /** The longest between two looks: a computer that slept runs what it missed soon after. */
 const LOOK_MS = 60_000;
 
-/** How soon the loop looks again when something kept it from what is due. */
-const AGAIN_MS = 5_000;
-
 /** What acting on schedules needs beside the rest: the bell of the loop that has them run. */
 type Scheduling = Acting & { readonly due: Bell };
 
 /** A schedule as lists show it. */
-export const shownSchedule = ({ id, title, when, zone, next, readOnly }: StoredSchedule): Schedule => {
-	return { id, title, when, zone, next, on: next !== 0, readOnly };
-};
+export const shownSchedule = ({ id, title, when, zone, next }: Schedule): Schedule => ({
+	id,
+	title,
+	when,
+	zone,
+	next,
+});
 
 /** Schedule `id` whole; refused where it is gone. */
 export function scheduled({ queue, coordinator, host }: Acting, id: string, ctx: Root): Promise<ScheduleWhole> {
 	return host().root(async (root) => {
 		const row = await queue.schedule({ id, coordinator }, root);
 		if (row === null) throw none(id);
-		return { ...shownSchedule(row), brief: row.brief };
+		return { ...shownSchedule(row), brief: row.brief, readOnly: row.readOnly };
 	}, ctx);
 }
 
@@ -56,10 +60,11 @@ export function scheduled({ queue, coordinator, host }: Acting, id: string, ctx:
 export function schedule(
 	acting: Scheduling,
 	opened: WorkspaceId,
-	{ id, on, ...said }: SetSchedule,
+	{ id, on, when, ...rest }: SetSchedule,
 	ctx: Root,
 ): Promise<Schedule> {
 	const { queue, coordinator, turns, due } = acting;
+	const said = { ...rest, ...(when === undefined ? {} : { when: tidied(when) }) };
 	const act = async (_own: unknown, root: Root) => {
 		if (said.zone !== undefined && !isZone(said.zone))
 			throw invalid("args", `coordinator: "${said.zone}" is no time zone: name one like Europe/Berlin`, {
@@ -70,29 +75,29 @@ export function schedule(
 		return shownSchedule(kept);
 	};
 	const add = async (
-		{ title, brief, when, zone = ownZone(), model, code = true, readOnly = false }: typeof said,
+		{ title, brief, when, zone = ownZone(), model = null, code = true, readOnly = false }: typeof said,
 		on = true,
 		root: Root,
 	) => {
 		if (title === undefined || brief === undefined || when === undefined)
 			throw invalid("args", "coordinator: a new schedule needs a `title`, a `brief` and `when`");
 		const next = nextOf(when, zone);
-		const said = { title, model: model ?? null, code, readOnly, when, zone, next: on ? next : 0 };
+		const said = { title, model, code, readOnly, when, zone, next: on ? next : NO_TIME };
 		const row = { id: workId(), coordinator, ...said };
 		if (!(await queue.addSchedule({ ...row, brief }, root)))
 			throw invalid("args", `coordinator: at most ${SCHEDULES_MAX} schedules: drop one first`, {
 				message: messages.message("scheduleFull", SCHEDULES_MAX),
 			});
-		return { ...row, thread: "" };
+		return row;
 	};
 	const change = async (id: string, changes: typeof said, on: boolean | undefined, root: Root) => {
 		const before = await queue.schedule({ id, coordinator }, root);
 		if (before === null) throw none(id);
-		const isOn = on ?? before.next !== 0;
+		const isOn = on ?? before.next !== NO_TIME;
 		const { when = before.when, zone = before.zone } = changes;
 		// One whose time stays goes on as it was: a run that is due isn't put off by another name.
-		const isMoved = changes.when !== undefined || changes.zone !== undefined || before.next === 0;
-		const next = !isOn ? { next: 0 } : isMoved ? { next: nextOf(when, zone) } : {};
+		const isMoved = changes.when !== undefined || changes.zone !== undefined || before.next === NO_TIME;
+		const next = !isOn ? { next: NO_TIME } : isMoved ? { next: nextOf(when, zone) } : {};
 		if (!(await queue.changeSchedule({ id, coordinator, changes: { ...changes, ...next } }, root))) throw none(id);
 		return { ...before, ...changes, ...next };
 	};
@@ -115,8 +120,8 @@ const none = (id: string) =>
 	});
 
 /** When `when` is next from now on; refused where it never is. */
-function nextOf(when: When, zone: string): number {
-	const next = nextRun(when, zone, Date.now());
+function nextOf(when: When, zone: string): EpochMs {
+	const next = nextRun(when, zone, epochNow());
 	if (next === undefined)
 		throw invalid("args", `coordinator: there is no such time ahead: ${whenText(when, zone)}`, {
 			message: messages.message("schedulePast"),
@@ -132,46 +137,65 @@ export function serveSchedules(
 	contribute(host, coordinatorPlugin.id("schedule-loop"), (self) => {
 		const runtime = self.registry(ServerRuntime);
 		self.onLive(async (ctx) => {
-			for (;;) {
-				let wait = AGAIN_MS;
-				const look = async (root: Root) => {
-					const queue = await root.get(QueueStore, {});
-					const now = Date.now();
-					const found = await queue.dueSchedules({ at: now }, root);
-					// Whatever is left of what is due is looked for again soon.
-					let isDone = true;
-					for (const one of found.due) {
-						try {
-							if (await run(one, turns, now, root)) next.ring();
-						} catch (error) {
-							root.abortSignal?.throwIfAborted();
-							isDone = false;
-							reportError(`coordinator: the schedule "${one.title}"`, error, root);
-						}
+			const beside = new Beside(due);
+			let rung = false;
+			try {
+				for (;;) {
+					const { host } = runtime.value;
+					let wait = LOOK_MS;
+					try {
+						const now = epochNow();
+						const found = await host.root(
+							async (root) => (await root.get(QueueStore, {})).dueSchedules({ at: now }, root),
+							ctx,
+						);
+						for (const [coordinator, rows] of Map.groupBy(found.due, (row) => row.coordinator))
+							beside.start(coordinator, rung, () =>
+								scoped(
+									host,
+									async (root) => {
+										const store = await root.get(CoordinatorStore, {});
+										if (await runAll({ store, coordinator, turns }, rows, root)) next.ring();
+									},
+									"starting what is due",
+									ctx,
+								),
+							);
+						if (found.next !== NO_TIME) wait = Math.min(found.next - now, LOOK_MS);
+					} catch (error) {
+						ctx.abortSignal?.throwIfAborted();
+						reportError("coordinator: looking for what is due", error, ctx);
 					}
-					if (isDone) wait = found.next === 0 ? LOOK_MS : Math.min(Math.max(found.next - Date.now(), 0), LOOK_MS);
-				};
-				await scoped(runtime.value.host, look, "looking for what is due", ctx);
-				await due.wait(wait, ctx);
+					rung = await due.wait(wait, ctx);
+				}
+			} finally {
+				await beside.ended();
 			}
 		});
 		return {};
 	});
 }
 
-/** Has `one`, due by `now`, run and be due again; whether a run went into the queue. */
-async function run(one: StoredSchedule, turns: Turns, now: number, root: Root): Promise<boolean> {
-	const { id, coordinator, when, zone, thread } = one;
+/**
+ * Has a Coordinator's schedules `rows` run, which are due, and be due again; whether any run went into the queue. While
+ * its own session is away nothing starts: they stay due, and run once when that is back.
+ */
+async function runAll(known: Known, rows: readonly StoredSchedule[], root: Root): Promise<boolean> {
+	const own = await ownOf(known, root);
+	if (!(await isHome(own, root))) return false;
+	const { working } = await standing(known, own, root);
 	const queue = await root.get(QueueStore, {});
-	const brief = (await queue.schedule({ id, coordinator }, root))?.brief;
-	if (brief === undefined) return false;
-	// From when it was due on: every so many hours stays that, however late this look is.
-	const planned = when.every === "once" ? 0 : (nextRun(when, zone, one.next) ?? 0);
-	const next = planned === 0 || planned > now ? planned : (nextRun(when, zone, now) ?? 0);
-	const known = { store: await root.get(CoordinatorStore, {}), coordinator, turns };
-	const isAtWork =
-		thread !== "" && (await standing(known, await ownOf(known, root), root)).working.has(thread as SessionId);
-	const { readOnly, ...task } = taskOf({ ...one, model: one.model ?? undefined, brief });
-	const work = isAtWork ? null : { ...task, id: workId(readOnly), text: runText(brief, when, zone) };
-	return queue.runSchedule({ id, was: one.next, next, work }, root);
+	let any = false;
+	for (const { id, when, zone, next: was, thread, brief, ...said } of rows) {
+		const now = epochNow();
+		// From when it was due on: every so many hours stays that, however late this look is.
+		const planned = when.every === "once" ? NO_TIME : (nextRun(when, zone, was) ?? NO_TIME);
+		const next = planned === NO_TIME || planned > now ? planned : (nextRun(when, zone, now) ?? NO_TIME);
+		const { readOnly, ...task } = taskOf({ ...said, model: said.model ?? undefined, brief });
+		const work = working.has(thread as SessionId)
+			? null
+			: { ...task, id: runId(readOnly), text: runText(brief, when, zone) };
+		if (await queue.runSchedule({ id, was, next, work }, root)) any = true;
+	}
+	return any;
 }

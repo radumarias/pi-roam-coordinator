@@ -7,6 +7,7 @@ import {
 	arr,
 	bool,
 	type Ctx,
+	EpochMs,
 	eq,
 	gt,
 	type Implementation,
@@ -14,6 +15,7 @@ import {
 	json,
 	lte,
 	method,
+	NO_TIME,
 	nul,
 	obj,
 	opt,
@@ -31,7 +33,7 @@ import { coordinatorPlugin } from "./plugin.ts";
 import type { QueueStore } from "./queue-store.ts";
 import { Task } from "./task.ts";
 
-/** What a schedule says of its threads and of when; `next`: when that is, `0` while it is off. */
+/** What a schedule says of its threads and of when; `next`: when that is, `NO_TIME` while it is off. */
 const Said = {
 	title: Task.title,
 	model: Task.model,
@@ -39,13 +41,19 @@ const Said = {
 	readOnly: bool(),
 	when: When,
 	zone: str(),
-	next: int(),
+	next: EpochMs,
 };
 
 const Known = { id: str(), coordinator: CoordinatorId };
 
-/** A schedule without its brief, which may be long; `thread`: the one its last run began (`""`: none yet). */
-export const StoredSchedule = obj({ ...Known, ...Said, thread: str() });
+/** A schedule as it is made; `brief`: what its threads are to do, which may be long. */
+const Made = { ...Known, ...Said, brief: str() };
+
+/** A schedule as stored; `thread`: the one its last run began (`""`: none yet). */
+export const StoredSchedule = obj({ ...Made, thread: str() });
+
+/** One without its brief. */
+const Listed = obj({ ...Known, ...Said });
 
 /** A schedule as stored (see `StoredSchedule`). */
 export type StoredSchedule = Static<typeof StoredSchedule>;
@@ -53,18 +61,18 @@ export type StoredSchedule = Static<typeof StoredSchedule>;
 /** What there is of schedules in `QueueStore`. */
 export const SCHEDULE_MEMBERS = {
 	/** A Coordinator's, the oldest first. */
-	schedules: queries(StoredSchedule, { of: obj({ coordinator: CoordinatorId }) }),
+	schedules: queries(Listed, { of: obj({ coordinator: CoordinatorId }) }),
 	/** One whole; `null` where it is gone. */
-	schedule: method(obj(Known), union([obj({ ...Known, ...Said, brief: str(), thread: str() }), nul()])),
+	schedule: method(obj(Known), union([StoredSchedule, nul()])),
 	/** Keeps a new one; `false` where there are as many as there may be. */
-	addSchedule: method(obj({ ...Known, ...Said, brief: str() }), bool()),
+	addSchedule: method(obj(Made), bool()),
 	/** Changes one; `false` where it is gone. */
 	changeSchedule: method(
 		obj({
 			...Known,
 			changes: obj({
 				title: opt(Said.title),
-				brief: opt(str()),
+				brief: opt(Made.brief),
 				model: opt(Said.model),
 				code: opt(Said.code),
 				readOnly: opt(Said.readOnly),
@@ -77,27 +85,27 @@ export const SCHEDULE_MEMBERS = {
 	),
 	/** Drops one; `false` where it is gone. */
 	dropSchedule: method(obj(Known), bool()),
-	/** Those due at `at`, the longest due first, and when the first after these is (`0`: there is none). */
-	dueSchedules: method(obj({ at: int() }), obj({ due: arr(StoredSchedule), next: int() })),
+	/** Those due at `at`, the longest due first, and when the first after these is (`NO_TIME`: there is none). */
+	dueSchedules: method(obj({ at: EpochMs }), obj({ due: arr(StoredSchedule), next: EpochMs })),
 	/**
-	 * Has one that was due at `was` be due at `next` from now on, or gone at `0`, and puts `work` in the queue unless its last run
+	 * Has one that was due at `was` be due at `next` from now on, or gone at `NO_TIME`, and puts `work` in the queue unless its last run
 	 * still waits there; whether it did.
 	 */
 	runSchedule: method(
-		obj({ id: str(), was: int(), next: int(), work: union([obj({ id: str(), ...Task }), nul()]) }),
+		obj({ id: str(), was: EpochMs, next: EpochMs, work: union([obj({ id: str(), ...Task }), nul()]) }),
 		bool(),
 	),
+	/** Whether a thread is one that a Coordinator's schedule began. */
+	isRun: method(obj({ thread: str(), coordinator: CoordinatorId }), bool()),
 };
 
 /** The schedules; `last`: the id its last run had in the queue, `place`: when it was made among the others. */
 const Schedules = coordinatorPlugin.table("schedule", {
 	version: 1,
 	columns: {
-		...Known,
-		...Said,
+		...Made,
 		model: json(Said.model, { version: 1 }),
 		when: json(When, { version: 1 }),
-		brief: str(),
 		place: int(),
 		last: str(),
 		thread: str(),
@@ -106,11 +114,16 @@ const Schedules = coordinatorPlugin.table("schedule", {
 	indexes: { by_coordinator: ["coordinator", "place"], by_next: ["next"], by_last: ["last"] },
 });
 
-/** The columns of `StoredSchedule`. */
-const LISTED = ["id", "coordinator", "title", "model", "code", "readOnly", "when", "zone", "next", "thread"] as const;
+/** The threads schedules began: a row each, as one that runs once is gone by then. */
+const Runs = coordinatorPlugin.table("schedule-run", {
+	version: 1,
+	columns: { thread: str(), coordinator: CoordinatorId },
+	key: ["thread"],
+	indexes: { by_coordinator: ["coordinator"] },
+});
 
-/** The most looked at that are due: the rest is due still at the next look. */
-const DUE_MAX = 100;
+/** The columns of `Listed`. */
+const LISTED = ["id", "coordinator", "title", "model", "code", "readOnly", "when", "zone", "next"] as const;
 
 /** What putting a run in the queue takes, in the same transaction. */
 type Queueing = {
@@ -127,6 +140,7 @@ type ScheduleMembers = Pick<Implementation<typeof QueueStore, Ctx<PiRoamPrincipa
 /** `SCHEDULE_MEMBERS` over the store `self`, and what else goes on with schedules in transactions of that store. */
 export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, put }: Queueing) {
 	const schedules = self.table(Schedules);
+	const runs = self.table(Runs);
 	// Index `by_coordinator`.
 	const of = ({ coordinator }: { coordinator: CoordinatorId }, order: "asc" | "desc" = "asc") =>
 		query(Schedules)
@@ -170,34 +184,39 @@ export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, put }: Qu
 			dueSchedules: async ({ at }, ctx) => {
 				// Index `by_next`.
 				const due = query(Schedules)
-					.where((row) => and(gt(row.next, 0), lte(row.next, at)))
+					.where((row) => and(gt(row.next, NO_TIME), lte(row.next, at)))
 					.orderBy((row) => row.next);
 				const later = query(Schedules)
 					.where((row) => gt(row.next, at))
 					.orderBy((row) => row.next);
-				const { items } = await schedules.page(due, DUE_MAX, ctx);
-				return {
-					due: items.map(({ brief: _brief, place: _place, last: _last, ...row }) => row),
-					next: (await schedules.page(later, 1, ctx)).items[0]?.next ?? 0,
-				};
+				const found: StoredSchedule[] = [];
+				for await (const { place: _place, last: _last, ...row } of schedules.rows(due, ctx)) found.push(row);
+				return { due: found, next: (await schedules.page(later, 1, ctx)).items[0]?.next ?? NO_TIME };
 			},
 			runSchedule: ({ id, was, next, work }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(schedules, { id });
 					if (row === undefined || row.next !== was) return false;
-					const runs = work !== null && !(row.last !== "" && (await waits(tx, row.last)));
-					if (runs) await put(tx, { ...work, coordinator: row.coordinator, thread: "" });
-					if (next === 0) tx.delete(schedules, { id });
-					else tx.update(schedules, { id }, { next, ...(runs ? { last: work.id } : {}) });
-					return runs;
+					const goes = work !== null && !(await waits(tx, row.last));
+					if (goes) await put(tx, { ...work, coordinator: row.coordinator, thread: "" });
+					if (next === NO_TIME) tx.delete(schedules, { id });
+					else tx.update(schedules, { id }, { next, ...(goes ? { last: work.id } : {}) });
+					return goes;
 				}, ctx),
+			isRun: async ({ thread, coordinator }, ctx) => (await runs.get({ thread }, ctx))?.coordinator === coordinator,
 		} satisfies ScheduleMembers,
-		/** The run that waited as `last` began `thread`. */
-		began: (tx: Tx, last: string, thread: string) =>
+		/** The run that waited as `last` for `coordinator` began `thread`. */
+		began: (tx: Tx, last: string, thread: string, coordinator: CoordinatorId) => {
 			// Index `by_last`.
-			tx.updateWhere(schedules, (row) => eq(row.last, last), { thread }),
+			tx.updateWhere(schedules, (row) => eq(row.last, last), { thread });
+			tx.put(runs, { thread, coordinator });
+		},
+		/** Forgets a thread that is deleted. */
+		forget: (tx: Tx, thread: string) => tx.delete(runs, { thread }),
 		/** Forgets all of a Coordinator's. */
-		clear: (tx: Tx, coordinator: CoordinatorId) =>
-			tx.deleteWhere(schedules, (row) => eq(row.coordinator, coordinator)),
+		clear: (tx: Tx, coordinator: CoordinatorId) => {
+			tx.deleteWhere(schedules, (row) => eq(row.coordinator, coordinator));
+			tx.deleteWhere(runs, (row) => eq(row.coordinator, coordinator));
+		},
 	};
 }

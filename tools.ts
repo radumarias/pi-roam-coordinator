@@ -292,7 +292,7 @@ function schedule(coordinator: CoordinatorId) {
 			`Has a thread start by itself at set times, however long this conversation rests: \`title\`, \`brief\`, \`model\`, \`readOnly\` and \`code\` as ${toolName("start")} takes them, each run a new thread that knows only that brief. ` +
 			'`when`: `{ every: "week", on: [1, 2, 3, 4, 5], at: "09:00" }` (1 Monday to 7 Sunday), `{ every: "month", day: 1, at: "09:00" }`, ' +
 			'`{ every: "hours", hours: 6 }` or `{ every: "once", date: "2027-01-31", at: "09:00" }`; `zone` the time zone people mean, like "Europe/Berlin", ' +
-			`this computer's when left out. With \`id\` (from ${toolName("look")}) it changes what you give of that one; \`on: false\` rests it. At most ${SCHEDULES_MAX}. ` +
+			`this computer's when left out. With \`id\` (from ${toolName("look")}) it changes what you give of that one; \`on: false\` rests it, \`model: null\` takes a model back. At most ${SCHEDULES_MAX}. ` +
 			"Answers `{ id, title, when, next }`: tell people when it runs first, with the time zone.",
 		parameters: SetSchedule,
 		structuredOutputSchema: ScheduleLook,

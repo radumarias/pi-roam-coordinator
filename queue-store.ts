@@ -68,6 +68,15 @@ const READS = "reads-";
 /** An id for work that waits, `readOnly` where it is a new thread that only reads. */
 export const workId = (readOnly = false) => `${readOnly ? READS : ""}${crypto.randomUUID().slice(0, 8)}`;
 
+/** What the ids of schedules' runs begin with, after `READS` where that is there. */
+const RUNS = "run-";
+
+/** An id for a schedule's run that waits (see `workId`). */
+export const runId = (readOnly: boolean) => `${readOnly ? READS : ""}${RUNS}${workId()}`;
+
+/** Whether what waits is a schedule's run. */
+const isRun = (id: string) => (onlyReads(id) ? id.slice(READS.length) : id).startsWith(RUNS);
+
 /** Whether what waits is to be a thread that only reads. */
 export const onlyReads = (id: string) => id.startsWith(READS);
 
@@ -203,7 +212,7 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 		};
 		const schedules = schedulesIn(self, {
 			waits: async (tx, id) => (await tx.get(queue, { id })) !== undefined,
-			put: (tx, work) => atEnd(tx, work),
+			put: atEnd,
 		});
 		return {
 			...schedules.members,
@@ -248,8 +257,10 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 			sending: ({ id }, ctx) => change(id, { sent: true }, ctx),
 			made: ({ id, thread, folder }, ctx) =>
 				self.tx(async (tx) => {
+					const row = await tx.get(queue, { id });
+					if (row === undefined) return null;
 					tx.update(queue, { id }, { thread, folder, sent: true });
-					schedules.began(tx, id, thread);
+					if (isRun(id)) schedules.began(tx, id, thread, row.coordinator);
 					return null;
 				}, ctx),
 			held: ({ id, why }, ctx) => change(id, { why }, ctx),
@@ -275,6 +286,7 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			forget: ({ thread, coordinator }, ctx) =>
 				self.tx(async (tx) => {
+					if (coordinator === undefined) schedules.forget(tx, thread);
 					let any = false;
 					for await (const waits of tx.rows(queue, ofThread(thread)))
 						if (coordinator === undefined || waits.coordinator === coordinator) {

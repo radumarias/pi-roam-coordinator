@@ -1,7 +1,8 @@
 // The schedules in the Coordinator's settings (`SchedulesPart`): each with when it runs and when that is next, opening in
 // a sheet where who may changes, switches off or drops it.
 
-import { Button, Field, Input, Stack, Text, TextArea } from "@earendil-works/elanor-react";
+import { Button, Field, Fieldset, Input, Stack, Text, TextArea } from "@earendil-works/elanor-react";
+import { NO_TIME } from "@earendil-works/pi-roam/v1";
 import {
 	type Access,
 	ActionRow,
@@ -17,11 +18,13 @@ import {
 	useMessages,
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useState } from "react";
 import styles from "./app.module.css";
 import type { CoordinatorKind, Schedule, ScheduleWhole, SetSchedule, When } from "./contract.ts";
+import { useCloseWhileShown, useReadOnce } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { Part } from "./part.tsx";
+import { ownZone } from "./schedule.ts";
 
 /** A Coordinator as Read and as Configure give it. */
 type Read = Access<typeof CoordinatorKind.contract, "read">;
@@ -31,23 +34,15 @@ type Configure = Access<typeof CoordinatorKind.contract, "configure">;
 const DAYS = [1, 2, 3, 4, 5, 6, 7];
 const WEEKDAYS = [1, 2, 3, 4, 5];
 
-/** The time zone of the reader's computer. */
-const ownZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-/** The short name of day `day` of the week. */
-const dayName = (day: number, locale: string | undefined) =>
-	// 1 January 2024 was a Monday.
-	new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(Date.UTC(2024, 0, day));
-
 /** When a schedule runs, and when that is next, in the reader's language and the schedule's own time zone. */
 function useWhenText(): (schedule: Schedule) => string {
-	const { t, locale } = useMessages(messages);
+	const { t } = useMessages(messages);
 	const repeats = (when: When) => {
 		switch (when.every) {
 			case "week": {
 				if (when.on.length === DAYS.length) return t("scheduleDaily", when.at);
 				if (when.on.join() === WEEKDAYS.join()) return t("scheduleWeekdays", when.at);
-				return t("scheduleOnDays", when.on.map((day) => dayName(day, locale)).join(", "), when.at);
+				return t("scheduleOnDays", when.on.map((day) => t("scheduleDayName", day)).join(", "), when.at);
 			}
 			case "month":
 				return t("scheduleMonthly", when.day, when.at);
@@ -57,19 +52,9 @@ function useWhenText(): (schedule: Schedule) => string {
 				return t("scheduleOnce");
 		}
 	};
-	return ({ when, zone, next, on }) => {
-		if (!on) return `${repeats(when)} · ${t("scheduleOff")}`;
-		const time = new Intl.DateTimeFormat(locale, {
-			timeZone: zone,
-			weekday: "short",
-			day: "numeric",
-			month: "short",
-			hour: "2-digit",
-			minute: "2-digit",
-			hourCycle: "h23",
-			...(zone === ownZone() ? {} : { timeZoneName: "short" }),
-		}).format(next);
-		return `${repeats(when)} · ${t("scheduleNext", time)}`;
+	return ({ when, zone, next }) => {
+		const isElsewhere = zone !== ownZone();
+		return `${repeats(when)} · ${next === NO_TIME ? t("scheduleOff") : t("scheduleNext", next, zone, isElsewhere)}`;
 	};
 }
 
@@ -135,7 +120,7 @@ export function SchedulesPart({ schedules, read, configure }: SchedulesPartProps
 	);
 }
 
-/** Schedule `id` whole, read as it is opened: what someone changes meanwhile doesn't touch what is typed. */
+/** Schedule `id` whole. */
 function WholeSchedule({
 	id,
 	read,
@@ -148,16 +133,10 @@ function WholeSchedule({
 	readonly close: () => void;
 }) {
 	const whenText = useWhenText();
-	const action = useAction(read);
-	const [whole, setWhole] = useState<ScheduleWhole>();
-	const load = useEffectEvent(async () => {
-		const got = await action.run((ctx) => read.scheduled({ id }, ctx));
-		if (got.kind === "done") setWhole(got.value);
-	});
-	useEffect(() => void load(), []);
+	const { value: whole, error } = useReadOnce(read, (ctx) => read.scheduled({ id }, ctx));
 	return (
 		<Stack align="stretch" gap="medium">
-			<ErrorLine text={action.error} />
+			<ErrorLine text={error} />
 			{whole === undefined ? null : configure === undefined ? (
 				<>
 					<Text>{whenText(whole)}</Text>
@@ -186,7 +165,7 @@ type Draft = {
 
 /** The fields as `schedule` fills them, or a new one's. */
 function draftOf(schedule: ScheduleWhole | undefined): Draft {
-	const { title = "", brief = "", when, readOnly = false, on: isOn = true } = schedule ?? {};
+	const { title = "", brief = "", when, readOnly = false, next } = schedule ?? {};
 	const fields = { every: "week", on: WEEKDAYS, day: "1", hours: "6", date: "", at: "09:00" } as const;
 	const set =
 		when === undefined
@@ -196,7 +175,7 @@ function draftOf(schedule: ScheduleWhole | undefined): Draft {
 					...("day" in when ? { day: `${when.day}` } : {}),
 					...("hours" in when ? { hours: `${when.hours}` } : {}),
 				};
-	return { title, brief, readOnly, isOn, ...fields, ...set } as Draft;
+	return { title, brief, readOnly, isOn: next !== NO_TIME, ...fields, ...set } as Draft;
 }
 
 /** A whole number from 1 to `most` that `text` is; `undefined` for anything else. */
@@ -236,21 +215,11 @@ function ScheduleForm({
 	readonly configure: Configure;
 	readonly close: () => void;
 }) {
-	const { t, locale } = useMessages(messages);
+	const { t } = useMessages(messages);
 	const action = useAction(configure);
 	const [draft, setDraft] = useState(() => draftOf(schedule));
 	const zone = schedule?.zone ?? ownZone();
-	const shown = useRef(false);
-	useEffect(() => {
-		shown.current = true;
-		return () => {
-			shown.current = false;
-		};
-	}, []);
-	// An answer that comes when the reader left already closes no sheet they opened since.
-	const done = () => {
-		if (shown.current) close();
-	};
+	const done = useCloseWhileShown(close);
 	const change = (changes: Partial<Draft>) => setDraft((before) => ({ ...before, ...changes }));
 	const { title, brief, every, on, readOnly, isOn } = draft;
 	const when = whenOf(draft);
@@ -299,8 +268,8 @@ function ScheduleForm({
 				/>
 			</RowList>
 			{every === "week" ? (
-				<fieldset className={styles.days}>
-					<legend className={styles.line}>{t("scheduleDays")}</legend>
+				<Fieldset.Root className={styles.days} disabled={action.pending}>
+					<Fieldset.Legend>{t("scheduleDays")}</Fieldset.Legend>
 					{DAYS.map((day) => (
 						<Button
 							aria-pressed={on.includes(day)}
@@ -310,10 +279,10 @@ function ScheduleForm({
 							key={day}
 							onClick={() => toggle(day)}
 						>
-							{dayName(day, locale)}
+							{t("scheduleDayName", day)}
 						</Button>
 					))}
-				</fieldset>
+				</Fieldset.Root>
 			) : null}
 			{every === "month" ? (
 				<Field.Root>
@@ -392,11 +361,9 @@ function ScheduleForm({
 function changesTo(
 	schedule: ScheduleWhole,
 	now: Required<Pick<SetSchedule, "title" | "brief" | "readOnly" | "on" | "when">>,
-) {
+): Partial<SetSchedule> {
+	const before = { ...schedule, on: schedule.next !== NO_TIME };
 	const names = ["title", "brief", "readOnly", "on", "when"] as const;
-	return Object.fromEntries(
-		names
-			.filter((name) => JSON.stringify(now[name]) !== JSON.stringify(schedule[name]))
-			.map((name) => [name, now[name]]),
-	) as Partial<SetSchedule>;
+	const isOther = (name: (typeof names)[number]) => JSON.stringify(now[name]) !== JSON.stringify(before[name]);
+	return Object.fromEntries(names.filter(isOther).map((name) => [name, now[name]]));
 }

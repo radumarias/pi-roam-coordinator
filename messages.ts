@@ -1,6 +1,25 @@
 // The plugin's texts people read. Prompts and tool descriptions stay in the worker, in English.
 
+import { type EpochMs, formatTime } from "@earendil-works/pi-roam/v1";
 import { coordinatorPlugin } from "./plugin.ts";
+
+/** The short name of day `day` of the week, 1 Monday to 7 Sunday. */
+const weekday = (day: number) =>
+	// 1 January 2024 was a Monday.
+	formatTime(Date.UTC(2024, 0, day), { weekday: "short", timeZone: "UTC" });
+
+/** When a schedule runs, by the clocks of `zone`, which is named where it isn't the reader's own. */
+const runTime = (at: EpochMs, zone: string, isElsewhere: boolean) =>
+	formatTime(at, {
+		timeZone: zone,
+		weekday: "short",
+		day: "numeric",
+		month: "short",
+		hour: "2-digit",
+		minute: "2-digit",
+		hourCycle: "h23",
+		...(isElsewhere ? { timeZoneName: "short" } : {}),
+	});
 
 export const messages = coordinatorPlugin.messages({
 	en: {
@@ -127,7 +146,8 @@ export const messages = coordinatorPlugin.messages({
 		scheduleReadsUse: "Its threads look things up and report; they can't change files.",
 		scheduleOn: "On",
 		scheduleOff: "Off",
-		scheduleNext: (time: string) => `next ${time}`,
+		scheduleNext: (at: EpochMs, zone: string, isElsewhere: boolean) => `next ${runTime(at, zone, isElsewhere)}`,
+		scheduleDayName: weekday,
 		scheduleDaily: (at: string) => `Every day at ${at}`,
 		scheduleWeekdays: (at: string) => `Weekdays at ${at}`,
 		scheduleOnDays: (days: string, at: string) => `${days} at ${at}`,
@@ -361,7 +381,9 @@ export const messages = coordinatorPlugin.messages({
 		scheduleReadsUse: "Seine Threads sehen nach und berichten; Dateien ändern sie nicht.",
 		scheduleOn: "An",
 		scheduleOff: "Aus",
-		scheduleNext: (time: string) => `nächstes Mal ${time}`,
+		scheduleNext: (at: EpochMs, zone: string, isElsewhere: boolean) =>
+			`nächstes Mal ${runTime(at, zone, isElsewhere)}`,
+		scheduleDayName: weekday,
 		scheduleDaily: (at: string) => `Jeden Tag um ${at}`,
 		scheduleWeekdays: (at: string) => `Montag bis Freitag um ${at}`,
 		scheduleOnDays: (days: string, at: string) => `${days} um ${at}`,

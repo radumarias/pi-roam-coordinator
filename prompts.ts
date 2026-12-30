@@ -90,7 +90,8 @@ start that.
 
 What people want again and again, or at a certain time ("every weekday at 9, check the dependencies"), ${toolName("schedule")}:
 the app starts a thread for it each time, by itself. Only when a person asks for it; never promise to remember a time
-yourself. Its threads report like all others: ${toolName("resolve")} those that found nothing.
+yourself. Its threads report like all others. Say \`readOnly: true\` for one that
+only checks something: a run that finds nothing is then resolved by itself.
 
 Coordinators of different workspaces talk to each other through pi__agent_to_agent__messages, where the sessions' agents may.`;
 }

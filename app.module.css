@@ -571,9 +571,10 @@ a.goal:hover {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--semantic-dimension-space-gap-x-small);
-	margin: 0;
-	padding: 0;
-	border: 0;
+}
+
+.days > legend {
+	inline-size: 100%;
 }
 
 /* Above the groups, with their edge. */

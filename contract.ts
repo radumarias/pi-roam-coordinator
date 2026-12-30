@@ -276,19 +276,17 @@ const Scheduled = {
 	title: Brief.title,
 	when: When,
 	zone: str(),
-	next: int(),
-	on: bool(),
-	readOnly: bool(),
+	next: EpochMs,
 };
 
-/** A schedule as lists show it: a thread that starts `when` says, `next` when that is (`0` while it is off). */
+/** A schedule as lists show it: a thread that starts `when` says, `next` when that is (`NO_TIME`: it is off). */
 export const Schedule = obj(Scheduled);
 
 /** A schedule as lists show it (see `Schedule`). */
 export type Schedule = Static<typeof Schedule>;
 
-/** A schedule whole: with what its threads are to do. */
-export const ScheduleWhole = obj({ ...Scheduled, brief: str() });
+/** A schedule whole: with what its threads are to do, and whether they only read. */
+export const ScheduleWhole = obj({ ...Scheduled, brief: str(), readOnly: bool() });
 
 /** A schedule whole (see `ScheduleWhole`). */
 export type ScheduleWhole = Static<typeof ScheduleWhole>;
@@ -304,7 +302,8 @@ export const SetSchedule = obj({
 	when: opt(When),
 	zone: opt(str({ max: 100 })),
 	on: opt(bool()),
-	model: Brief.model,
+	/** `null`: the one new threads begin with. */
+	model: opt(union([ModelChoice, nul()])),
 	code: Brief.code,
 	readOnly: Brief.readOnly,
 });

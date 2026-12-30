@@ -24,6 +24,7 @@ import {
 	foldersOf,
 	modelAnswering,
 	moving,
+	pauseAll,
 	pluginCopy,
 	queueOf,
 	saidIn,
@@ -51,8 +52,7 @@ afterEach(async () => {
 });
 
 /** Pauses all work of `tea`, or has it go on, as the owner. */
-const pause = (tea: Tea, paused: boolean) =>
-	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setPaused({ paused }, ctx));
+const pause = (tea: Tea, paused: boolean) => pauseAll(world, tea, paused);
 
 const look = (tea: Tea) => coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
 

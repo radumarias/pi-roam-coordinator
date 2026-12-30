@@ -28,6 +28,7 @@ import { giveModel, modelFor } from "./beginning.ts";
 import {
 	type Brief,
 	LETTERS_MAX,
+	type Looking,
 	OWN_REPOSITORY,
 	SCHEDULES_MAX,
 	type Started,
@@ -47,6 +48,7 @@ import { ReadOnlyStore } from "./read-only-store.ts";
 import { mustKnow } from "./repository-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, type Waiting, wait, waiting } from "./room.ts";
 import { lookOfSchedule } from "./schedule.ts";
+import { usageOf } from "./spend.ts";
 import {
 	exploredBy,
 	followsOf,
@@ -495,20 +497,25 @@ export function lately(
 }
 
 /** The threads as they stand (see `lately`). */
-export function look(acting: Acting, all: boolean, ctx: Ctx<PiRoamPrincipal>): Promise<Static<typeof Threads>> {
+export function look(
+	acting: Acting,
+	{ all, usage: withUsage }: Static<typeof Looking>,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<Static<typeof Threads>> {
 	return asCoordinator(
 		acting,
 		async (own, root) => {
 			const found = await standing(acting, own, root);
 			const { threads, rows, folders, working } = found;
 			const sessions = threads.map(({ session }) => session);
-			const [pulls, follows, readOnly, suggested, schedules, letters] = await Promise.all([
+			const [pulls, follows, readOnly, suggested, schedules, letters, spent] = await Promise.all([
 				pullsOf(sessions, root),
 				followsOf(sessions, root),
 				readOnlyOf(acting.coordinator, sessions, root),
 				suggestedOf(acting, root),
 				schedulesOf(acting, root),
 				lettersOf(acting, root),
+				withUsage === true ? usageOf({ coordinator: acting.coordinator, own: own.session }, root) : undefined,
 			]);
 			const looks = threads.map(({ session, name, summary, touchedAt }): ThreadLook => {
 				const row = rows.get(session);
@@ -530,13 +537,14 @@ export function look(acting: Acting, all: boolean, ctx: Ctx<PiRoamPrincipal>): P
 					resolved: row?.resolved ?? false,
 					startedBy: row?.started === true ? "coordinator" : "person",
 					lastActivityAt: touchedAt,
+					...spent?.of(session),
 				};
 			});
 			const names = new Map<string, string>(threads.map(({ session, name }) => [session, name]));
 			const queue = shownQueue(await waiting(acting, found, root), names);
 			const paused = found.isPaused ? { paused: true } : {};
-			const kept = { ...suggested, ...schedules, ...letters };
-			return { limit: own.limit, working: working.size, ...paused, ...lately(looks, all), queue, ...kept };
+			const kept = { ...suggested, ...schedules, ...letters, ...(spent && { usage: spent.usage }) };
+			return { limit: own.limit, working: working.size, ...paused, ...lately(looks, all === true), queue, ...kept };
 		},
 		ctx,
 	);

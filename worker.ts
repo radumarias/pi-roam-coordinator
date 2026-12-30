@@ -23,8 +23,8 @@ import {
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { type ConversationKey, conversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { chord, GenerationTask, hook, type PromptSection, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import { type ConversationKey, conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { chord, GenerationTask, hook, type PromptSection, ToolTask, UsageDoc } from "@earendil-works/pi-roam/v1/worker";
 import {
 	againAll,
 	againWhen,
@@ -52,6 +52,7 @@ import {
 	threadText,
 } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
+import { spentIn } from "./spent.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, listTool, memoryTools, noteTool, proposeTool, quietTool, recallTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
@@ -118,7 +119,8 @@ export default defineFacet((host, self) => {
 		};
 		// Sessions deeper within the project are no threads, but the project's.
 		const { hooks = [], ...rest }: HarnessPart = held.depth === 1 ? part() : {};
-		return { ...rest, hooks: [...hooks, staying(held, objects)] };
+		const counts = held.depth === 1 ? [counting(held, objects, turns)] : [];
+		return { ...rest, hooks: [...hooks, staying(held, objects), ...counts] };
 	});
 });
 
@@ -393,6 +395,22 @@ function ending(
 				);
 			});
 		},
+	});
+}
+
+/** Tells what the session spent, as each run of a conversation of it ends, a subagent's too: Roam forgets it. */
+function counting(held: HeldCoordinator, { agent }: SessionObjects, turns: Turns): Hook {
+	return hook(GenerationTask, {
+		onRunEnd: (_end, api, context) =>
+			turns.in("spent", () =>
+				chord(async (ctx) => {
+					const { rows } = await until(agent.conversations, () => true, ctx);
+					// This one may not be listed yet.
+					const all = new Set([api.conversationId, ...rows.map((row) => conversationId(row.conversation))]);
+					const spent = spentIn(await Promise.all([...all].map((one) => api.snapshot(UsageDoc, one, context))));
+					await (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).spent(spent, ctx);
+				}, context),
+			),
 	});
 }
 

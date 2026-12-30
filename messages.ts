@@ -326,6 +326,16 @@ export const messages = coordinatorPlugin.messages({
 		modelThreads: "New threads' model",
 		modelThreadsUse:
 			"What threads begin with, unless their task names another; a smaller one costs less. With no model they take the coordinator's.",
+		usage: "Usage",
+		usageThread: "Thread",
+		usageRead: "Tokens read",
+		usageWritten: "Tokens written",
+		usageCost: "Cost",
+		usageOthers: "Archived, deleted and others",
+		usageAll: "Together",
+		usageSomething: "A thread",
+		usageAbout:
+			"Counted at the end of each run, at the models' list prices: what a subscription or your provider bills may differ.",
 		files: "Files",
 		filesNone: "Name files and folders here that the threads should know of.",
 		fileAdd: "Add files",
@@ -684,6 +694,16 @@ export const messages = coordinatorPlugin.messages({
 		modelThreads: "Modell neuer Threads",
 		modelThreadsUse:
 			"Womit Threads beginnen, wenn ihre Aufgabe kein anderes nennt; ein kleineres kostet weniger. Ohne Modell nehmen sie das des Koordinators.",
+		usage: "Verbrauch",
+		usageThread: "Thread",
+		usageRead: "Tokens gelesen",
+		usageWritten: "Tokens geschrieben",
+		usageCost: "Kosten",
+		usageOthers: "Archivierte, gelöschte und andere",
+		usageAll: "Zusammen",
+		usageSomething: "Ein Thread",
+		usageAbout:
+			"Gezählt am Ende jedes Laufs, zu den Listenpreisen der Modelle: Was ein Abo oder dein Anbieter berechnet, kann abweichen.",
 		files: "Dateien",
 		filesNone: "Nenne hier Dateien und Ordner, die die Threads kennen sollen.",
 		fileAdd: "Dateien hinzufügen",

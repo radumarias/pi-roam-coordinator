@@ -79,7 +79,7 @@ export function Overview({
 	return (
 		<div className={styles.groups} data-coordinator-overview="">
 			{goesOnAt === NO_TIME ? null : (
-				<p className={styles.pause} data-coordinator-own-goes-on="">
+				<p className={styles.goesOn} data-coordinator-own-goes-on="">
 					{t("ownGoesOnAt", goesOnAt)}
 				</p>
 			)}

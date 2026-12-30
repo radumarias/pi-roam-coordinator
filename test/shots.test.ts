@@ -884,8 +884,12 @@ describe("the app", () => {
 		await b.click("[data-coordinator-file-add]");
 		await b.wait(shown("[data-coordinator-file-adds]"));
 		await b.evaluate(
-			`(() => { const at = document.querySelector("[data-coordinator-file-upload]"); const picked = new DataTransfer(); picked.items.add(new File(["Blue ones."], "Our cups.txt")); at.files = picked.files; at.dispatchEvent(new Event("change", { bubbles: true })); })()`,
+			`(() => { const at = document.querySelector("[data-coordinator-file-upload]"); const picked = new DataTransfer(); picked.items.add(new File(["Blue ones."], "Our cups.txt")); picked.items.add(new File(["?"], "no\\\\name")); at.files = picked.files; at.dispatchEvent(new Event("change", { bubbles: true })); })()`,
 		);
+		// One that can't go there is named, and keeps none of the others.
+		await b.wait(`document.body.textContent.includes("no\\\\name:")`);
+		await shot(b, "95-file-failed");
+		await b.back();
 		await b.wait(shown(`[data-coordinator-file="Our cups.txt"]`));
 		await b.settled("[data-coordinator-context]");
 		await shot(b, "92-files");
@@ -918,7 +922,11 @@ describe("the app", () => {
 		await b.click("[data-coordinator-file-drop]");
 		await b.wait(`document.querySelector("[data-coordinator-file='api']") === null`);
 		assert.deepEqual(await readdir(join(folder, "api")), ["cups.json"]);
+		// Where the threads' folder is gone, one still gets to all others.
 		await rm(folder, { recursive: true, force: true });
+		await b.click("[data-coordinator-file-add]");
+		await b.click(`[data-coordinator-file-adds="folder"]`);
+		await b.wait(shown("[data-files-use]"));
 	});
 
 	it("shows a Viewer how things stand, and nothing they can't do", BROWSER, async () => {

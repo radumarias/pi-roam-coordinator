@@ -61,6 +61,8 @@ threads.
   told where they are and read what bears on their task. Nothing is copied but what you upload: a file taken off the
   list stays where it is. Whoever may read the workspace sees the names and paths, but opens a file only where Roam lets
   them. There are at most 50; add the folder instead of all that is in it.
+  Uploads are kept with the coordinator's own session: were that deleted for good, those who may not use the computer
+  could no longer open them.
 - **Reports:** when a thread's run ends, the coordinator reads its answer and checks it against what was asked. The chat
   shows a line with links to the thread and to what it made. A thread that only answered you in itself reports nothing,
   but the next report says what people wrote and answered there.

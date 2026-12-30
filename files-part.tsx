@@ -19,6 +19,7 @@ import {
 	SheetFrame,
 	UploadFileIcon,
 	useAction,
+	useErrorText,
 	useHeld,
 	useLinks,
 	useMessages,
@@ -27,7 +28,7 @@ import {
 import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
 import { FilePicker, FolderPicker } from "@earendil-works/pi-roam/v1/web/files";
 import { useConversationLocation, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import styles from "./app.module.css";
 import { type CoordinatorKind, FILE_LONGEST, FILES_MAX, type ProjectFile } from "./contract.ts";
 import { useCloseWhileShown } from "./kept.ts";
@@ -160,30 +161,84 @@ function AddFiles({
 	readonly close: () => void;
 }) {
 	const { t } = useMessages(messages);
+	const { t: filesText } = useMessages(filesMessages);
+	const errorText = useErrorText();
 	const done = useCloseWhileShown(close);
 	const action = useAction(configure);
-	const { machine, machines, choose, folder } = useWhere(workspace, session);
-	const [picks, setPicks] = useState<"file" | "folder">();
+	const { machine, machines, choose, folder, isKnown } = useWhere(workspace, session);
+	const hold = useHeld(Files, machine === undefined ? undefined : { workspace: session, machine }, []);
+	const files = hold.kind === "ready" ? hold.held.plain : undefined;
+	const [picker, setPicker] = useState<{ readonly kind: ProjectFile["kind"]; readonly start?: string }>();
+	const [isSending, setSending] = useState(false);
+	const input = useRef<HTMLInputElement>(null);
+	// Who goes Back meanwhile wants no more of it: what arrived is on the list.
+	const left = useRef(new AbortController());
+	useEffect(() => {
+		const here = new AbortController();
+		left.current = here;
+		return () => here.abort();
+	}, []);
+	const isOff = machine === undefined || files === undefined || action.pending;
+	const pick = async (kind: ProjectFile["kind"]) => {
+		// A picker shown a folder that is gone goes nowhere else.
+		const there = await action.run(async (ctx) => {
+			if (folder === undefined) return undefined;
+			return (await files?.info({ path: folder }, ctx).catch(() => undefined))?.path;
+		});
+		if (there.kind !== "busy")
+			setPicker({ kind, ...(there.kind === "done" && there.value ? { start: there.value } : {}) });
+	};
 	const add = async (path: string) => {
-		setPicks(undefined);
+		setPicker(undefined);
 		if (machine === undefined) return;
 		const added = await action.run((ctx) => configure.addFile({ machine, path }, ctx));
 		if (added.kind === "done") done();
 	};
-	if (picks !== undefined && machine !== undefined) {
-		const Picker = picks === "file" ? FilePicker : FolderPicker;
+	/** Sends `file` to the coordinator's uploads on `machine` and adds it. */
+	const send = async (file: File, ctx: Context) => {
+		if (machine === undefined || files === undefined) return;
+		const { url, path } = await files.attach({ name: file.name }, ctx);
+		const answer = await fetch(url, { method: "PUT", body: file, signal: left.current.signal }).catch(
+			() => undefined,
+		);
+		if (answer?.ok !== true) throw new Error(filesText("uploadFailed"));
+		await configure.addFile({ machine, path, name: file.name }, ctx);
+	};
+	const upload = async (picked: readonly File[]) => {
+		if (picked.length === 0) return;
+		setSending(true);
+		const sent = await action.run(async (ctx) => {
+			// Nothing is sent that there is no room for.
+			if (picked.length > room) throw new Error(t("filesFull", FILES_MAX));
+			const failed: string[] = [];
+			for (const file of picked)
+				try {
+					left.current.signal.throwIfAborted();
+					await send(file, ctx);
+				} catch (error) {
+					failed.push(`${file.name}: ${errorText(error)}`);
+				}
+			// The others are on the list, and needn't be picked again.
+			if (failed.length > 0) throw new Error(t("fileNotAdded", failed.join("\n")));
+		});
+		setSending(false);
+		if (sent.kind === "done") done();
+	};
+	if (picker !== undefined && machine !== undefined) {
+		const { kind, ...start } = picker;
+		const Picker = kind === "file" ? FilePicker : FolderPicker;
 		return (
 			<Picker
 				machine={machine}
-				onClose={() => setPicks(undefined)}
+				onClose={() => setPicker(undefined)}
 				onPick={(path) => void add(path)}
 				workspace={session}
-				{...(folder === undefined ? {} : { start: folder })}
+				{...start}
 			/>
 		);
 	}
 	return (
-		<SheetFrame onClose={close} title={t("fileAdd")}>
+		<SheetFrame onClose={isSending ? () => {} : close} title={t("fileAdd")}>
 			<Stack align="stretch" gap="medium">
 				<Text>{t("fileAddUse")}</Text>
 				<RowList>
@@ -193,43 +248,57 @@ function AddFiles({
 							label={t("fileMachine")}
 							onPick={choose}
 							options={machines.map(({ machine, name }) => ({ value: machine, label: name }))}
+							pending={action.pending}
 							presentation="dropdown"
 							value={machine}
 						/>
 					)}
 					<ActionRow
 						data={{ "data-coordinator-file-adds": "file" }}
-						disabled={machine === undefined || action.pending}
+						disabled={isOff}
 						Icon={DescriptionIcon}
 						label={t("filePick")}
-						onChoose={() => setPicks("file")}
+						onChoose={() => pick("file")}
 					/>
 					<ActionRow
 						data={{ "data-coordinator-file-adds": "folder" }}
-						disabled={machine === undefined || action.pending}
+						disabled={isOff}
 						Icon={FolderIcon}
 						label={t("fileFolder")}
-						onChoose={() => setPicks("folder")}
+						onChoose={() => pick("folder")}
 					/>
-					{machine === undefined ? null : (
-						<Upload
-							configure={configure}
-							done={done}
-							key={machine}
-							machine={machine}
-							room={room}
-							session={session}
-						/>
-					)}
+					<ActionRow
+						data={{ "data-coordinator-file-adds": "upload" }}
+						disabled={isOff}
+						Icon={UploadFileIcon}
+						label={t(isSending ? "fileUploading" : "fileUpload")}
+						onChoose={() => input.current?.click()}
+					/>
 				</RowList>
-				<ErrorLine text={action.error} />
+				<input
+					data-coordinator-file-upload=""
+					hidden
+					multiple
+					onChange={(event) => {
+						const picked = [...(event.currentTarget.files ?? [])];
+						// The same again is news, too.
+						event.currentTarget.value = "";
+						void upload(picked);
+					}}
+					ref={input}
+					type="file"
+				/>
+				{machines.length === 0 && isKnown ? <Text>{t("noMachine")}</Text> : null}
+				<div className={styles.noteText}>
+					<ErrorLine text={action.error} />
+				</div>
 			</Stack>
 		</SheetFrame>
 	);
 }
 
 /**
- * The computers the reader may reach files on, the one chosen (first where threads work: the folder set for them, else
+ * The computers the reader may reach files on and agents work on, the one chosen (first where threads work: the folder set for them, else
  * where the coordinator itself does), and that folder there.
  */
 function useWhere(workspace: WorkspaceId, session: SessionId) {
@@ -237,74 +306,14 @@ function useWhere(workspace: WorkspaceId, session: SessionId) {
 	const nearest = useNearestDefaults(workspace);
 	const own = useConversationLocation(session, undefined);
 	const [chosen, choose] = useState<MachineId>();
-	const machines = hold.kind === "ready" ? hold.rows.filter(({ access }) => access !== "none") : [];
+	const machines =
+		hold.kind === "ready" ? hold.rows.filter(({ access, agentsWork }) => access !== "none" && agentsWork) : [];
 	const set = nearest.kind === "ready" ? nearest.defaults?.location : undefined;
 	const at = set?.kind === "folder" ? set.location : own.kind === "ready" ? own.chosen : null;
 	const has = (one: MachineId | undefined) => machines.find(({ machine }) => machine === one)?.machine;
 	const machine = has(chosen) ?? has(at?.machine) ?? machines[0]?.machine;
 	const folder = at?.machine === machine ? at?.folder : undefined;
-	return { machine, machines, choose, folder };
-}
-
-/** Sends files from the device the page is open on to `machine`, into the coordinator's uploads there, and adds them. */
-function Upload({
-	configure,
-	session,
-	machine,
-	room,
-	done,
-}: {
-	readonly configure: Configure;
-	readonly session: SessionId;
-	readonly machine: MachineId;
-	/** How many more there may be. */
-	readonly room: number;
-	readonly done: () => void;
-}) {
-	const { t } = useMessages(messages);
-	const { t: failed } = useMessages(filesMessages);
-	const input = useRef<HTMLInputElement>(null);
-	const hold = useHeld(Files, { workspace: session, machine }, []);
-	const files = hold.kind === "ready" ? hold.held.plain : undefined;
-	const action = useAction(configure);
-	const send = async (picked: readonly File[], ctx: Context) => {
-		// Nothing is sent that there is no room for.
-		if (picked.length > room) throw new Error(t("filesFull", FILES_MAX));
-		for (const file of picked) {
-			const { url, path } = await files!.attach({ name: file.name }, ctx);
-			const answer = await fetch(url, { method: "PUT", body: file }).catch(() => undefined);
-			if (answer?.ok !== true) throw new Error(failed("uploadFailed"));
-			await configure.addFile({ machine, path, name: file.name }, ctx);
-		}
-	};
-	const upload = async (picked: readonly File[]) => {
-		if (picked.length > 0 && (await action.run((ctx) => send(picked, ctx))).kind === "done") done();
-	};
-	return (
-		<>
-			<ActionRow
-				data={{ "data-coordinator-file-adds": "upload" }}
-				disabled={files === undefined || action.pending}
-				Icon={UploadFileIcon}
-				label={t(action.pending ? "fileUploading" : "fileUpload")}
-				onChoose={() => input.current?.click()}
-			/>
-			<input
-				data-coordinator-file-upload=""
-				hidden
-				multiple
-				onChange={(event) => {
-					const picked = [...(event.currentTarget.files ?? [])];
-					// The same again is news, too.
-					event.currentTarget.value = "";
-					void upload(picked);
-				}}
-				ref={input}
-				type="file"
-			/>
-			<ErrorLine text={action.error} />
-		</>
-	);
+	return { machine, machines, choose, folder, isKnown: hold.kind === "ready" };
 }
 
 /** What `file` is for, and taking it off the list. */

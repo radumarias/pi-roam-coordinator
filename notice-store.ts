@@ -95,6 +95,8 @@ export const NoticeStore = coordinatorPlugin.local("notices", {
 		waits: queries(obj({ id: str(), due: EpochMs }), { all: obj({}) }),
 		/** What of a Coordinator's waits to be sent at `at`, the oldest first. */
 		waiting: method(obj({ ...Of, at: EpochMs }), arr(Waiting)),
+		/** Has no failure of `session` be sent that still waits to be: it went on. Not that it left a pull request as it is. */
+		mended: method(obj({ ...Of, session: SessionId }), nul()),
 		/** Has nothing more be sent of `ids`. */
 		dropped: method(obj({ ...Of, ids: arr(str()) }), nul()),
 		/** The same once address `tried` had them; `trouble`: what it refused them for. Nothing where that is no longer it. */
@@ -264,6 +266,23 @@ export function serveNoticeStore(host: FacetHost<PiRoamPrincipal>): void {
 				const { items } = await notices.page(due, AT_ONCE, ctx);
 				return items.map((row) => ({ ...factsOf(row), requests: [...row.requests], tries: row.tries }));
 			},
+			mended: ({ coordinator, session }, ctx) =>
+				self.tx(async (tx) => {
+					const fails: AlertEvent = "fails";
+					tx.updateWhere(
+						notices,
+						(row) =>
+							and(
+								eq(row.session, session),
+								eq(row.coordinator, coordinator),
+								eq(row.event, fails),
+								eq(row.url, ""),
+								gt(row.due, NO_TIME),
+							),
+						{ due: NO_TIME },
+					);
+					return null;
+				}, ctx),
 			dropped: ({ coordinator, ids }, ctx) => self.tx((tx) => done(tx, coordinator, ids), ctx),
 			sent: ({ coordinator, ids, tried, trouble }, ctx) =>
 				self.tx(

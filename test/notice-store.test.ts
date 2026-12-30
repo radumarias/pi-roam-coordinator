@@ -137,6 +137,21 @@ it("sends to a new address what the old one was still being tried for", async ()
 	assert.deepEqual([now.trouble, now.isAnywhere], ["", true]);
 });
 
+it("sends no failure that was got over, but all else of that session", async () => {
+	const at = await store();
+	await at.set({ coordinator: c1, ...NTFY }, context);
+	const of = async (id: string, more: object) => at.add({ ...notice, id, requests: [], ...more }, context);
+	await of("failed", { event: "fails" });
+	await of("stuck", { event: "fails", url: "https://github.com/ann/tea/pull/1" });
+	await of("other", { event: "fails", session: ids.session("t2") });
+	await of("asks", {});
+	await at.mended({ coordinator: c1, session: notice.session }, context);
+	assert.deepEqual(
+		(await waiting()).map(([id]) => id),
+		["stuck", "other", "asks"],
+	);
+});
+
 it("knows of each commit of a pull request whether people were told, for as long as its thread is there", async () => {
 	const at = await store();
 	const url = "https://github.com/ann/tea/pull/1";

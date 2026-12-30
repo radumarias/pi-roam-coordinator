@@ -20,7 +20,7 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineHost, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import type { Bell } from "./bell.ts";
-import { type CoordinatorId, isOver, isReady } from "./contract.ts";
+import { isOver, isReady } from "./contract.ts";
 import { followsSet, followUp, type Open } from "./following.ts";
 import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs } from "./git.ts";
 import { askFor, type Found, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
@@ -384,18 +384,22 @@ async function keptOf(
 	const pull = one === undefined ? null : factsOf(one.pull);
 	const isMerged = await known.pulls.answered({ id, asked: planned, pull, head, remote, next }, root);
 	// After that: of what is kept as over nobody is told.
-	if (one !== undefined) await tellReady(known.coordinator, one.pull, asked, root);
+	if (one !== undefined) await tellReady(known, one.pull, asked, root);
 	return one === undefined ? [] : [{ ...asked, of: one, next, isMerged }];
 }
 
 /** Has people be told that a pull request is ready for review, once per commit and not while its thread is at work. */
-async function tellReady(coordinator: CoordinatorId, pull: Found, { row, thread }: Asked, root: Root): Promise<void> {
+async function tellReady(known: Known, pull: Found, { row, thread }: Asked, root: Root): Promise<void> {
 	const { url, number, title, state, commit } = pull;
-	if (!isReady(state) || !pull.isKnown || !thread.here || thread.resolved || thread.busy) return;
-	const { session } = row;
+	const { coordinator } = known;
+	if (!isReady(state) || !pull.isKnown || !thread.here) return;
+	const session = row.session as SessionId;
 	const notices = await root.get(NoticeStore, {});
 	const seen = { at: epochNow(), changedAt: epochOf(Date.parse(pull.updatedAt)) };
 	if (!(await notices.ready({ coordinator, session, url, commit, ...seen }, root))) return;
+	// As it is now: GitHub may have taken a while.
+	const { working, rows } = await standing(known, await ownOf(known, root), root);
+	if (working.has(session) || rows.get(session)?.resolved === true) return;
 	const news = { event: "review", session, key: `${url}:${commit}`, text: `#${number} ${title}`, url } as const;
 	if (await notify(coordinator, news, root)) await notices.toldReady({ coordinator, url, commit }, root);
 }

@@ -219,6 +219,16 @@ it("tells of a thread that failed, of the coordinator's own question, and of one
 	assert.deepEqual([failed!.event, failed!.session, failed!.text], ["fails", thread, "No answer from the model."]);
 });
 
+it("tells of one that is done with what a person asked of it themselves", async () => {
+	const model = await modelAnswering(world, ["Hi there."]);
+	const tea = await coordinatorAnswering(world, ["Hi."]);
+	await set(tea, { events: ["done"] });
+	const thread = await newSession(world, tea.place, "Mine", { model });
+	await say(world, thread, "Hello");
+	const [done] = await noticesOf(tea, ({ length }) => length === 1, "it done");
+	assert.deepEqual([done!.event, done!.session, done!.text], ["done", thread, "Hi there."]);
+});
+
 describe("where alerts go", () => {
 	it("is set by people who may, and never shown whole", async () => {
 		const tea = await coordinatorAnswering(world, ["Hi."]);

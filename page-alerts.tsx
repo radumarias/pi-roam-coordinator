@@ -8,6 +8,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { CoordinatorKind, type Notice } from "./contract.ts";
 import { useCoordinators, useOwnCoordinator } from "./coordinators.ts";
 import { hearing } from "./heard.ts";
+import { isLookedAt, useLookedAt } from "./looked.ts";
 import { messages } from "./messages.ts";
 import { AlertsHere } from "./slots.ts";
 
@@ -22,6 +23,7 @@ export function PageAlerts() {
 /** Those of all the reader's coordinators. */
 function Everywhere() {
 	const all = useCoordinators(false);
+	useLookedAt();
 	if (all.kind !== "ready") return null;
 	return all.rows.map(({ workspace, name }) => <Project key={workspace} name={name} workspace={workspace} />);
 }
@@ -34,9 +36,9 @@ function Project({ workspace, name }: { readonly workspace: WorkspaceId; readonl
 	const { t } = useMessages(messages);
 	const links = useLinks();
 	const newest = useRef<EpochMs>(undefined);
-	const show = ({ id, event, session, name: thread, text, url }: Notice) => {
-		if (!document.hidden && document.hasFocus()) return;
+	const show = async ({ id, event, session, name: thread, text, url }: Notice) => {
 		try {
+			if (await isLookedAt()) return;
 			// Another tab's of the same takes its place.
 			const told = new Notification(`${name}: ${t("alertSays", event, thread, url !== "")}`, {
 				body: text,
@@ -55,7 +57,7 @@ function Project({ workspace, name }: { readonly workspace: WorkspaceId; readonl
 	const look = useEffectEvent((now: readonly Notice[]) => {
 		const heard = hearing(newest.current, now);
 		newest.current = heard.newest;
-		for (const one of heard.news) show(one);
+		for (const one of heard.news) void show(one);
 	});
 	useEffect(() => {
 		if (notices !== undefined) look(notices);

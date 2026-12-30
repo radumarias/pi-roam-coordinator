@@ -261,15 +261,13 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 				const queue = await root.get(QueueStore, {});
 				const isRun = run.outcome === "answered" && (await queue.isRun({ thread: session, coordinator }, root));
 				const done = isRun && isQuiet && !news.asking && (await onlyReads(known, session, root));
-				const isLoud = !isQuiet && !news.asking && news.reports.some((one) => one.run === run.run);
 				// First, as it is once each: what is recorded is not looked at again.
-				if (news.reports.some(({ outcome }) => outcome === "missed"))
-					await notifyMissed(coordinator, session, run.before, root);
-				await notifyRun(coordinator, session, run, isLoud, root);
+				const isMissed = news.reports.some(({ outcome }) => outcome === "missed");
+				await notifyRun(coordinator, session, run, { isMissed, isDone: !isQuiet && !news.asking }, root);
 				await store.record({ coordinator, session, ...news, ...(done ? { resolved: true } : {}) }, root);
 				if (isRun) await queue.endRun({ thread: session }, root);
 			});
-		} else await notifyRun(known.coordinator, session, run, false, root);
+		} else await notifyRun(known.coordinator, session, run, { isMissed: false, isDone: false }, root);
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
 		const goes = async (own: Ctx<PiRoamPrincipal>) =>
 			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own, session);

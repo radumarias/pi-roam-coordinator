@@ -57,6 +57,7 @@ import {
 	moving,
 	newSession,
 	notesOf,
+	noticesFor,
 	pluginCopy,
 	questionsFor,
 	saidIn,
@@ -420,7 +421,10 @@ describe("the app", () => {
 			const ask = script(
 				`return await tools.pi__things__workspace__ask({ question: 'Oak?', choices: ['Yes', 'No'] });`,
 			);
-			const model = await modelAnswering(world, [ask, "I asked."]);
+			const start = async (title: string) => {
+				const model = await modelAnswering(world, [ask, "I asked."]);
+				await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title, brief: "Ask", model }, ctx));
+			};
 			const tea = await coordinatorAnswering(world, ["Hi."]);
 			const b = page.browser;
 			const alerts = (test: (now: AlertsShown) => boolean, what: string) => alertsFor(world, tea, test, what);
@@ -453,7 +457,7 @@ describe("the app", () => {
 			);
 			await b.settled("[data-coordinator-settings-screen]");
 			await shot(b, "72-alerts");
-			await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title: "Green", brief: "Ask", model }, ctx));
+			await start("Green");
 			await b.wait("window.told.length === 2");
 			const [tried, told] = await b.evaluate<readonly { title: string; body: string }[]>("window.told");
 			// Switched on, it shows that it can.
@@ -466,6 +470,18 @@ describe("the app", () => {
 				"Green",
 			);
 			await b.wait(`location.pathname.includes("${thread}")`);
+
+			// Another tab is looked at: what is on the screen there is no alert here.
+			await b.evaluate(
+				`new Promise((held) => { void navigator.locks.request("radumarias.coordinator.looked-at", { mode: "shared" }, () => new Promise((free) => { window.free = free; held(); })); })`,
+			);
+			await start("Black");
+			await noticesFor(world, world.owner, tea, ({ length }) => length === 2, "the second");
+			// Time for the page to hear of it, too.
+			await b.evaluate("new Promise((done) => setTimeout(done, 1000)).then(window.free)");
+			await start("White");
+			await b.wait("window.told.length === 3");
+			assert.equal(await b.evaluate("window.told[2].title"), "Tea: White asks you something");
 		} finally {
 			service.close();
 		}

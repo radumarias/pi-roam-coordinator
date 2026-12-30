@@ -1,7 +1,14 @@
 // Has people be told of something (`notify`): it is kept (`notice-store.ts`) for the page and for the loop that sends it
 // on (`notices.ts`), once each and only where people want to hear of its kind.
 
-import { type Ctx, type EpochMs, epochNow, type PiRoamPrincipal, type SessionId } from "@earendil-works/pi-roam/v1";
+import {
+	type Ctx,
+	type EpochMs,
+	epochNow,
+	type PiRoamPrincipal,
+	reportError,
+	type SessionId,
+} from "@earendil-works/pi-roam/v1";
 import { openOf } from "./asked.ts";
 import type { AlertEvent, CoordinatorId } from "./contract.ts";
 import { NoticeStore } from "./notice-store.ts";
@@ -42,24 +49,33 @@ export async function notify(coordinator: CoordinatorId, news: News, root: Root)
 	return true;
 }
 
+/** What a run is to people beside its outcome: `isMissed`: something before it was; `isDone`: nothing waits for them after it. */
+type Seen = { readonly isMissed: boolean; readonly isDone: boolean };
+
 /**
  * Has people be told of what a run of `session` came to: its questions that wait for them, a failure, or its answer where
- * that is news and nothing waits for them (`isLoud`).
+ * that `isDone`. Never fails: what the coordinator hears of it goes on.
  */
 export async function notifyRun(
 	coordinator: CoordinatorId,
 	session: SessionId,
-	{ run, outcome, text, asks, news }: Run,
-	isLoud: boolean,
+	{ run, outcome, text, asks, news, before }: Run,
+	{ isMissed, isDone }: Seen,
 	root: Root,
 ): Promise<void> {
-	const open = await openOf(asks, root);
-	const requests = open.map(({ request }) => request);
-	const told = (event: AlertEvent, text: string) =>
-		notify(coordinator, { event, session, key: `${session}:${run}`, text, requests }, root);
-	if (open.length > 0) await told("asks", open.map((one) => one.text).join("\n"));
-	else if (outcome === "failed" && news) await told("fails", text);
-	else if (outcome === "answered" && isLoud) await told("done", text);
+	try {
+		if (outcome === "answered") await (await root.get(NoticeStore, {})).mended({ coordinator, session }, root);
+		if (isMissed) await notifyMissed(coordinator, session, before, root);
+		const open = await openOf(asks, root);
+		const requests = open.map(({ request }) => request);
+		const told = (event: AlertEvent, text: string) =>
+			notify(coordinator, { event, session, key: `${session}:${run}`, text, requests }, root);
+		if (open.length > 0) await told("asks", open.map((one) => one.text).join("\n"));
+		else if (outcome === "failed" && news) await told("fails", text);
+		else if (outcome === "answered" && news && isDone) await told("done", text);
+	} catch (error) {
+		reportError("coordinator: telling people of a run", error, root);
+	}
 }
 
 /** Has people be told that `session` did something nobody heard of, last at `at`. */

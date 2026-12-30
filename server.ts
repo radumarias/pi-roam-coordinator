@@ -406,7 +406,7 @@ export default defineFacet((host, self) => {
 				start: (args, ctx) => start(acting, args, ctx),
 				tell: (args, ctx) => tell(acting, args, ctx),
 				stop: ({ thread }, ctx) => stop(acting, thread, ctx),
-				look: (_args, ctx) => look(acting, ctx),
+				look: ({ all }, ctx) => look(acting, all === true, ctx),
 				answers: (args, ctx) => answers(acting, args, ctx),
 				messages: ({ thread, ...from }, ctx) =>
 					read(acting, thread, (messages, root) => messages.since(from, root), ctx),

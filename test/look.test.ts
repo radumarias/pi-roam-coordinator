@@ -19,14 +19,17 @@ const look = (at: number, resolved: boolean, state: ThreadLook["state"] = "idle"
 const times = (looks: readonly ThreadLook[]) => looks.map(({ lastActivityAt }) => lastActivityAt);
 
 it("shows few threads whole, the last active first", () => {
-	const { threads, more } = lately([look(1, true), look(3, false), look(2, true)]);
+	const { threads, more } = lately([look(1, true), look(3, false), look(2, true)], false);
 	assert.deepEqual([times(threads), more], [[3, 2, 1], undefined]);
 });
 
 it("counts the older ones that are done with, and leaves out none that is open or at work", () => {
 	const done = Array.from({ length: RESOLVED_SHOWN + 5 }, (_none, at) => look(100 + at, true));
-	const { threads, more } = lately([look(1, false), look(2, true, "working"), ...done]);
+	const looks = [look(1, false), look(2, true, "working"), ...done];
+	const { threads, more } = lately(looks, false);
 	assert.equal(more, 5);
 	assert.equal(threads.length, RESOLVED_SHOWN + 2);
 	assert.deepEqual(times(threads).slice(-3), [105, 2, 1]);
+	const all = lately(looks, true);
+	assert.deepEqual([all.threads.length, all.more], [looks.length, undefined]);
 });

@@ -8,6 +8,7 @@ import { BACKGROUND_CONTEXT as context, epochOf, NO_TIME, sleep, until, withTick
 import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import type { QueuedWork, Schedule, SetSchedule, When } from "../contract.ts";
 import { QueueStore } from "../queue-store.ts";
+import { testRepo } from "./repo.ts";
 import {
 	coordinating,
 	coordinatingAs,
@@ -260,6 +261,21 @@ describe("a schedule", () => {
 		await pauseAll(world, tea, false);
 		const [note] = await notesOf(world, world.owner, tea, ([one]) => one?.line === "Fresh.", "its answer");
 		assert.equal(note!.resolved, true);
+	});
+
+	it("begins no thread beside one whose folder couldn't be made", async () => {
+		const model = await modelAnswering(world, ["Written."]);
+		const { root } = await testRepo(world.t.home);
+		const tea = await coordinatorAnswering(world, ["Broken."], { folder: root });
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "configure")!.setWork({ base: "release" }, ctx),
+		);
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, when: DAILY });
+		await isDue(tea, id);
+		await saidIn(world, tea.session, (text) => text.includes("Broken."), "the failure");
+		await isDue(tea, id);
+		assert.deepEqual(await queueOf(world, world.owner, tea, () => true, "it"), []);
+		assert.equal((await threadsOf(tea)).length, 1);
 	});
 
 	it("goes away after its one time, and rests while it is off", async () => {

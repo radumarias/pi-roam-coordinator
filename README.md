@@ -168,7 +168,8 @@ each time a new thread starts with that task, and its report comes to the coordi
   computer Pi runs on when the coordinator does, unless you name another.
 - **Pi has to run then.** What a schedule missed while Pi was off happens once, at its next start, however many times that was.
 - A run waits in the queue like other work: for room, and while all work is paused.
-- Runs don't pile up: while the last one still waits, works or asks you something, the next is left out.
+- Runs don't pile up: while the last one still waits, works, asks you something or couldn't begin its
+  work, the next is left out.
 - A run of a schedule that **Only reads** is resolved by itself where it says it found nothing new. Others stay in the
   list until someone resolves them: they may have changed something.
 - While the coordinator's chat is archived nothing starts; what was missed happens once when it is back.

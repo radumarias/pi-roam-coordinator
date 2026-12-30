@@ -391,6 +391,9 @@ export type MemoryNote = Static<typeof MemoryNote>;
 /** Where queued work goes: before all others, or out. */
 export const Arrange = { id: str(), to: oneOf("first", "out") };
 
+/** What to look at: `all` with the older resolved threads, too. */
+export const Looking = obj({ all: opt(bool()) });
+
 /**
  * The threads as the coordinator's agent looks at them: how many may work at once, how many do, each, and what waits
  * for room.
@@ -506,7 +509,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		/** Stops what a thread does now. */
 		stop: method(obj({ thread: SessionId }), obj({ stopped: bool() })),
 		/** The threads as they stand. */
-		look: method(obj({}), Threads),
+		look: method(Looking, Threads),
 		/** A thread's newest answers. */
 		answers: method(obj({ thread: SessionId, entries: opt(int({ min: 1, max: 100 })) }), ControlAnswer),
 		/** What was said in a thread after an entry, by whom. */

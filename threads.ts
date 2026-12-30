@@ -436,17 +436,23 @@ export function read<T>(
 /** The most resolved threads the coordinator's agent is shown at once: schedules leave one after another. */
 export const RESOLVED_SHOWN = 30;
 
-/** `looks`, the last active first, without the resolved ones that rest but the newest, and how many `more` those are. */
-export function lately(looks: readonly ThreadLook[]): { readonly threads: ThreadLook[]; readonly more?: number } {
+/**
+ * `looks`, the last active first: `all`, or without the resolved ones that rest but the newest, and how many `more` those
+ * are.
+ */
+export function lately(
+	looks: readonly ThreadLook[],
+	all: boolean,
+): { readonly threads: ThreadLook[]; readonly more?: number } {
 	let done = 0;
 	const isShown = ({ resolved, state }: ThreadLook) =>
-		!resolved || state === "working" || state === "preparing" || ++done <= RESOLVED_SHOWN;
+		all || !resolved || state === "working" || state === "preparing" || ++done <= RESOLVED_SHOWN;
 	const threads = looks.toSorted((a, b) => b.lastActivityAt - a.lastActivityAt).filter(isShown);
 	return { threads, ...(threads.length < looks.length ? { more: looks.length - threads.length } : {}) };
 }
 
 /** The threads as they stand (see `lately`). */
-export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<typeof Threads>> {
+export function look(acting: Acting, all: boolean, ctx: Ctx<PiRoamPrincipal>): Promise<Static<typeof Threads>> {
 	return asCoordinator(
 		acting,
 		async (own, root) => {
@@ -484,7 +490,7 @@ export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<
 			const queue = shownQueue(await waiting(acting, found, root), names);
 			const paused = found.isPaused ? { paused: true } : {};
 			const kept = { ...suggested, ...schedules };
-			return { limit: own.limit, working: working.size, ...paused, ...lately(looks), queue, ...kept };
+			return { limit: own.limit, working: working.size, ...paused, ...lately(looks, all), queue, ...kept };
 		},
 		ctx,
 	);

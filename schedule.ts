@@ -38,8 +38,12 @@ export function isZone(zone: string): boolean {
 	}
 }
 
-/** The time zone of this computer. */
-export const ownZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** The time zone of this computer, `UTC` where it names none. */
+export function ownZone(): string {
+	// Not always there, whatever its type says: that of a computer set up in some other way may be missing or unknown.
+	const zone: string | undefined = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	return zone !== undefined && isZone(zone) ? zone : "UTC";
+}
 
 /** What the clocks of `zone` show at `at`, as if it were UTC. */
 function shownAt(at: number, zone: string): number {

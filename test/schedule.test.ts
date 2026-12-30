@@ -101,3 +101,17 @@ it("is shown to people by its zone's clocks, or by their own where their browser
 	const own = Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(next);
 	assert.ok(runTime(next, "Nowhere/Town", true).includes(own));
 });
+
+it("falls back to UTC where the computer names no time zone, or one nobody knows", () => {
+	const { resolvedOptions } = Intl.DateTimeFormat.prototype;
+	const named = (timeZone: string | undefined) => {
+		// Cast: what some computers give, against its type.
+		Intl.DateTimeFormat.prototype.resolvedOptions = () => ({ timeZone }) as Intl.ResolvedDateTimeFormatOptions;
+		return ownZone();
+	};
+	try {
+		assert.deepEqual([undefined, "Etc/Unknown", ZONE].map(named), ["UTC", "UTC", ZONE]);
+	} finally {
+		Intl.DateTimeFormat.prototype.resolvedOptions = resolvedOptions;
+	}
+});

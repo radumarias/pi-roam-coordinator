@@ -68,6 +68,7 @@ export const StoredFolder = obj({
 	saying: int(),
 	texts: arr(str()),
 	sent: int(),
+	begun: bool(),
 	took: str(),
 	at: EpochMs,
 	beside: str(),
@@ -85,6 +86,9 @@ export type StoredFolder = Static<typeof StoredFolder>;
 export function toSay({ texts, saying }: StoredFolder): readonly string[] {
 	return saying === 0 ? texts : texts.slice(0, saying);
 }
+
+/** Whether a thread was at work already: with what the coordinator told it, or with what people did alone (`begun`). */
+export const hasBegun = ({ sent, begun }: Pick<StoredFolder, "sent" | "begun">) => sent > 0 || begun;
 
 /** The one of a thread's folders it works in, which hears for all of them. */
 export const firstOf = (folders: readonly StoredFolder[] = []) => folders.find(({ beside }) => beside === "");
@@ -109,6 +113,7 @@ const FOLDER_CHANGES = {
 	added: opt(bool()),
 	on: opt(str()),
 	news: opt(str()),
+	begun: opt(bool()),
 	due: opt(bool()),
 	saying: opt(int()),
 	coordinator: opt(CoordinatorId),
@@ -205,6 +210,7 @@ const FoldersV2 = evolveTable(FoldersV1, (table) => table.add("took", str({ defa
 /** Version 3: a thread may work in several repositories. */
 const Folders = evolveTable(FoldersV2, (table) =>
 	table
+		.add("begun", bool({ default: false }))
 		.add("beside", str({ default: "" }))
 		.add("repository", str({ default: "" }))
 		.add("called", str({ default: "" })),

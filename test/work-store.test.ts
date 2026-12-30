@@ -40,6 +40,7 @@ const FOLDER: StoredFolder = {
 	saying: 0,
 	texts: [],
 	sent: 0,
+	begun: false,
 	took: "",
 	at: epochOf(1),
 	beside: "",

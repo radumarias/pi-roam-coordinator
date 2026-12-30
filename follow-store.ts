@@ -154,11 +154,19 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 		// Index `by_session`. Cast: ids compared as the text they are.
 		const ofSessions = ({ sessions }: { readonly sessions: readonly string[] }) =>
 			query(Follows).where((row) => inArray(row.session, sessions as SessionId[]));
-		/** The one of thread `session` for which `id` waits. */
-		const waitingAs = async (tx: Tx, session: string, id: string) => {
+		/** Changes the one of thread `session` for which `id` waits, also where it is still as it was (`FollowsThen`). */
+		const answered = async (
+			tx: Tx,
+			{ session, id }: { readonly session: string; readonly id: string },
+			changes: (told: Followed, waited: Followed) => Partial<Omit<StoredFollow, "id" | "session">>,
+		) => {
 			for await (const row of tx.rows(follows, ofSessions({ sessions: [session] })))
-				if (row.waits?.id === id) return row;
-			return undefined;
+				if (row.waits?.id === id) tx.update(follows, { id: row.id }, changes(row.told, row.waits.told));
+			// Cast: an id compared as the text it is.
+			const key = { session: session as SessionId };
+			const old = await tx.get(then, key);
+			if (old?.waits?.id === id) tx.update(then, key, changes(old.told, old.waits.told));
+			return null;
 		};
 		return {
 			follows: self.queries(
@@ -203,26 +211,21 @@ export function serveFollowStore(host: FacetHost<PiRoamPrincipal>): void {
 					return null;
 				}, ctx),
 			given: ({ session, id, at }, ctx) =>
-				self.tx(async (tx) => {
-					const row = await waitingAs(tx, session, id);
-					if (row !== undefined) {
-						const { told } = row.waits!;
-						tx.update(follows, { id: row.id }, { told, waits: null, givenAt: at, doneAt: NO_TIME });
-					}
-					return null;
-				}, ctx),
+				self.tx(
+					(tx) =>
+						answered(tx, { session, id }, (_told, told) => ({ told, waits: null, givenAt: at, doneAt: NO_TIME })),
+					ctx,
+				),
 			left: ({ session, id }, ctx) =>
-				self.tx(async (tx) => {
-					const row = await waitingAs(tx, session, id);
-					if (row === undefined) return null;
-					const { heard, aside } = row.told;
-					tx.update(
-						follows,
-						{ id: row.id },
-						{ told: { ...row.waits!.told, heard, aside }, waits: null, looked: "" },
-					);
-					return null;
-				}, ctx),
+				self.tx(
+					(tx) =>
+						answered(tx, { session, id }, ({ heard, aside }, waited) => ({
+							told: { ...waited, heard, aside },
+							waits: null,
+							looked: "",
+						})),
+					ctx,
+				),
 			begin: ({ coordinator, at }, ctx) =>
 				self.tx(async (tx) => {
 					const kept = await tx.get(settings, { coordinator });

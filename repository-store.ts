@@ -41,12 +41,12 @@ export const RepositoryStore = coordinatorPlugin.local("repositories", {
 	members: {
 		/** A Coordinator's, by when they were added. */
 		repositories: queries(ProjectRepository, { of: Of }),
-		/**
-		 * One, whoever's, also one that was dropped, as threads begun in it go on as they were; added anew since, it is
-		 * that one.
-		 */
+		/** One, whoever's, also one that was dropped: threads begun in it go on as they were. */
 		one: method(obj({ id: str() }), union([ProjectRepository, nul()])),
-		/** Adds one, unless the same folder is there; under a `name` no other has. */
+		/**
+		 * Adds one, unless the same folder is there; under a `name` no other has or had. One dropped before is that one
+		 * again, with nothing set.
+		 */
 		add: method(obj({ coordinator: CoordinatorId, machine, folder, name }), Added),
 		/** Changes how threads work in one; `false` where it is gone. */
 		change: method(obj({ ...One, base: opt(str()), setup: opt(str()) }), bool()),
@@ -117,6 +117,9 @@ export function serveRepositoryStore(host: FacetHost<PiRoamPrincipal>): void {
 			query(Repositories)
 				.where((row) => and(eq(row.coordinator, coordinator), eq(row.dropped, false)))
 				.orderBy((row) => row.id);
+		/** With those dropped. */
+		const allOf = (coordinator: CoordinatorId) =>
+			query(Repositories).where((row) => eq(row.coordinator, coordinator));
 		type Row = ProjectRepository & { readonly coordinator: CoordinatorId; readonly dropped: boolean };
 		const shown = ({ coordinator: _, dropped: _dropped, ...row }: Row) => row;
 		/** Changes one that is in the list of `coordinator`; whether it is. */
@@ -130,23 +133,22 @@ export function serveRepositoryStore(host: FacetHost<PiRoamPrincipal>): void {
 			repositories: self.queries(repositories, { map: shown }, { of }),
 			one: async (key, ctx) => {
 				const row = await repositories.get(key, ctx);
-				if (row === undefined) return null;
-				const { coordinator, machine, folder } = row;
-				const anew = row.dropped
-					? (await repositories.page(of({ coordinator }), REPOSITORIES_MAX, ctx)).items.find(
-							(one) => one.machine === machine && one.folder === folder,
-						)
-					: undefined;
-				return shown(anew ?? row);
+				return row === undefined ? null : shown(row);
 			},
 			add: ({ coordinator, machine, folder, name }, ctx) =>
 				self.tx(async (tx) => {
-					const { items } = await tx.page(repositories, of({ coordinator }), REPOSITORIES_MAX);
-					if (items.some((row) => row.machine === machine && row.folder === folder)) return "there";
-					if (items.length === REPOSITORIES_MAX) return "full";
-					const free = freeName(inOneLine(name), [OWN_REPOSITORY, ...items.map(({ name }) => name)]);
-					const row = { id: uuidv7(), coordinator, machine, folder, name: free, base: "", setup: "" };
-					tx.put(repositories, { ...row, dropped: false });
+					const all: Row[] = [];
+					for await (const row of tx.rows(repositories, allOf(coordinator))) all.push(row);
+					const same = all.find((row) => row.machine === machine && row.folder === folder);
+					if (same?.dropped === false) return "there";
+					if (all.filter(({ dropped }) => !dropped).length >= REPOSITORIES_MAX) return "full";
+					const unset = { base: "", setup: "", dropped: false };
+					if (same !== undefined) tx.update(repositories, { id: same.id }, unset);
+					else {
+						// Also none that was dropped: work that waits, or comes back, by its name is meant for that one.
+						const free = freeName(inOneLine(name), [OWN_REPOSITORY, ...all.map(({ name }) => name)]);
+						tx.put(repositories, { id: uuidv7(), coordinator, machine, folder, name: free, ...unset });
+					}
 					return "kept";
 				}, ctx),
 			change: ({ coordinator, id, ...changes }, ctx) => self.tx((tx) => changed(tx, coordinator, id, changes), ctx),

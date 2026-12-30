@@ -216,7 +216,7 @@ it("what a thread was told of its pull request before it could have several it i
 		aside: [],
 	};
 	const at = { givenAt: epochOf(1), doneAt: epochOf(2) };
-	const [t1, t2, t3] = [ids.session("t1"), ids.session("t2"), ids.session("t3")];
+	const [t1, t2, t3, t4] = [ids.session("t1"), ids.session("t2"), ids.session("t3"), ids.session("t4")];
 	const facts = { coordinator, url: "u", told, waits: null, looked: "k", isStuck: true, others: 0, ...at };
 	const { host, close } = await storeHost(folder, (host: FacetHost<PiRoamPrincipal>) =>
 		host.serve(Then, (_params, self) => {
@@ -225,6 +225,8 @@ it("what a thread was told of its pull request before it could have several it i
 				put: (_args, ctx) =>
 					self.tx(async (tx) => {
 						for (const session of [t1, t2, t3]) tx.put(follows, { session, ...facts });
+						const waits = { id: "news:1", told: { ...told, tries: 4 }, words: "", at: epochOf(1) };
+						tx.put(follows, { session: t4, ...facts, waits });
 						return null;
 					}, ctx),
 			};
@@ -239,6 +241,10 @@ it("what a thread was told of its pull request before it could have several it i
 	await store.keep({ ...row, others: 2 }, context);
 	assert.equal((await store.of({ id: "f1", session: t1 }, context))?.others, 2);
 	assert.equal(await store.of({ id: "f2", session: t1 }, context), null);
+	// News that was on its way over the update is heard.
+	await store.given({ session: t4, id: "news:1", at: epochOf(4) }, context);
+	const heard = await store.of({ id: "f5", session: t4 }, context);
+	assert.deepEqual([heard?.told.tries, heard?.waits, heard?.givenAt], [4, null, 4]);
 	await store.forget({ session: t2 }, context);
 	assert.equal(await store.of({ id: "f3", session: t2 }, context), null);
 	await store.set({ coordinator, follows: false, at: epochOf(3) }, context);

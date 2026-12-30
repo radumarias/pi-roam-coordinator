@@ -95,7 +95,7 @@ import {
 	slugOf,
 	type ThreadNow,
 } from "./work.ts";
-import { calledIn, firstOf, type StoredFolder, toSay, WorkStore } from "./work-store.ts";
+import { calledIn, firstOf, hasBegun, type StoredFolder, toSay, WorkStore } from "./work-store.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 type Store = Reference<typeof WorkStore>;
@@ -488,6 +488,7 @@ async function plannedIn(
 		saying: 0,
 		texts: [] as string[],
 		sent: 0,
+		begun: false,
 		took: "",
 	} as const;
 	await work.add({ ...row, ...which, ...fresh, folder: real.value, at: epochNow() }, ctx);
@@ -554,7 +555,7 @@ export async function ready(
 		const isOneLost = async () => {
 			// Those beside it are made ready with it. One it was told to go on without is tried again after a while.
 			const isLeft = ({ state, at }: StoredFolder) => state === "failed" && epochNow() < at + AGAIN_MS;
-			const its = row.sent === 0 ? all : all.filter((one) => !isLeft(one));
+			const its = hasBegun(row) ? all.filter((one) => !isLeft(one)) : all;
 			if (!its.every(isThere)) return true;
 			const at = await reached(keep(), row.place, row.machine, ctx);
 			// Deleted by hand, it is made again as one that is gone; that is refused for one with files in it.
@@ -565,6 +566,7 @@ export async function ready(
 			for (const { id, state } of all)
 				if (state === "kept") await work.move({ id, from: state, to: "ready", why: "" }, ctx);
 			for (const { id, news } of all) if (news !== "") await work.change({ id, news: "" }, ctx);
+			if (!hasBegun(row)) await work.change({ id, begun: true }, ctx);
 			return newsIn(all);
 		}
 		if (state === "kept" && !missing) await work.move({ id, from: state, to: "ready", why: "" }, ctx);
@@ -921,8 +923,8 @@ async function besideReady(known: Known & Working, seeing: Seeing, first: Stored
 	const made = all.map(async (row) => {
 		const { id, beside, state, why: before, folder } = row;
 		if (beside !== first.id) return;
-		const isFirst = first.sent === 0;
-		const wasGone = !isFirst && state === "failed";
+		const isBegun = hasBegun(first);
+		const wasGone = isBegun && state === "failed";
 		// Another word takes its place where it is made anew.
 		const news = wasGone ? besideAgainText(calledIn(row), folder) : row.news;
 		if (state !== "preparing") await work.move({ id, from: state, to: "preparing", why: "", news }, ctx);
@@ -934,9 +936,9 @@ async function besideReady(known: Known & Working, seeing: Seeing, first: Stored
 			const why = error instanceof Error ? error.message : String(error);
 			// It is told once of what stays in the way.
 			const news = wasGone && why === before ? row.news : besideNoneText(calledIn(row), why);
-			const told = isFirst ? {} : { news };
+			const told = isBegun ? { news } : {};
 			await work.move({ id, from: "preparing", to: "failed", why, at: epochNow(), ...told }, ctx);
-			if (isFirst) throw new Error(`${calledIn(row)}: ${why}`);
+			if (!isBegun) throw new Error(`${calledIn(row)}: ${why}`);
 		}
 	});
 	for (const one of await Promise.allSettled(made)) if (one.status === "rejected") throw one.reason;

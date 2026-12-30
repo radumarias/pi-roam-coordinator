@@ -207,7 +207,17 @@ function WholeRepository({
 					<Button
 						data-coordinator-repository-save=""
 						onClick={() =>
-							void change((it, ctx) => it.setRepository({ id, base: base.trim(), setup: setup.trim() }, ctx))
+							// Only what was changed here: someone else may have changed the other meanwhile.
+							void change((it, ctx) =>
+								it.setRepository(
+									{
+										id,
+										...(base.trim() === repository.base ? {} : { base: base.trim() }),
+										...(setup.trim() === repository.setup ? {} : { setup: setup.trim() }),
+									},
+									ctx,
+								),
+							)
 						}
 						pending={action.pending}
 					>

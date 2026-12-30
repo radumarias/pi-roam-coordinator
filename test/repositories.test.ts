@@ -243,6 +243,31 @@ describe("a thread that works in several repositories", () => {
 		assert.match(await saidIn(world, thread, (text) => text.includes("Back."), "it back"), /toolResult: black/);
 	});
 
+	it("goes on without one that is gone, too, when nobody but people told it anything", async () => {
+		const model = await modelAnswering(world, [
+			bash("pwd"),
+			bash(`echo green > green.md && ${COMMIT} green`),
+			"Seen.",
+			...[bash("cat green.md"), bash("cat green.md"), "More."],
+		]);
+		const stop = `const { thread } = await ${start(model, ["own", "store"])};
+return await ${TOOLS}stop({ thread });`;
+		const at = await coordinatorAnswering(world, [script(stop), "Stopped."], { folder: tea.root });
+		await add(at, shop.root);
+		await say(world, at.session, "Write both");
+		await saidIn(world, at.session, (text) => text.includes("Stopped."), "the stop");
+		const thread = (await foldersIn(at, "ready"))("tea").session as SessionId;
+		await say(world, thread, "Look");
+		await saidIn(world, thread, (text) => text.includes("Seen."), "its first answer");
+		await archive(at, thread);
+		await allGone();
+		await rename(shop.root, join(world.t.home, "away"));
+		await archive(at, thread, false);
+		await say(world, thread, "Go on");
+		const said = await saidIn(world, thread, (text) => text.includes("More."), "its answer");
+		assert.match(said, /folder in the repository store can't be made[\s\S]*toolResult: green/);
+	});
+
 	it("hears that it has a folder back that was there all the while", async () => {
 		const { at, thread, store } = await bothWorked(
 			[`echo green > green.md && ${COMMIT} green`, `${inStore()} && echo black > black.md`],
@@ -311,7 +336,7 @@ describe("a thread that works in several repositories", () => {
 			withTicks(ref, "configure")!.dropRepository({ id }, ctx),
 		);
 		await add(at, shop.root);
-		const [again] = await listed(at, (all) => all.length === 1 && all[0]!.id !== id);
+		const [again] = await listed(at, (all) => all.length === 1 && all[0]!.setup === "");
 		await coordinating(world, world.owner, at, (ref, ctx) =>
 			withTicks(ref, "configure")!.setRepository(
 				{ id: again!.id, setup: 'cat "$PI_MAIN_FOLDER/tea.md" > ready.txt' },

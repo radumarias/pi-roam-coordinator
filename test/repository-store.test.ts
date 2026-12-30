@@ -87,6 +87,15 @@ it("keeps how threads work in each, and is changed by its own Coordinator alone"
 	);
 	// Added anew, what is set there now is for them, too: else nobody could set theirs right.
 	assert.equal((await store.one({ id }, context))?.setup, "");
+	// Its name is no other's: work that waits or comes back by it isn't to begin in that.
+	await store.drop({ coordinator, id }, context);
+	await store.add({ ...SHOP, folder: "/home/ann/new/shop" }, context);
+	assert.deepEqual(
+		(await all()).map(({ name }) => name),
+		["shop-2"],
+	);
+	await store.add(SHOP, context);
+	assert.deepEqual(new Set((await all()).map(({ name }) => name)), new Set(["shop", "shop-2"]));
 	await store.clear({ coordinator }, context);
 	assert.deepEqual([await all(), await store.one({ id }, context)], [[], null]);
 	await close();

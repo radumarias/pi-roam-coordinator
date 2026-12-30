@@ -24,7 +24,7 @@ import {
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import styles from "./app.module.css";
 import { type CoordinatorKind, MEMORY_LONGEST, type MemoryHead, type MemoryNote } from "./contract.ts";
 import { useMayMakeIn } from "./makes.ts";
@@ -212,14 +212,26 @@ function NoteForm({
 		summary: note?.summary ?? "",
 		text: note?.text ?? "",
 	});
+	const shown = useRef(false);
+	useEffect(() => {
+		shown.current = true;
+		return () => {
+			shown.current = false;
+		};
+	}, []);
+	// An answer that comes when the reader left already closes no sheet they opened since.
+	const done = () => {
+		if (shown.current) close();
+	};
 	const isWhole = Object.values(draft).every((text) => text.trim() !== "");
 	const save = async () => {
 		const version = note === undefined ? {} : { version: note.version };
 		const saved = await action.run((ctx) => configure.remember({ ...draft, ...version }, ctx));
-		if (saved.kind === "done") close();
+		if (saved.kind === "done") done();
 	};
 	const field = (name: keyof typeof draft) => ({
 		"data-coordinator-memory-field": name,
+		disabled: action.pending,
 		maxLength: MEMORY_LONGEST[name],
 		onValueChange: (text: string) => setDraft((before) => ({ ...before, [name]: text })),
 		value: draft[name],
@@ -248,7 +260,7 @@ function NoteForm({
 						data={{ "data-coordinator-memory-forgets": "" }}
 						onConfirm={async (ctx) => {
 							await configure.forget({ name: note.name, version: note.version }, ctx);
-							close();
+							done();
 						}}
 						text={t("memoryForgetText")}
 						title={t("memoryForgetTitle")}

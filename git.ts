@@ -85,8 +85,16 @@ async function commitOf(run: Run, root: string, name: string): Promise<string | 
 	return code === 0 ? out.trim() : undefined;
 }
 
-async function remotesOf(run: Run, root: string): Promise<readonly string[]> {
-	return (await said(run, root, ["remote"])).split("\n").filter((name) => name !== "");
+/**
+ * The remotes there are, or that the settings `where` have: those with an address. `git remote` names others, too, that
+ * someone's own settings only say how to use.
+ */
+async function remotesOf(run: Run, root: string, where: readonly string[] = []): Promise<readonly string[]> {
+	const ran = await answered(run, root, ["config", ...where, "--name-only", "--get-regexp", "^remote\\..*\\.url$"]);
+	// 1: there is none.
+	if (ran.code > 1) throw new Error(`git config: ${wordsOf(ran)}`);
+	const names = ran.out.split("\n").filter((line) => line !== "");
+	return [...new Set(names.map((name) => name.slice("remote.".length, -".url".length)))].toSorted();
 }
 
 /** What `name`, a remote's branch as git names it here, is called there; `""` for one that is only here. */
@@ -259,7 +267,7 @@ export function asGh(host: string, alone: boolean): readonly string[] {
 
 /** Drops the remote `gh` adds to the clone of a fork, for what that was forked from: pull requests would go there. */
 export async function withoutUpstream(run: Run, root: string): Promise<void> {
-	const remotes = await remotesOf(run, root);
+	const remotes = await remotesOf(run, root, ["--local"]);
 	// Git may be set to call the one it cloned from like that.
 	if (remotes.length > 1 && remotes.includes("upstream")) await said(run, root, ["remote", "remove", "upstream"]);
 }

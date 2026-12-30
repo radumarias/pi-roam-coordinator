@@ -200,11 +200,13 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				return null;
 			}, ctx);
 		type Added = { readonly id: string; readonly coordinator: CoordinatorId; readonly thread: string } & Task;
-		/** Puts `added` behind all others. */
-		const atEnd = async (tx: Parameters<Parameters<typeof self.tx>[0]>[0], added: Added) => {
-			const { coordinator } = added;
-			const last = (await tx.page(queue, inOrder({ coordinator }, "desc"), 1)).items[0]?.place ?? 0;
-			tx.put(queue, { ...added, place: last + 1, folder: "", sent: false, why: "", told: false });
+		/** Puts all of `added`, one Coordinator's, behind all others: at once, as a read doesn't see what was just put. */
+		const atEnd = async (tx: Parameters<Parameters<typeof self.tx>[0]>[0], ...added: readonly Added[]) => {
+			const [first] = added;
+			if (first === undefined) return;
+			const after = ((await tx.page(queue, inOrder(first, "desc"), 1)).items[0]?.place ?? 0) + 1;
+			for (const [at, one] of added.entries())
+				tx.put(queue, { ...one, place: after + at, folder: "", sent: false, why: "", told: false });
 		};
 		return {
 			items: self.queries(
@@ -298,10 +300,9 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const { items } = await tx.page(suggested, suggestedBy({ coordinator }), SUGGESTED_MAX);
 					const chosen = items.filter(({ id }) => ids.includes(id));
-					for (const { place: _place, readOnly: _readOnly, ...task } of chosen) {
-						if (to === "start") await atEnd(tx, { ...task, thread: "" });
-						tx.delete(suggested, { id: task.id });
-					}
+					const tasks = chosen.map(({ place: _place, readOnly: _readOnly, ...task }) => ({ ...task, thread: "" }));
+					if (to === "start") await atEnd(tx, ...tasks);
+					for (const { id } of chosen) tx.delete(suggested, { id });
 					return chosen.length > 0;
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>

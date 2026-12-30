@@ -171,12 +171,12 @@ it("keeps what is suggested in its order, and has it wait last once started, or 
 		],
 	);
 	// In their own order; another's, or one that is gone, is left out.
-	assert.equal(await decide("start", "c", "x", "b", "gone"), true);
-	assert.equal(await decide("start", "c", "b"), false);
-	assert.equal(await decide("dismiss", "a"), true);
-	assert.equal(await decide("dismiss", "a"), false);
-	assert.deepEqual([await items(), (await suggested()).map(({ id }) => id)], [["waits", "b", "c"], ["d"]]);
-	assert.equal(await store.text({ id: "c" }, context), "Do c");
+	assert.equal(await decide("start", "a", "x", "b", "gone"), true);
+	assert.equal(await decide("start", "a", "b"), false);
+	assert.equal(await decide("dismiss", "c"), true);
+	assert.equal(await decide("dismiss", "c"), false);
+	assert.deepEqual([await items(), (await suggested()).map(({ id }) => id)], [["waits", "b", "a"], ["d"]]);
+	assert.equal(await store.text({ id: "a" }, context), "Do a");
 	const many = Array.from({ length: SUGGESTED_MAX }, (_one, at) => `many ${at}`);
 	assert.equal(await suggest(COORDINATOR, ...many), false);
 	assert.equal(await suggest(COORDINATOR, ...many.slice(1)), true);

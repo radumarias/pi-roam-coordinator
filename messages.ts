@@ -8,7 +8,7 @@ export const messages = coordinatorPlugin.messages({
 		workspace: "Project coordinator",
 		coordinator: "Coordinator",
 		tickRead: "See the threads",
-		tickMark: "Mark threads resolved and change the queue",
+		tickMark: "Mark threads resolved, change the queue, start what is suggested and let threads change files",
 		tickCoordinate: "Coordinate threads",
 		tickReport: "Report as a thread",
 		tickConfigure: "Change goal and limit",
@@ -201,7 +201,8 @@ export const messages = coordinatorPlugin.messages({
 		workspace: "Projektkoordinator",
 		coordinator: "Koordinator",
 		tickRead: "Threads sehen",
-		tickMark: "Threads als erledigt markieren und die Schlange ändern",
+		tickMark:
+			"Threads als erledigt markieren, die Schlange ändern, Vorgeschlagenes starten und Threads Dateien ändern lassen",
 		tickCoordinate: "Threads koordinieren",
 		tickReport: "Als Thread berichten",
 		tickConfigure: "Ziel und Grenze ändern",

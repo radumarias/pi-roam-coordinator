@@ -23,6 +23,7 @@ import { type CoordinatorId, isOver } from "./contract.ts";
 import { followsSet, followUp, type Open } from "./following.ts";
 import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs } from "./git.ts";
 import { askFor, type Found, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
+import { NoticeStore, SETTLED_MS } from "./notice-store.ts";
 import { notify } from "./notify.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { PullStore, type StoredPull } from "./pull-store.ts";
@@ -385,32 +386,25 @@ async function keptOf(
 	return one === undefined ? [] : [{ ...asked, of: one, next, isMerged }];
 }
 
-/** How long after a pull request was opened or pushed to it isn't called ready yet: its checks may be about to begin. */
-const FRESH_MS = 2 * 60_000;
-
-/** For how long after that it may have been held back. */
-const YOUNG_MS = 60 * 60_000;
-
-/** Has people be told that a pull request is ready for review, once per commit; `row`: how it stood before. */
+/** Has people be told that a pull request is ready for review, once per commit. */
 async function tellReady(coordinator: CoordinatorId, pull: Found, { row, thread }: Asked, root: Root): Promise<void> {
 	const { url, number, title, state, commit } = pull;
 	if ((state !== "open" && state !== "approved") || thread.resolved) return;
-	const age = Math.abs(epochNow() - Date.parse(pull.updatedAt));
-	const isChanged = row.url !== url || row.state !== state;
-	if (age < FRESH_MS || !(isChanged || age < YOUNG_MS)) return;
-	const text = `#${number} ${title}`;
-	const news = { session: row.session, key: `${url}:${commit}`, text, url };
-	await notify(coordinator, { event: "review", ...news }, root);
+	const { session } = row;
+	const at = epochNow();
+	const notices = await root.get(NoticeStore, {});
+	const isSettled = Math.abs(at - Date.parse(pull.updatedAt)) >= SETTLED_MS;
+	if (!(await notices.ready({ coordinator, session, url, commit, at, isSettled }, root))) return;
+	await notify(
+		coordinator,
+		{ event: "review", session, key: `${url}:${commit}`, text: `#${number} ${title}`, url },
+		root,
+	);
+	await notices.toldReady({ coordinator, url, commit }, root);
 }
 
 /** What is kept of a pull request. */
-const factsOf = ({
-	createdAt: _createdAt,
-	updatedAt: _updatedAt,
-	commit: _commit,
-	stands: _stands,
-	...facts
-}: Found): Pull => facts;
+const factsOf = ({ number, url, title, state, failed }: Found): Pull => ({ number, url, title, state, failed });
 
 /** When to ask about a thread's pull request next. */
 function nextOf(atGitHub: boolean, pull: Pull | undefined, row: StoredPull, { touchedAt, resolved }: Thread): EpochMs {

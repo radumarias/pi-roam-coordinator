@@ -84,6 +84,10 @@ it("knows the addresses only a network of one's own has", () => {
 		"fd00::1",
 		"::ffff:10.0.0.5",
 		"64:ff9b::a00:5",
+		"64:ff9b:1::1",
+		"::7f00:1",
+		"2002:7f00:1::",
+		"fec0::1",
 	])
 		assert.equal(isInside(inside), true, inside);
 	for (const outside of ["1.1.1.1", "172.32.0.1", "2606:4700::1111", "::ffff:1.1.1.1", "64:ff9b::101:101"])

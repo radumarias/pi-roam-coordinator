@@ -8,19 +8,19 @@ import { hearing } from "../heard.ts";
 const one = (id: string, at: number): { readonly id: string; readonly at: EpochMs } => ({ id, at: epochOf(at) });
 
 it("is what came after the page opened, the oldest first and once each", () => {
-	const [b, c, d] = [one("b", 2), one("c", 3), one("d", 3)];
+	const [b, c, d] = [one("b", 2), one("c", 3), one("d", 4)];
 	const opened = hearing(undefined, [b]);
 	assert.deepEqual(opened.news, []);
-	const next = hearing(opened.heard, [d, c, b]);
+	const next = hearing(opened.newest, [d, c, b]);
 	assert.deepEqual(next.news, [c, d]);
-	assert.deepEqual(hearing(next.heard, [d, c, b]).news, []);
+	assert.deepEqual(hearing(next.newest, [d, c, b]).news, []);
 });
 
 it("is nothing older that moves up as others go", () => {
 	const opened = hearing(undefined, [one("c", 3), one("b", 2)]);
-	assert.deepEqual(hearing(opened.heard, [one("b", 2), one("a", 1)]).news, []);
+	assert.deepEqual(hearing(opened.newest, [one("b", 2), one("a", 1)]).news, []);
 	// All of it gone, too.
-	const none = hearing(opened.heard, []);
-	assert.deepEqual(hearing(none.heard, [one("a", 1)]).news, []);
-	assert.deepEqual(hearing(none.heard, [one("e", 5)]).news, [one("e", 5)]);
+	const none = hearing(opened.newest, []);
+	assert.deepEqual(hearing(none.newest, [one("a", 1)]).news, []);
+	assert.deepEqual(hearing(none.newest, [one("e", 5)]).news, [one("e", 5)]);
 });

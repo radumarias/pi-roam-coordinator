@@ -1,18 +1,13 @@
 // Which of the notices a page is given are news to it (`hearing`). It is given the newest few: as some go, older ones
-// move up that it never had, and those are no news.
+// move up that it never had, and those are no news. No two of a Coordinator's are of one time (`NoticeStore.add`).
 
 import { type EpochMs, NO_TIME } from "@earendil-works/pi-roam/v1";
 
-/** What a page had: `ids`, and when the newest of it was (`at`). */
-export type Heard = { readonly ids: ReadonlySet<string>; readonly at: EpochMs };
-
-/** The news in `now`, the newest first there, of a page that `before` had; the oldest first. None as it opens. */
-export function hearing<N extends { readonly id: string; readonly at: EpochMs }>(
-	before: Heard | undefined,
+/** The news in `now`, the newest first there, for a page that had all up to `before`; the oldest first. None as it opens. */
+export function hearing<N extends { readonly at: EpochMs }>(
+	before: EpochMs | undefined,
 	now: readonly N[],
-): { readonly news: readonly N[]; readonly heard: Heard } {
-	const news =
-		before === undefined ? [] : now.filter(({ id, at }) => at >= before.at && !before.ids.has(id)).toReversed();
-	const at = [before?.at ?? NO_TIME, ...now.map((one) => one.at)].reduce((a, b) => (a > b ? a : b));
-	return { news, heard: { ids: new Set([...(before?.ids ?? []), ...now.map(({ id }) => id)]), at } };
+): { readonly news: readonly N[]; readonly newest: EpochMs } {
+	const news = before === undefined ? [] : now.filter(({ at }) => at > before).toReversed();
+	return { news, newest: news.at(-1)?.at ?? before ?? now[0]?.at ?? NO_TIME };
 }

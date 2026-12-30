@@ -11,6 +11,7 @@ import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
 	epochPlus,
+	Request,
 	until,
 	Workspace,
 	withTicks,
@@ -30,6 +31,7 @@ import {
 	notesOf,
 	noticesFor,
 	pluginCopy,
+	questionsFor,
 	reportingAs,
 	saidIn,
 	say,
@@ -97,8 +99,15 @@ const dueNow = ({ coordinator }: Tea) =>
 	world.t.host.root(async (ctx) => {
 		const store = await ctx.get(NoticeStore, {});
 		const rows = await store.waiting({ coordinator, at: epochPlus(epochNow(), 24 * 3_600_000) }, ctx);
-		const { trouble } = await store.setting({ coordinator }, ctx);
-		await store.later({ coordinator, ids: rows.map(({ id }) => id), at: epochNow(), trouble }, ctx);
+		const { trouble, address: tried } = await store.setting({ coordinator }, ctx);
+		await store.later({ coordinator, ids: rows.map(({ id }) => id), at: epochNow(), tried, trouble }, ctx);
+	}, context);
+
+/** How much waits to be sent, now or later. */
+const waitingOf = ({ coordinator }: Tea) =>
+	world.t.host.root(async (ctx) => {
+		const at = epochPlus(epochNow(), 24 * 3_600_000);
+		return (await (await ctx.get(NoticeStore, {})).waiting({ coordinator, at }, ctx)).length;
 	}, context);
 
 /** A workspace whose coordinator starts one thread, "Green", that asks people something. */
@@ -274,6 +283,23 @@ describe("where alerts go", () => {
 	});
 });
 
+it("is no longer sent of a question that was answered meanwhile", async () => {
+	answers = 503;
+	const { tea } = await asking({ address, form: "json" });
+	await alertsOf(tea, ({ trouble }) => trouble === "503", "what is in the way");
+	const [asked] = await questionsFor(world, world.owner);
+	await as(world, world.owner, async (ctx) => {
+		await withTicks(await ctx.get(Request, { request: asked!.request }), "respond")!.answer(
+			{ answer: { text: "Yes" } },
+			ctx,
+		);
+	});
+	answers = 200;
+	await dueNow(tea);
+	await eventually(async () => (await waitingOf(tea)) === 0, "nothing waiting");
+	assert.equal(got.length, 1);
+});
+
 it("is no longer sent of a thread made Private or gone meanwhile", async () => {
 	answers = 503;
 	const { tea, thread } = await asking({ address, form: "ntfy" });
@@ -281,11 +307,6 @@ it("is no longer sent of a thread made Private or gone meanwhile", async () => {
 	await setPrivate(world, thread, true);
 	answers = 200;
 	await dueNow(tea);
-	const waits = () =>
-		world.t.host.root(async (ctx) => {
-			const at = epochPlus(epochNow(), 24 * 3_600_000);
-			return (await (await ctx.get(NoticeStore, {})).waiting({ coordinator: tea.coordinator, at }, ctx)).length;
-		}, context);
-	await eventually(async () => (await waits()) === 0, "nothing waiting");
+	await eventually(async () => (await waitingOf(tea)) === 0, "nothing waiting");
 	assert.equal(got.length, 1);
 });

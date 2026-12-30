@@ -1,7 +1,7 @@
 // What people are told of while they look elsewhere (`notify.ts`): kept for the page, which shows it in browsers that want
 // it, and sent to the address a Coordinator's people gave, by a loop here (`serveNotices`): what happened meanwhile goes
 // in one alert, and one that couldn't go is tried again for about an hour. Nothing goes of a thread that is Private,
-// archived or elsewhere, also when it became so before the alert went.
+// archived or elsewhere, or where nobody is waited for any more, also when it became so before the alert went.
 //
 // An address is as good as a password: it is never shown again, and what its server answers is nobody's to read but for
 // the status. One inside the server's own network, also by a name that leads there, is only for who may use its computer.
@@ -14,22 +14,22 @@ import {
 	type FacetHost,
 	forbidden,
 	invalid,
-	isChordError,
 	type PiRoamPrincipal,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { checkMachine, machineAnswer } from "@earendil-works/pi-roam/v1/server/environments";
+import { checkMachine, machineAnswer, machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { type Address, addressIn, type Message, messageOf, triesAgainIn, writtenAs } from "./alert-message.ts";
+import { openOf } from "./asked.ts";
 import { Bell } from "./bell.ts";
 import { thisMachine } from "./cloning.ts";
-import type { AlertsShown, SetAlerts } from "./contract.ts";
+import { type AlertsShown, isOver, type SetAlerts } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { type AlertSetting, NO_ALERTS_SET, NoticeStore } from "./notice-store.ts";
+import { type AlertSetting, NO_ALERTS_SET, NoticeStore, type Waiting } from "./notice-store.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { whenDue } from "./scope.ts";
 import { send } from "./send.ts";
-import { type Known, namedAt, type Own, ownOf, placed } from "./standing.ts";
+import { type Known, namedAt, type Own, ownOf, placed, pullsOf } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, inWorkspace } from "./threads.ts";
 import type { Turns } from "./turns.ts";
@@ -76,22 +76,31 @@ async function sendAll(known: Known, root: Root): Promise<void> {
 	const rows = await store.waiting({ coordinator, at: epochNow() }, root);
 	const setting = await store.setting({ coordinator }, root);
 	const own = await ownOf(known, root);
-	const names = await Promise.all(rows.map(({ session }) => namedAt(own, session, root)));
+	const pulls = await pullsOf([...new Set(rows.filter(({ url }) => url !== "").map(({ session }) => session))], root);
+	/** What its thread is called; `undefined` where nobody is waited for there any more, or not everyone may see it. */
+	const nameOf = async ({ session, requests, url }: Waiting) => {
+		if (requests.length > 0 && (await openOf(requests, root)).length === 0) return undefined;
+		const pull = pulls.get(session);
+		if (pull !== undefined && pull.url === url && isOver(pull.state)) return undefined;
+		return namedAt(own, session, root);
+	};
+	const names = await Promise.all(rows.map(nameOf));
 	const told = rows.flatMap((row, at) => (names[at] === undefined ? [] : [{ ...row, name: names[at] }]));
 	const gone = rows.filter((_, at) => names[at] === undefined).map(({ id }) => id);
-	if (gone.length > 0) await store.sent({ coordinator, ids: gone }, root);
+	if (gone.length > 0) await store.dropped({ coordinator, ids: gone }, root);
 	if (told.length === 0) return;
 	const message = messageOf(
 		told.map((one) => ({ ...one, link: one.url || linkTo(setting, one.session), isPull: one.url !== "" })),
 		await projectOf(own, setting, root),
 	);
+	const { address: tried } = setting;
 	const { trouble, isPassing } = await post(setting, message, root);
 	const again = isPassing ? told.filter(({ tries }) => triesAgainIn(tries + 1) !== undefined) : [];
 	const done = told.filter((one) => !again.includes(one));
-	if (done.length > 0) await store.sent({ coordinator, ids: done.map(({ id }) => id), trouble }, root);
+	if (done.length > 0) await store.sent({ coordinator, ids: done.map(({ id }) => id), tried, trouble }, root);
 	if (again.length > 0) {
 		const at = epochPlus(epochNow(), triesAgainIn(Math.max(...again.map(({ tries }) => tries)) + 1)!);
-		await store.later({ coordinator, ids: again.map(({ id }) => id), at, trouble }, root);
+		await store.later({ coordinator, ids: again.map(({ id }) => id), tried, at, trouble }, root);
 	}
 }
 
@@ -150,25 +159,19 @@ export function setAlerts(acting: Acting, opened: Own["place"], changes: SetAler
 	return inWorkspace(acting, opened, act, ctx);
 }
 
-/** Whether `address` may lead into the server's own network, as it may for who may go there; refused where it does openly. */
-async function mayGoInside(acting: Acting, own: Own, { isPublic }: Address, root: Root): Promise<boolean> {
-	try {
-		await mayUseThisComputer(acting, own, root);
-		return true;
-	} catch (error) {
-		if (!isPublic || !isChordError(error, "forbidden")) throw error;
-		return false;
-	}
-}
-
-/** Refuses who may not use the computer Pi runs on: from there its own network is reached. */
-async function mayUseThisComputer({ caller }: Acting, { place }: Own, root: Root): Promise<void> {
+/**
+ * Whether `address` may lead into the server's own network, as it may for who may use the computer Pi runs on; refused
+ * where it does openly and may not.
+ */
+async function mayGoInside({ caller }: Acting, { place }: Own, { isPublic }: Address, root: Root): Promise<boolean> {
 	const machine = await thisMachine(root);
-	if (machine === undefined)
-		throw forbidden("coordinator: only an https address on the internet", {
-			message: messages.message("alertAddressInside"),
-		});
-	checkMachine(machine, caller, await machineAnswer(await root.get(Things, {}), place, machine, caller, root));
+	const answer = machine && (await machineAnswer(await root.get(Things, {}), place, machine, caller, root));
+	if (answer !== undefined && machineAvailable(caller, answer)) return true;
+	if (isPublic) return false;
+	if (machine !== undefined && answer !== undefined) checkMachine(machine, caller, answer);
+	throw forbidden("coordinator: only an https address on the internet", {
+		message: messages.message("alertAddressInside"),
+	});
 }
 
 /** Sends an alert that says it is a test; refused with what is in the way (see `setAlerts` for who may). */

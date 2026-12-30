@@ -21,6 +21,7 @@ const notice = {
 	name: "Green",
 	text: "Oak?",
 	url: "",
+	requests: ["r1"],
 	at: epochNow(),
 };
 const NTFY = { address: "https://ntfy.sh/tea", form: "ntfy" as const, origin: "https://pi.example" };
@@ -67,6 +68,19 @@ it("forgets what is older than a week, and lists the newest first", async () => 
 	assert.deepEqual(await kept(), ["asks:t1:7", "before"]);
 });
 
+it("has each later than the one before, whatever the clock says", async () => {
+	const at = await store();
+	await at.add(notice, context);
+	await at.add({ ...notice, id: "second" }, context);
+	await at.add({ ...notice, id: "third", at: epochOf(notice.at - 60_000) }, context);
+	const { items } = await at.notices.of.page({ coordinator: c1 }, 50, context);
+	assert.deepEqual(
+		items.map(({ id }) => id),
+		["third", "second", notice.id],
+	);
+	assert.equal(new Set(items.map((one) => one.at)).size, 3);
+});
+
 it("has nothing sent without an address, and nothing of before once there is one", async () => {
 	const at = await store();
 	await at.add(notice, context);
@@ -84,7 +98,10 @@ it("tries again what couldn't be sent, also after a restart, and says what is in
 	await at.set({ coordinator: c1, ...NTFY }, context);
 	await at.add(notice, context);
 	const later = epochOf(Date.now() + 60_000);
-	await at.later({ coordinator: c1, ids: [notice.id], at: later, trouble: "away" }, context);
+	await at.later(
+		{ coordinator: c1, ids: [notice.id], at: later, tried: "https://ntfy.sh/tea", trouble: "away" },
+		context,
+	);
 	assert.deepEqual(await waiting(), []);
 	assert.deepEqual(await at.due({ at: epochNow() }, context), { due: [], next: later });
 	await opened.close();
@@ -92,11 +109,46 @@ it("tries again what couldn't be sent, also after a restart, and says what is in
 	at = await store();
 	assert.deepEqual(await waiting(later), [[notice.id, 1]]);
 	assert.equal((await at.setting({ coordinator: c1 }, context)).trouble, "away");
-	await at.sent({ coordinator: c1, ids: [notice.id], trouble: "" }, context);
+	await at.sent({ coordinator: c1, ids: [notice.id], tried: "https://ntfy.sh/tea", trouble: "" }, context);
 	assert.deepEqual(await at.due({ at: later }, context), { due: [], next: NO_TIME });
 	assert.equal((await at.setting({ coordinator: c1 }, context)).trouble, "");
 	// The page still shows it.
 	assert.deepEqual(await kept(), [notice.id]);
+});
+
+it("sends to a new address what the old one was still being tried for", async () => {
+	const at = await store();
+	await at.set({ coordinator: c1, ...NTFY, isAnywhere: true }, context);
+	await at.add(notice, context);
+	await at.set({ coordinator: c1, address: "https://ntfy.sh/better" }, context);
+	const old = { coordinator: c1, ids: [notice.id], tried: NTFY.address };
+	await at.sent({ ...old, trouble: "404" }, context);
+	await at.later({ ...old, at: epochOf(Date.now() + 60_000), trouble: "away" }, context);
+	assert.deepEqual(await waiting(), [[notice.id, 0]]);
+	const { trouble, isAnywhere } = await at.setting({ coordinator: c1 }, context);
+	// Nor may it lead where the old one might.
+	assert.deepEqual([trouble, isAnywhere], ["", false]);
+	assert.deepEqual((await at.waiting({ coordinator: c1, at: epochNow() }, context))[0]!.requests, ["r1"]);
+});
+
+it("knows of each commit of a pull request whether people were told, for as long as its thread is there", async () => {
+	const at = await store();
+	const url = "https://github.com/ann/tea/pull/1";
+	const looked = (commit: string, seconds: number, isSettled: boolean) =>
+		at.ready(
+			{ coordinator: c1, session: notice.session, url, commit, at: epochOf(seconds * 1_000), isSettled },
+			context,
+		);
+	assert.equal(await looked("a", 1_000, false), false);
+	assert.equal(await looked("a", 1_060, false), false);
+	// However late the next look is, and whatever moved there.
+	assert.equal(await looked("a", 90_000, false), true);
+	assert.equal(await looked("a", 90_001, true), true);
+	await at.toldReady({ coordinator: c1, url, commit: "a" }, context);
+	assert.equal(await looked("a", 900_000, true), false);
+	assert.equal(await looked("b", 900_001, true), true);
+	await at.forget({ session: notice.session }, context);
+	assert.equal(await looked("a", 900_002, false), false);
 });
 
 it("forgets a deleted session's and a deleted Coordinator's", async () => {

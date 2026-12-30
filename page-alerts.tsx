@@ -2,12 +2,12 @@
 // system's own notifications while nobody looks at the page, where the reader switched that on in this browser. What was
 // there already as the page opened is no news.
 
-import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { EpochMs, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { useLinks, useMessages, usePageSlot, useThing } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { CoordinatorKind, type Notice } from "./contract.ts";
 import { useCoordinators, useOwnCoordinator } from "./coordinators.ts";
-import { type Heard, hearing } from "./heard.ts";
+import { hearing } from "./heard.ts";
 import { messages } from "./messages.ts";
 import { AlertsHere } from "./slots.ts";
 
@@ -33,7 +33,7 @@ function Project({ workspace, name }: { readonly workspace: WorkspaceId; readonl
 	const notices = hold.kind === "ready" ? hold.held.data.notices : undefined;
 	const { t } = useMessages(messages);
 	const links = useLinks();
-	const heard = useRef<Heard>(undefined);
+	const newest = useRef<EpochMs>(undefined);
 	const show = ({ id, event, session, name: thread, text, url }: Notice) => {
 		if (!document.hidden && document.hasFocus()) return;
 		try {
@@ -53,9 +53,9 @@ function Project({ workspace, name }: { readonly workspace: WorkspaceId; readonl
 		}
 	};
 	const look = useEffectEvent((now: readonly Notice[]) => {
-		const { news, heard: after } = hearing(heard.current, now);
-		for (const one of news) show(one);
-		heard.current = after;
+		const heard = hearing(newest.current, now);
+		newest.current = heard.newest;
+		for (const one of heard.news) show(one);
 	});
 	useEffect(() => {
 		if (notices !== undefined) look(notices);

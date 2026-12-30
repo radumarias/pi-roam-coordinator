@@ -27,9 +27,14 @@ for (const [net, bits] of [
 	INSIDE.addSubnet(`64:ff9b::${net}`, 96 + bits, "ipv6");
 }
 for (const [net, bits] of [
-	["::", 127],
+	["::", 96],
+	["64:ff9b:1::", 48],
+	// They stand for others, of any kind.
+	["2001::", 32],
+	["2002::", 16],
 	["fc00::", 7],
 	["fe80::", 10],
+	["fec0::", 10],
 	["ff00::", 8],
 ] as const)
 	INSIDE.addSubnet(net, bits, "ipv6");

@@ -25,14 +25,23 @@ import {
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { giveModel, modelFor } from "./beginning.ts";
-import { type Brief, type Started, SUGGESTED_MAX, type ThreadLook, type Threads, type Told } from "./contract.ts";
+import {
+	type Brief,
+	SCHEDULES_MAX,
+	type Started,
+	SUGGESTED_MAX,
+	type ThreadLook,
+	type Threads,
+	type Told,
+} from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredPull } from "./pull-store.ts";
-import type { StoredQueued, Task } from "./queue-store.ts";
+import type { StoredQueued } from "./queue-store.ts";
 import { ReadOnlyStore } from "./read-only-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, type Waiting, wait, waiting } from "./room.ts";
+import { lookOfSchedule } from "./schedule.ts";
 import {
 	followsOf,
 	isHome,
@@ -47,6 +56,7 @@ import {
 	sessionsAt,
 	standing,
 } from "./standing.ts";
+import type { Task } from "./task.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
 import { besideOwn, folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
@@ -431,11 +441,12 @@ export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<
 			const found = await standing(acting, own, root);
 			const { threads, rows, folders, working } = found;
 			const sessions = threads.map(({ session }) => session);
-			const [pulls, follows, readOnly, suggested] = await Promise.all([
+			const [pulls, follows, readOnly, suggested, schedules] = await Promise.all([
 				pullsOf(sessions, root),
 				followsOf(sessions, root),
 				readOnlyOf(acting.coordinator, sessions, root),
 				suggestedOf(acting, root),
+				schedulesOf(acting, root),
 			]);
 			const looks = threads
 				.map(({ session, name, summary, touchedAt }): ThreadLook => {
@@ -462,7 +473,8 @@ export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<
 			const names = new Map<string, string>(threads.map(({ session, name }) => [session, name]));
 			const queue = shownQueue(await waiting(acting, found, root), names);
 			const paused = found.isPaused ? { paused: true } : {};
-			return { limit: own.limit, working: working.size, ...paused, threads: looks, queue, ...suggested };
+			const kept = { ...suggested, ...schedules };
+			return { limit: own.limit, working: working.size, ...paused, threads: looks, queue, ...kept };
 		},
 		ctx,
 	);
@@ -472,6 +484,12 @@ export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<
 async function suggestedOf({ queue, coordinator }: Acting, root: Ctx<PiRoamPrincipal>) {
 	const suggested = [...(await queue.suggested.of.page({ coordinator }, SUGGESTED_MAX, root)).items];
 	return suggested.length === 0 ? {} : { suggested };
+}
+
+/** A Coordinator's schedules as its agent reads them, where there are any. */
+async function schedulesOf({ queue, coordinator }: Acting, root: Ctx<PiRoamPrincipal>) {
+	const { items } = await queue.schedules.of.page({ coordinator }, SCHEDULES_MAX, root);
+	return items.length === 0 ? {} : { schedules: items.map(lookOfSchedule) };
 }
 
 /** A thread's pull request as the agents read it, `followed` what the thread was told of it. */

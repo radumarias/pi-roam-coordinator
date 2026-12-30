@@ -158,6 +158,20 @@ otherwise. The coordinator reads GitHub's side of it through `gh`, GitHub's comm
   tell, as of a project that isn't yours, they don't count. Nor do programs' comments, which may quote anyone. The list
   says how many others there are.
 
+## Schedules
+
+"Every weekday at 9, check the dependencies": ask the coordinator for it, or add it in the Coordinator's settings. At
+each time a new thread starts with that task, and its report comes to the coordinator like any other.
+
+- A schedule runs on days of the week, on a day of every month (the last one where a month is shorter), every so many
+  hours, or once. Its times are by the clocks of its own time zone: your browser's when you add it, the one of the
+  computer Pi runs on when the coordinator does, unless you name another.
+- **Pi has to run then.** What a schedule missed while Pi was off happens once, at its next start, however many times that was.
+- A run waits in the queue like other work: for room, and while all work is paused.
+- Runs don't pile up: while the last one still waits or works, the next is left out.
+- Each run is a new thread that knows its task and the workspace's notes, not what the last one found.
+- Editors, and the coordinator when someone asks it, add, change, switch off and delete schedules. A workspace has at most 20.
+
 ## Who sees and does what
 
 Everybody in the place shares one coordinator. Who may read the chat reads the reports of all threads there, also
@@ -167,7 +181,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 | --- | --- |
 | Viewer | read the chat, the threads and the list |
 | Participant | also write in the chat and the threads, answer questions, resolve threads, change the queue, start or dismiss what is suggested, let a thread change files |
-| Editor | also change the goal, the limit and how threads work on code, pause all work, start threads, change models and machines |
+| Editor | also change the goal, the limit, the schedules and how threads work on code, pause all work, start threads, change models and machines |
 
 - **Waiting for you** is each person's own: the questions they may answer. Someone who joins after a question was asked
   isn't asked that one.
@@ -207,7 +221,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 
 `radumarias__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
 session; a place's **Project coordinator tools** switch it off for the agents there. A coordinator's own session has
-`start`, `tell`, `look`, `answers`, `read`, `message`, `stop`, `queue`, `suggest`, `decide` and `resolve` in `radumarias__coordinator__coordinator`, a
+`start`, `tell`, `look`, `answers`, `read`, `message`, `stop`, `queue`, `suggest`, `decide`, `schedule`, `unschedule` and `resolve` in `radumarias__coordinator__coordinator`, a
 thread has `note`; `api("radumarias__coordinator__coordinator")` describes them.
 
 ## Develop

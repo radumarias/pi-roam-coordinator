@@ -1,4 +1,5 @@
-// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, suggest, decide, resolve), a thread's
+// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, suggest, decide,
+// schedule, unschedule, resolve), a thread's
 // (note, quiet) and both's for what the workspace remembers (recall, remember, forget). Each is only in the main conversation and opens the Coordinator for its call as the agents; the server decides
 // who may do what. Those that hand work out (start, tell) are offered to the model itself, as the tools that read and
 // write files are: what it had to look up first was passed over for those. The rest is behind code mode in the
@@ -21,6 +22,10 @@ import {
 	MemoryNote,
 	MemoryRead,
 	MessagesFrom,
+	SCHEDULES_MAX,
+	ScheduleLook,
+	ScheduleNamed,
+	SetSchedule,
 	Started,
 	SUGGESTED_MAX,
 	Suggest,
@@ -30,6 +35,7 @@ import {
 	ThreadWords,
 	Told,
 } from "./contract.ts";
+import { lookOfSchedule } from "./schedule.ts";
 import { toolName } from "./tool-names.ts";
 
 /** Where a thread's id comes from, as the tools' descriptions say it. */
@@ -100,6 +106,8 @@ export function coordinatorTools(coordinator: CoordinatorId): readonly HarnessTo
 		queue(coordinator),
 		suggest(coordinator),
 		decide(coordinator),
+		schedule(coordinator),
+		unschedule(coordinator),
 	];
 }
 
@@ -146,7 +154,7 @@ function reading(coordinator: CoordinatorId): readonly HarnessTool[] {
 			description:
 				"The workspace's threads as they stand, the last active first: `state` preparing (its folder is being made ready), working, asking (it waits for a person's answer), idle, failed or stopped, " +
 				"`line` where each says it stands, `branch` its own git branch, `readOnly` one that changes no files, `resolved`, who started it (people start threads too); and `limit`, how " +
-				"many may work at once, with `working`, how many do; `queue` what waits for room, the next one first, `why` what keeps one from starting; `suggested` what you suggested and nobody decided on yet. Sessions people made Private are not among them.",
+				"many may work at once, with `working`, how many do; `queue` what waits for room, the next one first, `why` what keeps one from starting; `suggested` what you suggested and nobody decided on yet; `schedules` the threads that start by themselves, with when each does next. Sessions people made Private are not among them.",
 			parameters: obj({}),
 			structuredOutputSchema: Threads,
 			scope: "main",
@@ -272,6 +280,39 @@ function decide(coordinator: CoordinatorId) {
 		scope: "main",
 		execute: async (args, _api, context) => {
 			await chord(async (ctx) => (await coordinating(coordinator, ctx)).decide(args, ctx), context);
+			return answered({});
+		},
+	});
+}
+
+function schedule(coordinator: CoordinatorId) {
+	return defineTool({
+		name: toolName("schedule"),
+		description:
+			`Has a thread start by itself at set times, however long this conversation rests: \`title\`, \`brief\`, \`model\`, \`readOnly\` and \`code\` as ${toolName("start")} takes them, each run a new thread that knows only that brief. ` +
+			'`when`: `{ every: "week", on: [1, 2, 3, 4, 5], at: "09:00" }` (1 Monday to 7 Sunday), `{ every: "month", day: 1, at: "09:00" }`, ' +
+			'`{ every: "hours", hours: 6 }` or `{ every: "once", date: "2027-01-31", at: "09:00" }`; `zone` the time zone people mean, like "Europe/Berlin", ' +
+			`this computer's when left out. With \`id\` (from ${toolName("look")}) it changes what you give of that one; \`on: false\` rests it. At most ${SCHEDULES_MAX}. ` +
+			"Answers `{ id, title, when, next }`: tell people when it runs first, with the time zone.",
+		parameters: SetSchedule,
+		structuredOutputSchema: ScheduleLook,
+		scope: "main",
+		execute: async (args, _api, context) => {
+			const kept = await chord(async (ctx) => (await coordinating(coordinator, ctx)).schedule(args, ctx), context);
+			return answered(lookOfSchedule(kept));
+		},
+	});
+}
+
+function unschedule(coordinator: CoordinatorId) {
+	return defineTool({
+		name: toolName("unschedule"),
+		description: `Drops a schedule for good (\`id\` from ${toolName("look")}); the threads it started stay. Answers \`{}\`.`,
+		parameters: ScheduleNamed,
+		structuredOutputSchema: obj({}),
+		scope: "main",
+		execute: async (args, _api, context) => {
+			await chord(async (ctx) => (await coordinating(coordinator, ctx)).unschedule(args, ctx), context);
 			return answered({});
 		},
 	});

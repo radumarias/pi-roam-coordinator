@@ -4,8 +4,9 @@
 import type { Ctx, PiRoamPrincipal, Reference, SessionId, Static } from "@earendil-works/pi-roam/v1";
 import type { Bell } from "./bell.ts";
 import type { CoordinatorId, QueuedWork, Told } from "./contract.ts";
-import { type QueueStore, type StoredQueued, type Task, workId } from "./queue-store.ts";
+import { type QueueStore, type StoredQueued, workId } from "./queue-store.ts";
 import type { Own, Standing } from "./standing.ts";
+import type { Task } from "./task.ts";
 import type { Turns } from "./turns.ts";
 import { lineOf } from "./words.ts";
 

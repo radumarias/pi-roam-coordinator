@@ -1,0 +1,225 @@
+// Schedules on a real server with faux models: a run that is due becomes a thread through the queue, one missed while the
+// server was off happens once, a pause holds it, and who may set one.
+
+import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { BACKGROUND_CONTEXT as context, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import type { Schedule, SetSchedule, When } from "../contract.ts";
+import { QueueStore } from "../queue-store.ts";
+import {
+	coordinating,
+	coordinatingAs,
+	coordinatorAnswering,
+	eventually,
+	modelAnswering,
+	pluginCopy,
+	queueOf,
+	saidIn,
+	say,
+	script,
+	sessionsIn,
+	type Tea,
+	TOOLS,
+	type World,
+	worldOf,
+} from "./world.ts";
+
+let world: World;
+let plugin: string;
+
+beforeEach(async () => {
+	plugin = await pluginCopy();
+	world = await worldOf(await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context));
+});
+
+afterEach(async () => {
+	const { errors } = world.t;
+	await world.t.close(context);
+	await rm(plugin, { recursive: true, force: true });
+	assert.deepEqual(errors, []);
+});
+
+const DAILY: When = { every: "week", on: [1, 2, 3, 4, 5, 6, 7], at: "09:00" };
+
+const set = (tea: Tea, schedule: SetSchedule, who = world.owner) =>
+	coordinating(world, who, tea, (ref, ctx) => withTicks(ref, "configure")!.schedule(schedule, ctx));
+
+const schedulesOf = (tea: Tea, test: (all: readonly Schedule[]) => boolean, what: string, who = world.owner) =>
+	coordinating(world, who, tea, (ref, ctx) => until(withTicks(ref, "read")!.schedules, test, within(what, ctx)));
+
+/** Has schedule `id` have been due since `at`. */
+const dueSince = (tea: Tea, id: string, at: number) =>
+	world.t.host.root(async (ctx) => {
+		const store = await ctx.get(QueueStore, {});
+		await store.changeSchedule({ id, coordinator: tea.coordinator, changes: { next: at } }, ctx);
+	}, context);
+
+const threadsOf = (tea: Tea) => coordinatingAs(world, tea, async (ref, ctx) => (await ref.look({}, ctx)).threads);
+
+describe("a schedule", () => {
+	it("has a thread begin when it is due", async () => {
+		const model = await modelAnswering(world, ["All leaves are fresh.", "Still fresh."]);
+		const sets = script(
+			`return await ${TOOLS}schedule({ title: 'Check the leaves', brief: 'See if they are fresh.', model: ${JSON.stringify(model)}, when: ${JSON.stringify(DAILY)}, zone: 'Europe/Bucharest' });`,
+		);
+		const looks = script(`return await ${TOOLS}look({});`);
+		const tea = await coordinatorAnswering(world, [sets, "It is set.", looks, "Seen.", "Heard.", "Heard."]);
+		await say(world, tea.session, "Check the leaves every day at 9");
+		const [one] = await schedulesOf(tea, ({ length }) => length === 1, "the schedule");
+		assert.deepEqual([one!.title, one!.when, one!.zone], ["Check the leaves", DAILY, "Europe/Bucharest"]);
+		assert.ok(one!.next > Date.now());
+		const answer = await saidIn(world, tea.session, (text) => text.includes("It is set."), "its answer");
+		assert.match(answer, /09:00 \(Europe\/Bucharest\)/);
+		await say(world, tea.session, "What is set?");
+		const seen = await saidIn(world, tea.session, (text) => text.includes("Seen."), "its look");
+		assert.match(seen, /every day at 09:00/);
+
+		await dueSince(tea, one!.id, Date.now() - 1_000);
+		// Any change has the server look again; one of the name leaves the time as it was.
+		await set(tea, { id: one!.id, title: "Look at the leaves" });
+		const names = await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
+		const thread = names.get("Look at the leaves")!;
+		const said = await saidIn(world, thread, (text) => text.includes("All leaves are fresh."), "its work");
+		assert.match(said, /See if they are fresh\./);
+		assert.match(said, /every day at 09:00/);
+		const [after] = await schedulesOf(tea, ([now]) => now!.next > Date.now(), "the next run");
+		assert.equal(after!.next, one!.next);
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
+	});
+
+	it("begins no thread beside one at work, and the next once that is done", async () => {
+		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 5" }), "Slow.", "Fresh."]);
+		const tea = await coordinatorAnswering(world, ["Heard.", "Heard."]);
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, when: DAILY });
+		const isDue = async () => {
+			await dueSince(tea, id, Date.now() - 1_000);
+			await set(tea, { id, title: "Leaves" });
+			await schedulesOf(tea, ([now]) => now!.next > Date.now(), "the next run");
+		};
+		await isDue();
+		const names = await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
+		await saidIn(world, names.get("Leaves")!, (text) => text.includes("sleep 5"), "it at work");
+		await isDue();
+		assert.deepEqual(await queueOf(world, world.owner, tea, () => true, "it"), []);
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
+		assert.equal((await threadsOf(tea)).length, 1);
+		await isDue();
+		await eventually(async () => (await threadsOf(tea)).length === 2, "another thread");
+		await saidIn(world, tea.session, (text) => text.split("Heard.").length === 3, "its report, too");
+	});
+
+	it("runs once for all it missed while the server was off", async () => {
+		const model = await modelAnswering(world, ["Fresh.", "Fresh."]);
+		const tea = await coordinatorAnswering(world, ["Heard.", "Heard."]);
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, when: { every: "hours", hours: 1 } });
+		await dueSince(tea, id, Date.now() - 5 * 3_600_000);
+		world = { ...world, t: await world.t.restart(context) };
+		await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
+		const [one] = await schedulesOf(tea, ([now]) => now!.next > Date.now(), "the next run");
+		assert.ok(one!.next > Date.now() + 3_000_000);
+		assert.equal((await threadsOf(tea)).length, 1);
+	});
+
+	it("waits while all work is paused, and once only", async () => {
+		const model = await modelAnswering(world, ["Fresh."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const pause = (paused: boolean) =>
+			coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setPaused({ paused }, ctx));
+		await pause(true);
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, readOnly: true, when: DAILY });
+		for (let times = 0; times < 2; times++) {
+			await dueSince(tea, id, Date.now() - 1_000);
+			await set(tea, { id, title: "Leaves" });
+			await schedulesOf(tea, ([now]) => now!.next > Date.now(), "the next run");
+		}
+		const waits = await queueOf(world, world.owner, tea, ({ length }) => length > 0, "the run");
+		assert.deepEqual(
+			waits.map(({ title }) => title),
+			["Leaves"],
+		);
+		await pause(false);
+		await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
+		await eventually(async () => (await threadsOf(tea))[0]?.readOnly === true, "that it only reads");
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
+	});
+
+	it("goes away after its one time, and rests while it is off", async () => {
+		const model = await modelAnswering(world, ["Fresh."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const { id } = await set(tea, {
+			title: "Once",
+			brief: "Look",
+			model,
+			when: { every: "once", date: "2099-01-02", at: "10:15" },
+			zone: "UTC",
+		});
+		const { id: rests } = await set(tea, { title: "Rests", brief: "Look", model, when: DAILY });
+		await set(tea, { id: rests, on: false });
+		await schedulesOf(tea, (all) => all.some(({ on }) => !on), "one off");
+		await dueSince(tea, id, Date.now() - 1_000);
+		await set(tea, { id, title: "Once" });
+		await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
+		const [left, ...more] = await schedulesOf(tea, ({ length }) => length === 1, "the other");
+		assert.deepEqual([left!.title, left!.on, left!.next, more], ["Rests", false, 0, []]);
+		const { next } = await set(tea, { id: rests, on: true });
+		assert.ok(next > Date.now());
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
+	});
+});
+
+describe("who sets a schedule", () => {
+	it("is whoever configures the workspace and its coordinator, not a thread, a participant or a guest", async () => {
+		const model = await modelAnswering(world, ["Done."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const made = await set(tea, { title: "Leaves", brief: "Look into it", when: DAILY });
+		const { thread } = await coordinatingAs(world, tea, (ref, ctx) =>
+			ref.start({ title: "One", brief: "Do One", model }, ctx),
+		);
+		// A thread's agents hold the same tick, so the server says no.
+		await assert.rejects(
+			coordinatingAs(world, { ...tea, session: thread! }, (ref, ctx) =>
+				ref.schedule({ id: made.id, on: false }, ctx),
+			),
+			/only the workspace's coordinator/,
+		);
+		const helper = await person(world.t, { name: "Pa", in: [tea.place], role: "participant" }, context);
+		await coordinating(world, helper, tea, async (ref, ctx) => {
+			assert.equal(withTicks(ref, "configure"), undefined);
+			assert.equal((await withTicks(ref, "read")!.scheduled({ id: made.id }, ctx)).brief, "Look into it");
+		});
+		const guest = await person(world.t, { name: "Gu", in: [thread!], role: "editor" }, context);
+		await coordinating(world, guest, { ...tea, place: thread! }, async (ref, ctx) => {
+			const read = withTicks(ref, "read")!;
+			assert.deepEqual(await until(read.schedules, () => true, ctx), []);
+			await assert.rejects(read.scheduled({ id: made.id }, ctx), /isn't yours/);
+			const configure = withTicks(ref, "configure");
+			if (configure !== undefined) {
+				await assert.rejects(configure.schedule({ id: made.id, on: false }, ctx), /workspace/);
+				await assert.rejects(configure.unschedule({ id: made.id }, ctx), /workspace/);
+			}
+		});
+		await coordinatingAs(world, tea, async (ref, ctx) => {
+			await ref.unschedule({ id: made.id }, ctx);
+			await assert.rejects(ref.unschedule({ id: made.id }, ctx), /no schedule/);
+		});
+	});
+
+	it("is told what is wrong with it", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const whole = { title: "Leaves", brief: "Look", when: DAILY };
+		await assert.rejects(set(tea, { title: "Leaves", when: DAILY }), /brief/);
+		await assert.rejects(set(tea, { ...whole, zone: "Bucharest" }), /time zone/);
+		await assert.rejects(
+			set(tea, { ...whole, when: { every: "once", date: "2020-01-02", at: "10:15" } }),
+			/no such time ahead/,
+		);
+		await assert.rejects(set(tea, { id: "gone", title: "Cups" }), /no schedule/);
+		// One that stays as it is keeps its time; another time moves it.
+		const { id, next } = await set(tea, { ...whole, zone: "UTC" });
+		assert.equal((await set(tea, { id, brief: "Look closely" })).next, next);
+		assert.notEqual((await set(tea, { id, zone: "Asia/Tokyo" })).next, next);
+	});
+});

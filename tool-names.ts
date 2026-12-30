@@ -14,6 +14,8 @@ export type Verb =
 	| "stop"
 	| "resolve"
 	| "queue"
+	| "schedule"
+	| "unschedule"
 	| "suggest"
 	| "decide"
 	| "note"

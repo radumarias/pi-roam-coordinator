@@ -5,9 +5,11 @@
 import {
 	ArchivedList,
 	BACKGROUND_CONTEXT,
+	type Ctx,
 	defineFacet,
 	forbidden,
 	invalid,
+	type PiRoamPrincipal,
 	type SessionId,
 	until,
 	Workspace,
@@ -51,6 +53,7 @@ import {
 	FIRST_LIMIT,
 	MEMORY_MAX,
 	Results,
+	SCHEDULES_MAX,
 	SUGGESTED_MAX,
 	type ThreadNote,
 	type ThreadPull,
@@ -72,6 +75,7 @@ import { QuietStore, serveQuietStore } from "./quiet-store.ts";
 import { ReadOnlyStore, serveReadOnlyStore } from "./read-only-store.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
 import { QUEUE_MAX, shownQueue } from "./room.ts";
+import { schedule, scheduled, serveSchedules, shownSchedule, unschedule } from "./schedules.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
 import { decide, suggest } from "./suggest.ts";
@@ -100,6 +104,8 @@ export default defineFacet((host, self) => {
 	const next = new Bell();
 	/** Rung when there is a pull request to ask about. */
 	const pulls = new Bell();
+	/** Rung when a schedule may be due earlier. */
+	const due = new Bell();
 	serveStore(host);
 	serveCloner(host);
 	serveQueueStore(host);
@@ -126,6 +132,7 @@ export default defineFacet((host, self) => {
 	serveQueue(host, { turns, bell, next });
 	servePauses(host, { turns, bell, next });
 	servePulls(host, { turns, bell, next, pulls });
+	serveSchedules(host, { turns, next, due });
 	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 
 	workspaceServer(host, CoordinatedWorkspace, {
@@ -214,6 +221,11 @@ export default defineFacet((host, self) => {
 			const seenSessions = () => {
 				sessions ??= readSessions();
 				return sessions;
+			};
+			/** Refuses a guest of one thread (see `theRow`). */
+			const mayRead = async (ctx: Ctx<PiRoamPrincipal>) => {
+				if ((await until(theRow(), () => true, ctx)) === null)
+					throw forbidden("coordinator: what this workspace keeps isn't yours to read");
 			};
 			return {
 				goal: () => self.derive([theRow()], ([own]) => own?.goal ?? null),
@@ -327,6 +339,10 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(queue.suggested.of, { coordinator }, { first: SUGGESTED_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
+				schedules: () => {
+					const kept = self.liveQuery(queue.schedules.of, { coordinator }, { first: SCHEDULES_MAX });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows.map(shownSchedule)));
+				},
 				readOnly: () => {
 					const kept = self.liveQuery(readers.marks.of, { coordinator }, { first: NOTES_MAX });
 					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
@@ -348,8 +364,7 @@ export default defineFacet((host, self) => {
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
 				recall: async ({ name }, ctx) => {
-					if ((await until(theRow(), () => true, ctx)) === null)
-						throw forbidden("coordinator: what this workspace remembers isn't yours to read");
+					await mayRead(ctx);
 					return recall(acting, name, ctx);
 				},
 				remember: (args, ctx) => remember(acting, args, ctx),
@@ -357,6 +372,12 @@ export default defineFacet((host, self) => {
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
 				suggest: (args, ctx) => suggest(acting, args, ctx),
 				decide: (args, ctx) => decide(acting, workspace, args, ctx),
+				scheduled: async ({ id }, ctx) => {
+					await mayRead(ctx);
+					return scheduled(acting, id, ctx);
+				},
+				schedule: (args, ctx) => schedule({ ...acting, due }, workspace, args, ctx),
+				unschedule: ({ id }, ctx) => unschedule(acting, workspace, id, ctx),
 				letWrite: async ({ thread }, ctx) => {
 					const seen = (await until(seenSessions(), () => true, ctx)).split(" ");
 					return letWrite(acting, workspace, thread, seen.includes(thread), ctx);

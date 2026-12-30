@@ -147,6 +147,18 @@ async function pending(tea: Tea): Promise<number> {
 	return (await waiting(tea)).length;
 }
 
+/**
+ * Waits until the report on the run in which `thread` answered `text` went to the coordinator: before it is kept, none
+ * waits either.
+ */
+async function handedOver(tea: Tea, thread: SessionId, text: string): Promise<void> {
+	await eventually(async () => {
+		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+		const isKept = threads.some((one) => one.thread === thread && one.line === text);
+		return isKept && (await pending(tea)) === 0;
+	}, "the report handed over");
+}
+
 /** The reports that wait for the coordinator's session. */
 function waiting({ coordinator }: Tea) {
 	return world.t.host.root(async (ctx) => {
@@ -287,7 +299,7 @@ describe("a report", () => {
 		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
 		await tellAs(tea, thread, "Write the note");
 		await answeredBy(thread);
-		await eventually(async () => (await pending(tea)) === 0, "the report handed over");
+		await handedOver(tea, thread, "The note is written.");
 		const busy = await saidIn(world, tea.session, () => true, "the coordinator still at work");
 		assert.doesNotMatch(busy, /assistant: Heard\./);
 		await steering(world, world.owner, tea.session, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
@@ -516,7 +528,7 @@ describe("a report that needs nothing", () => {
 		await saidIn(world, tea.session, (text) => text.includes("spawn"), "the coordinator at work");
 		await tellAs(tea, first, "Compare the prices");
 		await saidIn(world, first, (text) => text.includes("assistant: The price list is done."), "its answer");
-		await eventually(async () => (await pending(tea)) === 0, "the report handed over");
+		await handedOver(tea, first, "The price list is done.");
 		await steering(world, world.owner, tea.session, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
 		await tellAs(tea, second, "Write the note");
 		await answeredBy(second);

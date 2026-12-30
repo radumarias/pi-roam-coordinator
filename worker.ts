@@ -404,7 +404,7 @@ function ending(
 	});
 }
 
-/** The longest a run waits, once it answered, until what it spent is counted. */
+/** The longest a run waits until what it spent is counted. */
 const COUNT_MS = 3_000;
 
 /** How often what a run spends is counted while it goes on, at most. */
@@ -412,12 +412,13 @@ const COUNT_EVERY_MS = 60_000;
 
 /**
  * Tells what the session spent, a subagent's runs too: Roam forgets it. At the end of each run, however it came, and now
- * and then before, as a session that is archived at work has no end of its run; one that archives itself neither, so the
- * main conversation's run waits for it once it answered.
+ * and then before, as a session that is archived at work has no end of its run; one that archives itself neither, so it
+ * is counted once the main conversation's run answered, too. The run waits for those two: what a hook began ends with it.
  */
 function counting(held: HeldCoordinator, objects: SessionObjects, turns: Turns): Hook {
 	/** What was kept last: several that end at once have one say it for all. */
 	let kept: Spent | undefined;
+	/** When it was last begun, whatever came of it: a run isn't to wait at each round for a server that is slow. */
 	let countedAt = 0;
 	const count = (context: Context) => {
 		countedAt = Date.now();
@@ -432,15 +433,14 @@ function counting(held: HeldCoordinator, objects: SessionObjects, turns: Turns):
 			)
 			.catch((error) => reportError("coordinator: counting usage", error, context));
 	};
+	const awaited = async (context: Context) => {
+		await Promise.race([count(context), sleep(COUNT_MS, context)]);
+		return undefined;
+	};
 	return hook(GenerationTask, {
-		afterTools: (_assistant, _results, _api, context) => {
-			if (Date.now() - countedAt >= COUNT_EVERY_MS) void count(context);
-			return undefined;
-		},
-		afterRun: async (_run, api, context) => {
-			if (isMain(api.conversationId, objects)) await Promise.race([count(context), sleep(COUNT_MS, context)]);
-			return undefined;
-		},
+		afterTools: (_assistant, _results, _api, context) =>
+			Date.now() - countedAt >= COUNT_EVERY_MS ? awaited(context) : undefined,
+		afterRun: (_run, api, context) => (isMain(api.conversationId, objects) ? awaited(context) : undefined),
 		onRunEnd: (_end, _api, context) => count(context),
 	});
 }

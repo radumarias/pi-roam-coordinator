@@ -16,7 +16,7 @@ import styles from "./app.module.css";
 import { CoordinatorKind, type UsageShown } from "./contract.ts";
 import { useOwnCoordinator } from "./coordinators.ts";
 import { messages } from "./messages.ts";
-import { costText, type Spent, sumOf, tokensText, withSpent } from "./spent.ts";
+import { type Spent, sumOf, withSpent } from "./spent.ts";
 
 /** What it is read by: only where it shows. */
 const USAGE = ["usage"] as const;
@@ -39,7 +39,7 @@ export function UsagePart({ workspace, own }: { readonly workspace: WorkspaceId;
 				<ActionRow
 					label={
 						<>
-							{t("usage")} <span className={styles.count}>{costText(all.cost)}</span>
+							{t("usage")} <span className={styles.count}>{t("usageMoney", all.cost)}</span>
 						</>
 					}
 					onChoose={() => sheet.open(TABLE)}
@@ -91,17 +91,18 @@ function UsageTable({ usage: { rows, all }, own }: { readonly usage: UsageShown;
 
 /** One line of the table. */
 function SpentRow({ name, spent: { input, output, cost } }: { readonly name: string; readonly spent: Spent }) {
+	const { t } = useMessages(messages);
 	return (
 		<Table.Row>
 			<Table.HeaderCell scope="row">{name}</Table.HeaderCell>
 			<Table.Cell align="end" measure="nowrap">
-				{tokensText(input)}
+				{t("usageTokens", input)}
 			</Table.Cell>
 			<Table.Cell align="end" measure="nowrap">
-				{tokensText(output)}
+				{t("usageTokens", output)}
 			</Table.Cell>
 			<Table.Cell align="end" measure="nowrap">
-				{costText(cost)}
+				{t("usageMoney", cost)}
 			</Table.Cell>
 		</Table.Row>
 	);

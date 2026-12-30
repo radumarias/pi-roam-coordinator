@@ -245,7 +245,8 @@ coordinator's own and those of archived and deleted threads.
 - It is counted while a thread works and at the end of each run, with what its subagents spent. Sessions from before this
   version count once they run again.
 - The cost is an estimate at the models' list prices. With a subscription you pay no such amount.
-- What a Private session spends isn't counted while it is Private, but is once it is shared again and runs. A thread moved
+- What a Private session spends isn't counted while it is Private, though what it spent before is, and the rest
+  is once it is shared again and runs. A thread moved
   to another project takes its usage along.
 - The coordinator reads the same when you ask it what something cost.
 

@@ -3,6 +3,7 @@
 import { type EpochMs, formatTime } from "@earendil-works/pi-roam/v1";
 import type { AlertEvent, AlertForm } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { costText, tokensText } from "./spent.ts";
 
 /** The short name of day `day` of the week, 1 Monday to 7 Sunday. */
 const weekday = (day: number) =>
@@ -333,6 +334,8 @@ export const messages = coordinatorPlugin.messages({
 		usageCost: "Cost",
 		usageOthers: "Archived, deleted and others",
 		usageAll: "Total",
+		usageMoney: costText,
+		usageTokens: tokensText,
 		usageAbout:
 			"Counted as threads work, at the models' list prices: what a subscription or your provider bills may differ.",
 		files: "Files",
@@ -700,6 +703,8 @@ export const messages = coordinatorPlugin.messages({
 		usageCost: "Kosten",
 		usageOthers: "Archivierte, gelöschte und andere",
 		usageAll: "Gesamt",
+		usageMoney: costText,
+		usageTokens: tokensText,
 		usageAbout:
 			"Gezählt, während die Threads arbeiten, zu den Listenpreisen der Modelle: Was ein Abo oder dein Anbieter berechnet, kann abweichen.",
 		files: "Dateien",

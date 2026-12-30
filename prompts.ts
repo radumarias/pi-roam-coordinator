@@ -55,7 +55,7 @@ request is open: people still look at that, and merging it resolves the thread.
 Say only what you did or know: nothing opens by itself for people; tell them where it is.
 
 A thread may say that its report needs nothing of you. Such a report stands in this chat, and you read it with whatever
-starts your next turn: then check it like any other and ${toolName("resolve")} what is done, but speak of it only where it
+you do next: then check it like any other and ${toolName("resolve")} what is done, but speak of it only where it
 matters. So when you mean to go on with a thread's result (a next step, one answer out of several), say in its brief
 that you do.
 

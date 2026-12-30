@@ -40,9 +40,8 @@ import { makeTool } from "./make-tool.ts";
 import { serveOwnChat } from "./own-chat.ts";
 import { heldBack } from "./own-work.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
-import { type AskCall, QuietCall, runEnded } from "./run-end.ts";
+import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
-import { toolName } from "./tool-names.ts";
 import { coordinatorTools, noteTool, quietTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
 import { isMadeFor, needsFolder } from "./work.ts";
@@ -85,8 +84,6 @@ export default defineFacet((host, self) => {
 	});
 	/** The conversations that have the folder in the run under way: asked once each, before the first tool. */
 	const folder: Ready = new Map();
-	/** The latest call that said that its run's report needs nothing: after a restart, the coordinator is woken. */
-	const quiet = new QuietCall(toolName("quiet"));
 	let here: SessionObjects["here"] | undefined;
 	switchedTools(self, CoordinatorToolsKind, [makeTool(() => here)], COORDINATORS);
 	switchesTools(self, CoordinatorToolsKind, {
@@ -107,9 +104,8 @@ export default defineFacet((host, self) => {
 			: partOf(
 					held,
 					objects,
-					// `watching` first: it sees what the others refuse, too.
-					[watching(objects, quiet), asked, readying(held, objects, folder)],
-					ending(held, objects, questions, turns, folder, quiet),
+					[asked, readying(held, objects, folder)],
+					ending(held, objects, questions, turns, folder),
 				);
 	});
 });
@@ -234,16 +230,6 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 	});
 }
 
-/** Has `quiet` see what the main conversation calls. */
-function watching(objects: SessionObjects, quiet: QuietCall): Hook {
-	return hook(ToolTask, {
-		beforeTool: (call, api) => {
-			if (isMain(api.conversationId, objects)) quiet.sees(call);
-			return undefined;
-		},
-	});
-}
-
 /** Has the coordinator hand work on instead of doing it (see `own-work.ts`). */
 function handingOn(objects: SessionObjects): Hook {
 	return hook(ToolTask, {
@@ -263,13 +249,12 @@ function ending(
 	questions: ReadonlyMap<string, AskCall>,
 	turns: Turns,
 	folder: Ready,
-	quiet: QuietCall,
 ): Hook {
 	return hook(GenerationTask, {
 		onRunEnd: async (end, api, context) => {
 			if (!isMain(api.conversationId, objects)) return;
 			folder.clear();
-			const reading = runEnded(end, api, questions, quiet.latest, context);
+			const reading = runEnded(end, api, questions, context);
 			await turns.in("ended", async () => {
 				const run = await reading;
 				if (run === undefined) return;

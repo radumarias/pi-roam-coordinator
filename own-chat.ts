@@ -23,10 +23,12 @@ export function serveOwnChat(host: FacetHost<PiRoamPrincipal>): void {
 					const message = { role: "user", content, timestamp: epochNow() } as const;
 					return main.commit(async (tx) => {
 						if ((await tx.submissionByRequest(main.id, requestId)) !== undefined) return "placed";
-						// While it works this would wait unseen, and be read before what waits for the run's end; what waits
-						// still after a Stop would start with it.
-						if ((await tx.doc(LiveDoc, main.id)).run !== undefined) return "busy";
-						if ((await tx.doc(InboxDoc, main.id)).items.length > 0) return "stopped";
+						const inputs = (await tx.doc(InboxDoc, main.id)).items.filter(({ mode }) => mode !== "write");
+						const isAtWork = (await tx.doc(LiveDoc, main.id)).run !== undefined;
+						if (!isAtWork && inputs.length > 0) return "stopped";
+						// What is written goes before them.
+						const isLater = inputs.some((one) => threadOf(one.entry) === threadOf(entry));
+						if (isAtWork && isLater) return "waits";
 						await main.admit(tx, { type: "write", requestId, entry: { ...entry, model: [message] } });
 						return "placed";
 					}, ctx);
@@ -35,4 +37,10 @@ export function serveOwnChat(host: FacetHost<PiRoamPrincipal>): void {
 		},
 		{ admit: serverOnly },
 	);
+}
+
+/** The thread a report's `entry` is of. */
+function threadOf(entry: { readonly data?: unknown } | undefined): unknown {
+	// Cast: read as far as it is there; Roam keeps what is drawn beside who it is from.
+	return (entry?.data as { readonly drawn?: { readonly thread?: unknown } } | undefined)?.drawn?.thread;
 }

@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { QuietCall, runEnded } from "../run-end.ts";
+import { runEnded } from "../run-end.ts";
+import { toolName } from "../tool-names.ts";
 
 type End = Parameters<typeof runEnded>[0];
 type Api = Parameters<typeof runEnded>[1];
@@ -45,54 +46,84 @@ const run = [input, calling, answer];
 
 describe("a run's end", () => {
 	it("knows the question it asked, not recorded yet", async () => {
-		const ended = await runEnded(end, conversation(run), QUESTIONS, undefined, context);
+		const ended = await runEnded(end, conversation(run), QUESTIONS, context);
 		assert.deepEqual(ended?.asks, [{ request: "r1", text: "Keep it? [Yes / No]", cut: false }]);
 		assert.equal(ended?.text, "Asked.");
 	});
 
 	it("names it once where it is recorded", async () => {
 		const recorded = [input, calling, { ...raised, id: 3 }, { ...answer, id: 4 }];
-		const ended = await runEnded(
-			{ ...end, last: 4 } as unknown as End,
-			conversation(recorded),
-			QUESTIONS,
-			undefined,
-			context,
-		);
+		const ended = await runEnded({ ...end, last: 4 } as unknown as End, conversation(recorded), QUESTIONS, context);
 		assert.deepEqual(
 			ended?.asks.map(({ request }) => request),
 			["r1"],
 		);
 	});
 
-	it("needs nothing where the thread said so, unless it was told more since", async () => {
-		const result = {
-			kind: "pi.tool_result",
-			model: [{ role: "toolResult", toolCallId: CALL, toolName: "code", content: [], isError: false, timestamp: 3 }],
+	describe("needs nothing", () => {
+		const QUIET = toolName("quiet");
+		type Part = Omit<Entry, "id">;
+		/** One turn of the model's that calls `names`, each with its result. */
+		const calls = (...names: readonly string[]): Part => ({
+			kind: "pi.assistant",
+			model: [
+				{
+					role: "assistant",
+					content: names.map((name, at) => ({ type: "toolCall", id: `call-${at}`, name, arguments: {} })),
+					timestamp: 2,
+				},
+			],
+		});
+		/** What came of a call; a script's own calls are `names`. */
+		const result = (names?: readonly string[], isError = false): Part => {
+			const details = names && { calls: names.map((name, id) => ({ id, name, args: "{}", status: "ok" })) };
+			const said = {
+				role: "toolResult",
+				toolCallId: "call-0",
+				toolName: "code",
+				content: [],
+				isError,
+				timestamp: 3,
+			};
+			return { kind: "pi.tool_result", model: [{ ...said, ...(details && { details }) }] };
 		};
-		const quiet = async (entries: readonly Omit<Entry, "id">[], call = ASKED) => {
-			const all = entries.map((entry, at) => ({ ...entry, id: at + 1 }));
+		const said = { ...answer.model[0]!, content: [{ type: "text", text: "All done." }] };
+		const done: Part = { kind: "pi.assistant", model: [said] };
+		const isQuiet = async (...parts: readonly Part[]) => {
+			const all = [input, ...parts].map((entry, at) => ({ ...entry, id: at + 1 }));
 			const whole = { kind: "answered", first: 1, last: all.length } as unknown as End;
-			return (await runEnded(whole, conversation(all), QUESTIONS, call, context))?.quiet;
+			return (await runEnded(whole, conversation(all), QUESTIONS, context))?.quiet;
 		};
-		assert.equal(await quiet([input, calling, result, answer]), true);
-		assert.equal(await quiet([input, calling, result, answer], ""), false);
-		assert.equal(await quiet([input, calling, result, input, answer]), false);
-		// Something went wrong, or it isn't all there.
-		const failed = { ...result, model: [{ ...result.model[0], isError: true }] };
-		assert.equal(await quiet([input, calling, failed, answer]), false);
-		const cut = { ...answer, model: [{ ...answer.model[0], stopReason: "length" }] };
-		assert.equal(await quiet([input, calling, result, cut]), false);
-		const empty = { ...answer, model: [{ ...answer.model[0], content: [] }] };
-		assert.equal(await quiet([input, calling, result, empty]), false);
-		// Said in another run, before another call, or beside one whose end it didn't know.
-		assert.equal(await quiet([input, answer]), false);
-		const other = (...ids: readonly string[]) => {
-			const content = ids.map((id) => ({ type: "toolCall", id, name: "code", arguments: {} }));
-			return { ...calling, model: [{ role: "assistant", content, timestamp: 2 }] };
-		};
-		assert.equal(await quiet([input, calling, result, other("call-2"), result, answer]), false);
-		assert.equal(await quiet([input, other(CALL, "call-2"), result, result, answer]), false);
+
+		it("where the thread said so last, itself or in a script", async () => {
+			assert.equal(await isQuiet(calls(QUIET), result(), done), true);
+			assert.equal(await isQuiet(calls("codemode"), result([QUIET]), done), true);
+			assert.equal(await isQuiet(calls("bash"), result(), calls(QUIET), result(), done), true);
+		});
+
+		it("but not where it didn't, did more or was told more", async () => {
+			assert.equal(await isQuiet(done), false);
+			assert.equal(await isQuiet(calls("bash"), result(), done), false);
+			assert.equal(await isQuiet(calls(QUIET), result(), calls("bash"), result(), done), false);
+			assert.equal(await isQuiet(calls(QUIET), result(), input, done), false);
+		});
+
+		it("nor where it didn't know yet what came of a call beside it", async () => {
+			assert.equal(await isQuiet(calls(QUIET, "bash"), result(), result(), done), false);
+			// One that Roam refused before it began is listed, too.
+			assert.equal(await isQuiet(calls("codemode"), result(["bash", QUIET]), done), false);
+			assert.equal(await isQuiet(calls("codemode"), result([QUIET, "bash"]), done), false);
+		});
+
+		it("nor where something went wrong or its words aren't all there", async () => {
+			assert.equal(await isQuiet(calls(QUIET), result(undefined, true), done), false);
+			assert.equal(await isQuiet(calls("codemode"), result([QUIET], true), done), false);
+			assert.equal(
+				await isQuiet(calls(QUIET), result(), { ...done, model: [{ ...said, stopReason: "length" }] }),
+				false,
+			);
+			assert.equal(await isQuiet(calls(QUIET), result(), { ...done, model: [{ ...said, content: [] }] }), false);
+		});
 	});
 
 	it("takes none of another run's or a subagent's, and none that Roam refused", async () => {
@@ -101,19 +132,6 @@ describe("a run's end", () => {
 			["call-3", { args: ARGS, request: "r3" }],
 			[`${CALL}/c2`, { args: ARGS }],
 		]);
-		assert.deepEqual((await runEnded(end, conversation(run), others, undefined, context))?.asks, []);
+		assert.deepEqual((await runEnded(end, conversation(run), others, context))?.asks, []);
 	});
-});
-
-it("takes only a call that is alone in its script for one that nothing is needed", () => {
-	const quiet = new QuietCall("quiet");
-	const calls = (...all: readonly (readonly [string, string])[]) => {
-		for (const [id, name] of all) quiet.sees({ id, name });
-		return quiet.latest;
-	};
-	assert.equal(calls(["a", "codemode"], ["a/c1", "quiet"]), "a/c1");
-	assert.equal(calls(["b", "codemode"], ["b/c1", "bash"], ["b/c2", "quiet"]), undefined);
-	assert.equal(calls(["c", "codemode"], ["c/c1", "quiet"], ["c/c2", "bash"]), undefined);
-	assert.equal(calls(["d", "quiet"]), "d");
-	assert.equal(calls(["e", "codemode"], ["e/c1", "quiet"]), "e/c1");
 });

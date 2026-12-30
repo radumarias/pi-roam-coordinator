@@ -6,6 +6,7 @@ import { type Context, type EpochMs, epochNow, NO_TIME } from "@earendil-works/p
 import type { EntryId, EntryRecord, GenerationHooks } from "@earendil-works/pi-roam/v1/worker";
 import { isInput, questionOf, readRun, type Source, saidAt } from "./history.ts";
 import type { Question, Run } from "./run.ts";
+import { toolName } from "./tool-names.ts";
 
 type OnRunEnd = GenerationHooks["onRunEnd"];
 type End = Parameters<OnRunEnd>[0];
@@ -20,15 +21,11 @@ const PAGE = 100;
 /** A call that asked a person something: its whole arguments, and the request it raised once it did. */
 export type AskCall = { readonly args: string; readonly request?: string };
 
-/**
- * The run that ended with `end`; `asked` the latest calls that asked something, `quietCall` the latest that said that
- * nothing is needed of the coordinator. `undefined` for one that placed nothing.
- */
+/** The run that ended with `end`; `asked` the latest calls that asked something. `undefined` for one that placed nothing. */
 export async function runEnded(
 	end: End,
 	api: Api,
 	asked: ReadonlyMap<string, AskCall>,
-	quietCall: string | undefined,
 	context: Context,
 ): Promise<Run | undefined> {
 	const endedAt = epochNow();
@@ -43,49 +40,37 @@ export async function runEnded(
 	const { text, ...read } = await readRun(entries, { back, whole: (call) => asked.get(call)?.args });
 	const asks = [...read.asks, ...unrecorded(entries, read.asks, asked)];
 	const before = await lastSaidBefore(first, back);
-	const quiet = text !== "" && quietCall !== undefined && isLastCall(entries, quietCall);
+	const quiet = text !== "" && saidNothingNeeded(entries);
 	return { ...read, asks, ...outcomeOf(end, text), run: last, endedAt, before, quiet };
 }
 
+/** The tool that says that nothing is needed of the coordinator. */
+const QUIET = toolName("quiet");
+
 /**
- * Whether the run of `entries` called nothing after or beside `call`, which went well, was told nothing more since, and
- * said all it had to say.
+ * Whether the last thing the run of `entries` called was `quiet`, by itself: beside another call its thread didn't know
+ * yet what comes of that. Not where the call failed, the thread was told more since or its last words were cut off.
  */
-function isLastCall(entries: readonly EntryRecord[], call: string): boolean {
+function saidNothingNeeded(entries: readonly EntryRecord[]): boolean {
 	const at = entries.findLastIndex((entry) => callsIn(entry).length > 0);
 	if (at < 0) return false;
-	const calls = callsIn(entries[at]!);
-	if (calls.length !== 1 || calls[0] !== scriptOf(call)) return false;
-	return !entries.slice(at).some((entry) => {
+	const [call, ...others] = callsIn(entries[at]!);
+	if (others.length > 0) return false;
+	const since = entries.slice(at);
+	const result = since.map(({ model }) => model?.[0]).find((message) => message?.role === "toolResult");
+	if (result === undefined || result.isError) return false;
+	const names = call!.name === QUIET ? [QUIET] : callsOf(result.details);
+	if (names.length !== 1 || names[0] !== QUIET) return false;
+	return !since.some((entry) => {
 		const message = entry.model?.[0];
-		if (message?.role === "toolResult") return message.isError;
 		return isInput(entry) || (message?.role === "assistant" && message.stopReason === "length");
 	});
 }
 
-/** A script's calls are named after its own: the script's id, or that of a call by itself. */
-const scriptOf = (call: string) => call.split("/")[0]!;
-
-/** The latest call of the tool `name` that was by itself: beside others its thread didn't know yet what comes of those. */
-export class QuietCall {
-	latest: string | undefined;
-	readonly #name: string;
-	/** The latest script that called something else. */
-	#mixed = "";
-
-	constructor(name: string) {
-		this.#name = name;
-	}
-
-	/** Takes note of `call` as it begins. */
-	sees({ id, name }: { readonly id: string; readonly name: string }): void {
-		const script = scriptOf(id);
-		if (name === this.#name) this.latest = this.#mixed === script ? undefined : id;
-		else if (id !== script) {
-			this.#mixed = script;
-			if (this.latest !== undefined && scriptOf(this.latest) === script) this.latest = undefined;
-		}
-	}
+/** The names of what a script called, from its result's `details`: also what was refused before it began. */
+function callsOf(details: unknown): readonly unknown[] {
+	const calls = (details as { readonly calls?: { readonly name: unknown }[] } | undefined)?.calls;
+	return Array.isArray(calls) ? calls.map(({ name }) => name) : [];
 }
 
 /** How it ended, with its answer or what failed. */
@@ -101,18 +86,19 @@ function unrecorded(
 	recorded: readonly Question[],
 	asked: ReadonlyMap<string, AskCall>,
 ): Question[] {
-	const calls = new Set(entries.flatMap(callsIn));
+	const calls = new Set(entries.flatMap(callsIn).map(({ id }) => id));
 	return [...asked].flatMap(([call, { args, request }]): Question[] => {
-		if (request === undefined || !calls.has(scriptOf(call))) return [];
+		// A script's calls are named after its own.
+		if (request === undefined || !calls.has(call.split("/")[0]!)) return [];
 		return recorded.some((one) => one.request === request) ? [] : [{ request, ...questionOf(args) }];
 	});
 }
 
 /** The calls the agent made in `entry`. */
-function callsIn({ model }: EntryRecord): readonly string[] {
+function callsIn({ model }: EntryRecord) {
 	const message = model?.[0];
 	if (message?.role !== "assistant") return [];
-	return message.content.flatMap((part) => (part.type === "toolCall" ? [part.id] : []));
+	return message.content.flatMap((part) => (part.type === "toolCall" ? [part] : []));
 }
 
 async function entriesOf(first: EntryId, last: EntryId, api: Api, context: Context): Promise<EntryRecord[]> {

@@ -28,8 +28,9 @@ export const OwnChat = coordinatorPlugin.remote("own-chat", {
 	admission: obj({}),
 	methods: {
 		/**
-		 * Places an input there like `SessionControl.send`, but starts no run: the agent reads it with its next one.
-		 * Nothing is placed while one is under way (`busy`), or something waits that the next one begins with (`stopped`).
+		 * Places an input there like `SessionControl.send`, but starts no run: the agent reads it with its next turn, of the
+		 * run under way too. Nothing is placed while an earlier input of the same thread waits for that run's end
+		 * (`waits`), or the chat was stopped with one still there, which would start (`stopped`).
 		 */
 		place: method(
 			obj({
@@ -38,7 +39,7 @@ export const OwnChat = coordinatorPlugin.remote("own-chat", {
 				entry: obj({ kind: str(), data: unknown() }),
 				requestId: str(),
 			}),
-			oneOf("placed", "busy", "stopped"),
+			oneOf("placed", "waits", "stopped"),
 		),
 	},
 });

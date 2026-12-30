@@ -352,25 +352,31 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>, ran?: Se
 			const from = after === undefined ? {} : { after };
 			const page = await store.reports.ofCoordinator.page({ coordinator }, 20, root, from);
 			for (const report of page.items) {
-				if (!(await isHome(await ownOf(known, root), root))) return;
+				const own = await ownOf(known, root);
+				if (!(await isHome(own, root))) return;
 				const { session, run, outcome } = report;
 				const isQuiet = outcome === "answered" && (await quiet.is({ coordinator, session, run }, root));
 				const waiting = [...(held.get(session) ?? []), report];
-				// What needs nothing waits while the coordinator works, but not when something follows that does.
-				if (isQuiet && waiting.length > 1) {
+				// What needs nothing may have to wait, but not when something follows that does.
+				if (isQuiet && (waiting.length > 1 || stopped.has(own.session))) {
 					held.set(session, waiting);
 					continue;
 				}
 				for (const one of waiting) {
 					const row = { coordinator, session, run: one.run };
-					// First: told this way, it is never tried the quiet way again, where it would be placed twice.
-					if (one !== report) await quiet.drop(row, root);
-					if (!(await send(known, one, isQuiet, root))) {
+					// It may have been placed before, without this having noted it.
+					let went = (isQuiet || one !== report) && (await send(known, one, true, root));
+					if (!went && !isQuiet) {
+						// First: told this way, it is never tried the quiet way again, where it would be placed twice.
+						if (one !== report) await quiet.drop(row, root);
+						went = await send(known, one, false, root);
+					}
+					if (!went) {
 						if (isQuiet) held.set(session, waiting);
 						break;
 					}
 					await store.delivered(row, root);
-					if (isQuiet) await quiet.drop(row, root);
+					if (isQuiet || one !== report) await quiet.drop(row, root);
 				}
 				if (!isQuiet) held.delete(session);
 			}
@@ -399,14 +405,14 @@ async function deliverable(known: Known, session: SessionId, root: Ctx<PiRoamPri
 }
 
 /**
- * Puts a thread's report before the coordinator, once per run, a `quiet` one without waking it, once it does nothing;
- * `false` while it can't go (see `deliverable`).
+ * Puts a thread's report before the coordinator, once per run, a `quiet` one without waking it;
+ * `false` while it can't go (see `deliverable`, `OwnChat`).
  */
 async function send(known: Known, report: StoredReport, quiet: boolean, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
 	const { session, run, outcome, text, said } = report;
 	// Before anything is started for it.
 	const before = await deliverable(known, session, root);
-	if (before === undefined || (quiet && stopped.has(before.chat))) return false;
+	if (before === undefined) return false;
 	const made = outcome === "missed" ? [] : await madeIn(session, root);
 	const control = await root.get(SessionControl, { session: before.chat });
 	// Its worker is up once it answered: from here to the send nothing waits, so both are looked at now.

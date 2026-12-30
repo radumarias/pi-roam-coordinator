@@ -6,11 +6,15 @@ import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 
 /** What the words of a limit on use have. */
 const LIMIT =
-	/(?:usage|rate|requests?|tokens?|spend|spending|weekly|daily|monthly|session|hours?).{0,3}limit|too many requests|quota|allowance|(?<![\w.])429(?!\w)|requested \d+s retry delay|throttl|rate increased too quickly|resource.?exhausted/i;
+	/(?:usage|rate|requests?|tokens?|spend|spending|weekly|daily|monthly|session|hours?).{0,3}limit|too many requests|quota|allowance|requested \d+s retry delay|throttl|rate increased too quickly|resource.?exhausted/i;
 
 /** What waiting never changes, whatever else is said: one request that is too large, or a model the plan is without. */
 const NEVER =
-	/insufficient_quota|too (?:large|long)|model token limit|token limit exceeded|exceeds the limit of|(?<!\w)413(?!\w)|(?:size|image|file|context).{0,8}limit|context.{0,3}(?:length|window)|not available on|not.included|extra usage is required/i;
+	/insufficient_quota|too (?:large|long)|model token limit|token limit exceeded|exceeds the limit of|(?:size|image|file|context).{0,8}limit|context.{0,3}(?:length|window)|not available on|not.included|extra usage is required/i;
+
+/** What a failure of the model begins with, before what the provider said, and the status that may begin with. */
+const MODEL = "model_error: ";
+const STATUS = /^(?:[^(:]{0,40}\()?(\d{3})(?!\w)/;
 
 /** A limit on how much in a time, which passes. */
 const RATE = /rate.?limit|per.?(?:day|minute)|too many requests|throttl/i;
@@ -22,7 +26,9 @@ const PEOPLE = /billing|credit|payment|out of budget|available balance|workplace
 export function isLimit(text: string, now: EpochMs): boolean {
 	// A page to read more on says nothing of what happened.
 	const words = text.replace(/https?:\/\/\S+/g, "");
-	if (!words.startsWith("model_error: ") || !LIMIT.test(words) || NEVER.test(words)) return false;
+	if (!words.startsWith(MODEL)) return false;
+	const [, status] = STATUS.exec(words.slice(MODEL.length)) ?? [];
+	if (status === "413" || NEVER.test(words) || !(status === "429" || LIMIT.test(words))) return false;
 	return !PEOPLE.test(words) || RATE.test(words) || waitsIn(words, now).length > 0;
 }
 

@@ -14,6 +14,7 @@ import {
 	NO_TIME,
 	nul,
 	obj,
+	opt,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -43,8 +44,8 @@ export const LimitStore = coordinatorPlugin.local("limit", {
 		put: method(obj({ ...Of, ...One, ...Tried }), nul()),
 		/** Those that are due, and when the next after them is (`NO_TIME`: there is none). */
 		due: method(obj({ at: EpochMs }), obj({ due: arr(obj({ ...Of, ...One })), next: EpochMs })),
-		/** Changes when one is next, unless that is another time than `from` by now. */
-		move: method(obj({ ...One, from: EpochMs, to: EpochMs }), nul()),
+		/** Changes when one is next, and whose it is, unless that is another time than `from` by now. */
+		move: method(obj({ ...One, coordinator: opt(CoordinatorId), from: EpochMs, to: EpochMs }), nul()),
 		/** One's run came to something else, or it isn't to go on; whether it still waited. */
 		forget: method(obj(One), bool()),
 		clear: method(obj(Of), nul()),
@@ -102,9 +103,10 @@ export function serveLimitStore(host: FacetHost<PiRoamPrincipal>): void {
 				}
 				return { due, next: NO_TIME };
 			},
-			move: ({ session, from, to }, ctx) =>
+			move: ({ session, coordinator, from, to }, ctx) =>
 				self.tx(async (tx) => {
-					if ((await tx.get(limits, { session }))?.at === from) tx.update(limits, { session }, { at: to });
+					const row = await tx.get(limits, { session });
+					if (row?.at === from) tx.put(limits, { ...row, coordinator: coordinator ?? row.coordinator, at: to });
 					return null;
 				}, ctx),
 			forget: (key, ctx) =>

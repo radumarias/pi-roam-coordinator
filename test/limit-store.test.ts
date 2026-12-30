@@ -71,7 +71,17 @@ it("says whether what is called off still waited, and forgets a deleted project'
 	await store.put({ coordinator: tea, session: black, tries: 1, at: epochOf(60) }, context);
 	await store.put({ coordinator: shop, session: oolong, tries: 1, at: epochOf(70) }, context);
 	assert.equal(await store.forget({ session: green }, context), true);
+	await store.move({ session: black, coordinator: shop, from: epochOf(60), to: epochOf(60) }, context);
 	await store.clear({ coordinator: tea }, context);
-	assert.deepEqual([await waiting(), await waiting(shop)], [[], [[oolong, 70]]]);
+	assert.deepEqual(
+		[await waiting(), await waiting(shop)],
+		[
+			[],
+			[
+				[black, 60],
+				[oolong, 70],
+			],
+		],
+	);
 	await close();
 });

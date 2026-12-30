@@ -48,9 +48,9 @@ describe("a run's end", () => {
 	it("knows the question it asked, not recorded yet", async () => {
 		const ended = await runEnded(end, conversation(run), QUESTIONS, context);
 		assert.deepEqual(ended?.asks, [{ request: "r1", text: "Keep it? [Yes / No]", cut: false }]);
-		assert.deepEqual([ended?.text, ended?.acted], ["Asked.", true]);
+		assert.deepEqual([ended?.text, ended?.calls], ["Asked.", 1]);
 		const plain = { ...end, first: 3 } as unknown as End;
-		assert.equal((await runEnded(plain, conversation(run), QUESTIONS, context))?.acted, false);
+		assert.equal((await runEnded(plain, conversation(run), QUESTIONS, context))?.calls, 0);
 	});
 
 	it("names it once where it is recorded", async () => {

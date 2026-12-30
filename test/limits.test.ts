@@ -153,7 +153,7 @@ describe("a run that ends at its model's usage limit", () => {
 
 		// One that did some work before it reached the limit again begins anew.
 		await limitedUntil(world, tea, thread, NO_TIME, 5);
-		await ends(tea, thread, { text: "model_error: 429 Too Many Requests", acted: true });
+		await ends(tea, thread, { text: "model_error: 429 Too Many Requests", calls: 5 });
 		assert.equal((await kept(thread))?.tries, 1);
 
 		await tried(TRIES_MAX);
@@ -227,7 +227,7 @@ describe("a run that ends at its model's usage limit", () => {
 
 	it("isn't told to one that ran meanwhile, nor called off with other work", async () => {
 		const tea = await coordinatorAnswering(world, ["Heard one."]);
-		const thread = await green(tea);
+		const thread = await green(tea, "Tested.");
 		await pauseAll(world, tea, true);
 		await isTime(tea, thread, tea.session);
 		const waiting = (count: number, what: string) =>
@@ -244,6 +244,15 @@ describe("a run that ends at its model's usage limit", () => {
 			withTicks(ref, "mark")!.arrange({ id, to: "out" }, ctx),
 		);
 		assert.notEqual(await kept(thread), null);
+
+		// Told more while its word waits, it has work of its own again.
+		await isTime(tea, thread, tea.session);
+		await waiting(1, "its word again");
+		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "The tests, too." }, ctx));
+		assert.notEqual(await kept(thread), null);
+		await pauseAll(world, tea, false);
+		await saidIn(world, thread, (text) => text.includes("Tested."), "it done");
+		assert.equal(await kept(thread), null);
 	});
 
 	it("goes on in the project it was moved to", async () => {

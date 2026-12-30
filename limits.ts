@@ -37,6 +37,9 @@ type Root = Ctx<PiRoamPrincipal>;
 /** How long until one that does something else once it is time is looked at again. */
 const BUSY_MS = 60_000;
 
+/** How many tools a try calls at least that got on with the work, rather than only looked at how it stands. */
+const WORK_CALLS = 5;
+
 /**
  * Run `run` of `session` of `own` as its report is to say it, and whether it `goesOn`: one that failed on a limit is
  * tried again, which is noted, and says so; nothing is reported of those tries that fail as well until there are no more.
@@ -55,8 +58,8 @@ export async function limited(
 	const isLeft = before?.at === NO_TIME && (await takenBack(coordinator, session, root));
 	/** Whether this run was a try, and not one that someone gave it. */
 	const isTry = before?.at === NO_TIME && !isLeft;
-	// One that did some work before it reached the limit again begins anew.
-	const tries = before === null || run.acted === true ? 1 : before.tries + (isTry ? 1 : 0);
+	// One that got on before it reached the limit again begins anew.
+	const tries = before === null || (run.calls ?? 0) >= WORK_CALLS ? 1 : before.tries + (isTry ? 1 : 0);
 	const { text, endedAt, outcome } = run;
 	const isIt = outcome === "failed" && isLimit(text, endedAt) && (await namedAt(own, session, root)) !== undefined;
 	const again = isIt ? againAt(text, tries, endedAt) : undefined;
@@ -81,6 +84,14 @@ async function takenBack(coordinator: CoordinatorId, session: SessionId, root: R
 	return word !== undefined;
 }
 
+/** Notes that `session` ran and nothing is known of how that ended: a try is over, or not needed any more. */
+export async function limitUnknown(coordinator: CoordinatorId, session: SessionId, root: Root): Promise<void> {
+	const limits = await root.get(LimitStore, {});
+	if ((await limits.of({ session }, root))?.at !== NO_TIME) return;
+	await takenBack(coordinator, session, root);
+	await limits.forget({ session }, root);
+}
+
 /** Has those of `sessions`, threads of `coordinator` now, go on there that were moved from another project meanwhile. */
 export async function limitsMoved(
 	coordinator: CoordinatorId,
@@ -89,10 +100,12 @@ export async function limitsMoved(
 ): Promise<void> {
 	const limits = await root.get(LimitStore, {});
 	for (const row of (await limitsOf(sessions, root)).values()) {
+		const { session } = row;
 		if (row.coordinator === coordinator) continue;
 		// The word it waited for is in the other's queue.
-		const isLeft = row.at === NO_TIME && (await takenBack(row.coordinator, row.session, root));
-		await limits.put({ ...row, coordinator, at: isLeft ? epochNow() : row.at }, root);
+		const isLeft = row.at === NO_TIME && (await takenBack(row.coordinator, session, root));
+		// Unless a run of it ended meanwhile, which says more.
+		await limits.move({ session, coordinator, from: row.at, to: isLeft ? epochNow() : row.at }, root);
 	}
 }
 

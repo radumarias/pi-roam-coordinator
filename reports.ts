@@ -27,8 +27,7 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
-import { LimitStore } from "./limit-store.ts";
-import { limited, limitsMoved } from "./limits.ts";
+import { limited, limitsMoved, limitUnknown } from "./limits.ts";
 import { madeIn } from "./made.ts";
 import { authorNamed } from "./maker.ts";
 import { notifyMissed, notifyRun } from "./notify.ts";
@@ -115,17 +114,10 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 	await keepOwnSession(known, root);
 	const own = await ownOf(known, root);
 	const live = await sessionsAt(own, root);
-	const rows = await rowsOf(
-		known,
-		live.map(({ session }) => session),
-		root,
-	);
+	const sessions = live.map(({ session }) => session);
+	const rows = await rowsOf(known, sessions, root);
 	const { store, coordinator } = known;
-	await limitsMoved(
-		coordinator,
-		live.map(({ session }) => session),
-		root,
-	);
+	await limitsMoved(coordinator, sessions, root);
 	for (const one of live) {
 		const row = rows.get(one.session);
 		// Never heard of: its first run makes it known. (`look` lists it.)
@@ -134,7 +126,7 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 		if (isBusy(one)) await refreshed(one, looks, root);
 		else if (unseen(one.touchedAt, row.touchedAt, looks)) await missed(known, one, looks, root);
 	}
-	await markAbsent(known, own, new Set(live.map(({ session }) => session)), root);
+	await markAbsent(known, own, new Set(sessions), root);
 	await deliver(known, root);
 }
 
@@ -191,9 +183,7 @@ async function missed(
 		const line = explored ? EXPLORED : await newestLine(session, root);
 		await notifyMissed(coordinator, session, touchedAt, root);
 		await store.record({ ...seen, line, resolved: false, said: "", reports: [report] }, root);
-		// It may have been its try after a usage limit, of whose end nothing is known.
-		const limits = await root.get(LimitStore, {});
-		if ((await limits.of({ session }, root))?.at === NO_TIME) await limits.forget({ session }, root);
+		await limitUnknown(coordinator, session, root);
 		// It may have opened a pull request.
 		await askSoon(session, root);
 	});

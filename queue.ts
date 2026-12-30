@@ -217,6 +217,9 @@ async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root)
 	if (title === "") {
 		await queue.sending({ id }, root);
 		const text = await queue.text({ id }, root);
+		// With more to it than to go on after a usage limit it is no try but work, which is heard of.
+		if (text !== LIMIT_GO_ON && text.includes(LIMIT_GO_ON))
+			await (await root.get(LimitStore, {})).forget({ session: thread as SessionId }, root);
 		return give(acting, own, thread as SessionId, text, requestId, false, root);
 	}
 	const made =

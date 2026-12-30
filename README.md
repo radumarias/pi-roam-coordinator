@@ -255,7 +255,7 @@ coordinator's own and those of archived and deleted threads.
 A thread whose run ends at its model's usage limit goes on by itself, and so does the coordinator. The list says when.
 
 - That is when the limit resets, where the provider says so. Else it is tried again after 5 minutes, then after 10, 20
-  and 40, then each hour. After 12 tries in a row it is left to you, as any failure is.
+  and 40, then each hour. After 12 tries in a row that got nowhere it is left to you, as any failure is.
 - Write in the thread to have it go on now, perhaps after you gave it another model. Resolve it, or have the coordinator
   stop it, to keep it as it is.
 - What can't pass by waiting, such as an empty balance, is a failure as before.

@@ -3,12 +3,13 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, NO_TIME, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
 import { callAnswer } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace } from "../contract.ts";
-import { keepFirst, TRIES_MAX } from "../joined.ts";
+import { keepFirst } from "../joined.ts";
+import { JoinedStore } from "../joined-store.ts";
 import { ThreadMessages } from "../own.ts";
-import { ownOf, rowsOf, sessionsAt } from "../standing.ts";
+import { ownOf, sessionsAt } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { Turns } from "../turns.ts";
 import {
@@ -114,30 +115,47 @@ describe("a session with work of before", () => {
 
 	it("is tried again when it can't be read at first, and said to be unread in the end", async () => {
 		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const sessions = [await worked(world.pi, "Three shops."), await worked(world.pi, "Four shops.")];
+		for (const session of sessions) {
+			await saidIn(world, session, (said) => said.includes("shops."), "its answer");
+			await movedTo(tea, session);
+		}
+		/** Keeps the first report of `session` where the first `fails` reads of it fail; how many were tried. */
+		const kept = (session: SessionId, fails: number) =>
+			world.t.host.root(async (ctx) => {
+				const store = await ctx.get(CoordinatorStore, {});
+				const known = { store, coordinator: tea.coordinator, turns: new Turns() };
+				const live = (await sessionsAt(await ownOf(known, ctx), ctx)).find((one) => one.session === session)!;
+				const get = ctx.get.bind(ctx) as typeof ctx.get;
+				let tries = 0;
+				const failing = (...args: Parameters<typeof ctx.get>) => {
+					if ((args[0] as unknown) !== ThreadMessages) return get(...args);
+					tries += 1;
+					return tries > fails ? get(...args) : Promise.reject(new Error("no worker"));
+				};
+				Object.defineProperty(ctx, "get", { value: failing });
+				return (await keepFirst(known, live, ctx)) ? tries : 0;
+			}, context);
+		await eventually(async () => (await kept(sessions[0]!, 1)) === 2, "the second try");
+		await eventually(async () => (await kept(sessions[1]!, 9)) === 3, "the last");
+		await swept(world);
+		const chat = await chatOf(tea);
+		assert.match(chat, /> Three shops\./);
+		assert.match(chat, /is new here[^\n]*\n\n[^\n]*can't be read now/);
+		assert.equal(isNew(chat), 2);
+	});
+
+	it("isn't told of where it rested here long before a version that tells it", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard."]);
 		const session = await worked(world.pi, "Three shops.");
 		await answered(session, "Three shops.");
 		await movedTo(tea, session);
-		const store = { coordinator: tea.coordinator, turns: new Turns() };
-		/** Tries the first report while no session can be read. */
-		const failing = () =>
-			world.t.host.root(async (ctx) => {
-				const known = { ...store, store: await ctx.get(CoordinatorStore, {}) };
-				const [live] = await sessionsAt(await ownOf(known, ctx), ctx);
-				const get = ctx.get.bind(ctx) as typeof ctx.get;
-				const broken = (...args: Parameters<typeof ctx.get>) =>
-					(args[0] as unknown) === ThreadMessages ? Promise.reject(new Error("no worker")) : get(...args);
-				Object.defineProperty(ctx, "get", { value: broken });
-				await keepFirst(known, live!, true, ctx);
-				return (await rowsOf(known, [session], ctx)).has(session);
-			}, context);
-		await eventually(async () => {
-			const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
-			return threads.every(({ state }) => state === "idle");
-		}, "it idle");
-		for (let tries = 1; tries < TRIES_MAX; tries += 1) assert.equal(await failing(), false);
-		assert.equal(await failing(), true);
-		await swept(world);
-		assert.match(await chatOf(tea), /is new here[^\n]*\n\n[^\n]*can't be read now/);
+		await world.t.host.root(async (ctx) => {
+			await (await ctx.get(JoinedStore, {})).clear({ coordinator: tea.coordinator }, ctx);
+		}, context);
+		await swept(world, -1_000, -1_000);
+		await swept(world, -1_000, -1_000);
+		assert.equal(await chatOf(tea), "");
 	});
 
 	it("is reported to a coordinator that gives it work right away", async () => {
@@ -217,6 +235,18 @@ describe("a session without any", () => {
 		await notesOf(world, world.owner, tea, ([note]) => note?.line === "Three shops.", "its line");
 		await swept(world);
 		assert.equal(await chatOf(tea), "");
+	});
+
+	it("is followed from the first work it is given on: nothing went unseen before", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 3" }), "Three shops."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model });
+		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "Compare the shops" }, ctx));
+		const row = await world.t.host.root(async (ctx) => {
+			const store = await ctx.get(CoordinatorStore, {});
+			return (await store.whole.one.page({ coordinator: tea.coordinator, session: thread }, 1, ctx)).items[0];
+		}, context);
+		assert.ok(row !== undefined && row.touchedAt > NO_TIME);
 	});
 
 	it("isn't new to a coordinator that tells it something as it works", async () => {

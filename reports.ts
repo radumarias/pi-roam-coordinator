@@ -27,7 +27,8 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
-import { type First, firstReport, isNew, keepFirst, pastOf } from "./joined.ts";
+import { type First, firstReport, isNew, keepFirst } from "./joined.ts";
+import { JoinedStore } from "./joined-store.ts";
 import { limited, limitsMoved, limitUnknown } from "./limits.ts";
 import { madeIn } from "./made.ts";
 import { authorNamed } from "./maker.ts";
@@ -122,15 +123,22 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 	const rows = await rowsOf(known, sessions, root);
 	const { store, coordinator } = known;
 	await limitsMoved(coordinator, sessions, root);
+	// Those that rested here long before a version came that tells of them stay as they are.
+	const isFirst = await (await root.get(JoinedStore, {})).begin({ coordinator }, root);
+	const longPast = epochNow() - (looks.longPastMs ?? LONG_PAST_MS);
 	let firsts = 0;
 	for (const one of live) {
 		const row = rows.get(one.session);
+		if (isFirst && row === undefined && one.touchedAt < longPast) {
+			await store.setThread({ coordinator, session: one.session, touchedAt: one.touchedAt }, root);
+			continue;
+		}
 		if (row?.here === false) await store.setThread({ coordinator, session: one.session, here: true }, root);
 		if (isBusy(one)) await refreshed(one, looks, root);
 		else if (!unseen(one.touchedAt, row?.touchedAt ?? NO_TIME, looks)) continue;
 		// `line`: known to a version that didn't note what it saw.
 		else if (row === undefined || (isNew(row) && row.line === "")) {
-			if (firsts < FIRSTS_MAX && (await keepFirst(known, one, true, root))) firsts += 1;
+			if (firsts < FIRSTS_MAX && (await keepFirst(known, one, root))) firsts += 1;
 		} else await missed(known, one, looks, root);
 	}
 	await markAbsent(known, own, new Set(sessions), root);
@@ -144,6 +152,8 @@ export type Looks = {
 	readonly started: Map<SessionId, EpochMs>;
 	/** How long a run's end may take to get here before it counts as missed. */
 	readonly arrivesMs: number;
+	/** How far back a thread of before is worth a word (`LONG_PAST_MS`). */
+	readonly longPastMs?: number;
 };
 
 /**
@@ -277,10 +287,11 @@ export function ended(host: Root, known: Known, session: SessionId, ended: Run):
 			const { store, coordinator, turns } = known;
 			await turns.in(`thread:${coordinator}:${session}`, async () => {
 				const row = await wholeOf(store, { coordinator, session }, root);
-				const news = await told(run, row, { coordinator, session }, explored, root);
+				const { isToKnow, ...news } = await told(run, row, { coordinator, session }, explored, root);
 				// First: it would be told loudly otherwise if this stopped in between.
 				const isQuiet = needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === "");
-				if (isQuiet) await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
+				if (isQuiet || isToKnow)
+					await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
 				const queue = await root.get(QueueStore, {});
 				const isRun = run.outcome === "answered" && (await queue.isRun({ thread: session, coordinator }, root));
 				const done = isRun && isQuiet && !news.asking && (await onlyReads(known, session, root));
@@ -346,10 +357,9 @@ async function told(
 	}
 	let first: First | undefined;
 	if (isNew(row) && run.before !== NO_TIME) {
-		// A worker of a version before doesn't say where the run began.
-		const past = explored ? undefined : await pastOf(thread.session, run.first ?? run.run, root);
-		// Named the same way.
-		first = await firstReport(thread, { run: run.run - 1, at: run.before, explored }, past, root);
+		// Named the same way. A worker of a version before doesn't say where the run began.
+		const named = { run: run.run - 1, at: run.before, until: run.first ?? run.run, explored };
+		first = await firstReport(thread, named, root);
 	}
 	reports.push(...(first?.reports ?? []));
 	// A run going on with a failed one begins with what was told of that.
@@ -358,24 +368,23 @@ async function told(
 	said = saidText(said, await Promise.all(lately.map((one) => lineSaid(one, known, root))));
 	const settled = new Set(run.said.flatMap((one) => (one.kind === "settled" ? [one.request] : [])));
 	const questions = known.filter(({ request }) => !settled.has(request)).slice(-QUESTIONS_KEPT);
+	const open = await openOf(questions, root);
 	const seen = {
 		taken: run.run,
 		touchedAt: run.endedAt,
 		here: true,
 		givenAt: NO_TIME,
 		questions,
-		asking: (await openOf(questions, root)).length > 0,
+		asking: open.length > 0,
 	};
-	const before = row?.line || first?.line || "";
-	if (run.outcome === "stopped" || !run.news) return { ...seen, line: before, said, reports };
-	const line = lineOf(run.text) || before;
+	// Only where there is none: it may be given another meanwhile.
+	const had = row?.line || first === undefined ? {} : { line: first.line };
+	if (run.outcome === "stopped" || !run.news) return { ...seen, ...had, said, reports, isToKnow: false };
+	const line = lineOf(run.text) || row?.line || first?.line || "";
 	// Work, or a person's words in a thread that waited for an answer: they answer it, with or without its card. One that
 	// ends with a question waits for a person, in their list; the coordinator hears of it with the answer.
-	const wasOpen = first?.questions ?? [];
-	const asked =
-		row?.asking === true ||
-		wasOpen.some(({ request }) => settled.has(request)) ||
-		(await openOf(wasOpen, root)).length > 0;
+	const isOpen = (one: Question) => settled.has(one.request) || open.includes(one);
+	const asked = row?.asking === true || first?.questions.some(isOpen) === true;
 	const worth = run.work || (asked && run.said.some(({ kind }) => kind === "wrote"));
 	const outcomes = await Promise.all(
 		run.asks.filter(({ request }) => !settled.has(request)).map(({ request }) => outcomeOf(request, root)),
@@ -385,7 +394,6 @@ async function told(
 	// What people have done in one that just came is part of what was done before: the coordinator hears it, too.
 	const isToKnow = !worth && first !== undefined && run.outcome === "answered";
 	if ((worth || isToKnow) && !asks) {
-		if (isToKnow) await (await root.get(QuietStore, {})).mark({ ...thread, run: run.run }, root);
 		reports.push({
 			run: run.run,
 			at: run.endedAt,
@@ -395,7 +403,7 @@ async function told(
 		});
 		said = "";
 	}
-	return { ...seen, line, resolved: false, said, reports };
+	return { ...seen, line, resolved: false, said, reports, isToKnow };
 }
 
 /** What a person did in a thread, as a line for the coordinator; `""` for a question taken back. */

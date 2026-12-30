@@ -71,6 +71,7 @@ import { FileStore, serveFileStore } from "./file-store.ts";
 import { addFile, describeFile, dropFile } from "./files.ts";
 import { FollowStore, serveFollowStore, standsAt } from "./follow-store.ts";
 import { followsSet } from "./following.ts";
+import { JoinedStore, serveJoinedStore } from "./joined-store.ts";
 import { LetterStore, serveLetterStore } from "./letter-store.ts";
 import { decideLetter, dropLink, isElsewhere, serveLetters, write } from "./letters.ts";
 import { LimitStore, serveLimitStore } from "./limit-store.ts";
@@ -147,6 +148,7 @@ export default defineFacet((host, self) => {
 	serveLetterStore(host);
 	serveSpendStore(host);
 	serveLimitStore(host);
+	serveJoinedStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -551,6 +553,7 @@ export default defineFacet((host, self) => {
 				{ coordinator, place: workspace, goal: input.goal ?? "", limit: FIRST_LIMIT },
 				ctx,
 			);
+			await (await ctx.get(JoinedStore, {})).begin({ coordinator }, ctx);
 			await followsSet(coordinator, ctx);
 			// Waits until its own session is there.
 			if (input.explore === true) await askToExplore(coordinator, ctx);
@@ -578,6 +581,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(LetterStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(SpendStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(LimitStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(JoinedStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

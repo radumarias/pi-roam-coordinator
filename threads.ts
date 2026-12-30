@@ -38,7 +38,7 @@ import {
 	type Told,
 } from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
-import { keepFirst } from "./joined.ts";
+import { hasWorked, keepFirst } from "./joined.ts";
 import { LetterStore } from "./letter-store.ts";
 import { LimitStore } from "./limit-store.ts";
 import { MAKER } from "./maker.ts";
@@ -372,8 +372,8 @@ export async function give(
 async function seenFrom(known: Known, own: Own, thread: SessionId, isWork: boolean, root: Ctx<PiRoamPrincipal>) {
 	if (await isFollowed(known, thread, root)) return {};
 	const live = (await sessionsAt(own, root)).find(({ session }) => session === thread);
-	if (isWork && live !== undefined) {
-		await keepFirst(known, live, false, root);
+	if (isWork && live !== undefined && hasWorked(live)) {
+		await keepFirst(known, live, root);
 		return {};
 	}
 	return { touchedAt: live?.touchedAt ?? BEFORE_ALL };

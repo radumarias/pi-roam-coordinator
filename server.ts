@@ -76,7 +76,7 @@ import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
 import { decide, suggest } from "./suggest.ts";
 import { SuggestStore, serveSuggestStore } from "./suggest-store.ts";
-import { answers, look, note, read, resolve, send, setReadOnly, start, stop, tell } from "./threads.ts";
+import { answers, letWrite, look, note, read, resolve, send, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
 import { serveWorkStore, WorkStore } from "./work-store.ts";
 import { askSoon, ready, serveWork, setWork, shownFolders, shownWork } from "./worktrees.ts";
@@ -121,7 +121,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(PullStore, {})).forget({ session }, ctx);
 		await (await ctx.get(FollowStore, {})).forget({ session }, ctx);
 		await (await ctx.get(QuietStore, {})).forget({ session }, ctx);
-		await (await ctx.get(ReadOnlyStore, {})).forget({ id: session }, ctx);
+		await (await ctx.get(ReadOnlyStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -325,11 +325,16 @@ export default defineFacet((host, self) => {
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
 				readOnly: () => {
-					const kept = self.liveQuery(readers.marks.of, { coordinator }, { first: FOLDERS_MAX });
-					// Plain, so a worker has it at hand; the id of a session the caller doesn't see says nothing of it.
-					return self.derive([theRow(), kept], ([own, { rows }]) =>
-						own === null ? [] : rows.map(({ id }) => id),
-					);
+					const kept = self.liveQuery(readers.marks.of, { coordinator }, { first: NOTES_MAX });
+					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
+						const visible = new Set(sessions.split(" "));
+						return own === null ? [] : rows.flatMap(({ session }) => (visible.has(session) ? [session] : []));
+					});
+				},
+				onlyReads: () => {
+					const sessions = caller.kind === "agent" ? [caller.session] : [];
+					const kept = self.liveQuery(readers.marks.ofSessions, { sessions }, { first: 1 });
+					return self.derive([kept], ([{ rows }]) => rows.length > 0);
 				},
 				paused: () => {
 					const kept = self.liveQuery(pauses.pauses.of, { coordinator }, { first: 1 });
@@ -349,9 +354,7 @@ export default defineFacet((host, self) => {
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
 				suggest: (args, ctx) => suggest({ ...acting, suggestions }, args, ctx),
 				decide: (args, ctx) => decide({ ...acting, suggestions }, workspace, args, ctx),
-				setReadOnly: (args, ctx) => setReadOnly(acting, args, ctx),
-				mayWrite: async (_args, ctx) =>
-					caller.kind !== "agent" || !(await readers.has({ id: caller.session }, ctx)),
+				letWrite: ({ thread }, ctx) => letWrite(acting, thread, ctx),
 				setWork: (changes, ctx) =>
 					host().root(
 						async (root) => setWork({ coordinator, work, caller }, await ownOf(known, root), changes, root),

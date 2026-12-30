@@ -1,32 +1,37 @@
-// The store of which threads only read (`ReadOnlyStore`): a row each, by the session's id, or before there is one, by the
-// id of what waits in the queue to become it. A table of its own, beside the others.
+// The store of which threads only read (`ReadOnlyStore`): a row each. A table of its own, beside the others.
 
 import {
-	bool,
+	arr,
 	eq,
 	type FacetHost,
+	inArray,
 	method,
 	nul,
 	obj,
 	type PiRoamPrincipal,
 	queries,
 	query,
+	SessionId,
 	str,
 } from "@earendil-works/pi-roam/v1";
 import { CoordinatorId } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 
 const Of = obj({ coordinator: CoordinatorId });
-const One = obj({ id: str() });
+const One = obj({ session: SessionId });
 
 export const ReadOnlyStore = coordinatorPlugin.local("read-only", {
 	version: 1,
 	params: {},
 	members: {
-		/** A Coordinator's. */
-		marks: queries(One, { of: Of }),
-		has: method(One, bool()),
-		set: method(obj({ coordinator: CoordinatorId, id: str(), readOnly: bool() }), nul()),
+		marks: queries(One, {
+			/** A Coordinator's. */
+			of: Of,
+			/** Those among some threads. */
+			ofSessions: obj({ sessions: arr(str()) }),
+		}),
+		mark: method(obj({ coordinator: CoordinatorId, session: SessionId }), nul()),
+		/** It may change files, or is deleted. */
 		forget: method(One, nul()),
 		clear: method(Of, nul()),
 	},
@@ -34,9 +39,9 @@ export const ReadOnlyStore = coordinatorPlugin.local("read-only", {
 
 const ReadOnly = coordinatorPlugin.table("read-only", {
 	version: 1,
-	columns: { id: str(), coordinator: CoordinatorId },
-	key: ["id"],
-	indexes: { by_coordinator: ["coordinator", "id"] },
+	columns: { session: SessionId, coordinator: CoordinatorId },
+	key: ["session"],
+	indexes: { by_coordinator: ["coordinator", "session"] },
 });
 
 /** Serves `ReadOnlyStore` on `host`. */
@@ -46,25 +51,26 @@ export function serveReadOnlyStore(host: FacetHost<PiRoamPrincipal>): void {
 		return {
 			marks: self.queries(
 				marks,
-				{ map: ({ id }) => ({ id }) },
+				{ map: ({ session }) => ({ session }) },
 				{
 					// Index `by_coordinator`.
 					of: ({ coordinator }: { coordinator: CoordinatorId }) =>
 						query(ReadOnly)
 							.where((row) => eq(row.coordinator, coordinator))
-							.orderBy((row) => row.id),
+							.orderBy((row) => row.session),
+					// The key. Cast: ids compared as the text they are.
+					ofSessions: ({ sessions }: { sessions: string[] }) =>
+						query(ReadOnly).where((row) => inArray(row.session, sessions as SessionId[])),
 				},
 			),
-			has: async ({ id }, ctx) => (await marks.get({ id }, ctx)) !== undefined,
-			set: ({ coordinator, id, readOnly }, ctx) =>
+			mark: (row, ctx) =>
 				self.tx(async (tx) => {
-					if (readOnly) tx.put(marks, { id, coordinator });
-					else tx.delete(marks, { id });
+					tx.put(marks, row);
 					return null;
 				}, ctx),
-			forget: ({ id }, ctx) =>
+			forget: (key, ctx) =>
 				self.tx(async (tx) => {
-					tx.delete(marks, { id });
+					tx.delete(marks, key);
 					return null;
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>

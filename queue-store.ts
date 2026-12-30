@@ -69,6 +69,15 @@ export const newsId = () => `${NEWS}${crypto.randomUUID().slice(0, 8)}`;
 /** Whether what waits is such news: GitHub has it, too, so it is no work that must not be lost. */
 export const isNews = (id: string) => id.startsWith(NEWS);
 
+/** What the ids of new threads to be that only read begin with. */
+const READS = "reads-";
+
+/** An id for work that waits, `readOnly` where it is a new thread that only reads. */
+export const workId = (readOnly = false) => `${readOnly ? READS : ""}${crypto.randomUUID().slice(0, 8)}`;
+
+/** Whether what waits is to be a thread that only reads. */
+export const onlyReads = (id: string) => id.startsWith(READS);
+
 const One = obj({ id: str() });
 const OfCoordinator = obj({ coordinator: CoordinatorId });
 const OneOf = obj({ id: str(), coordinator: CoordinatorId });

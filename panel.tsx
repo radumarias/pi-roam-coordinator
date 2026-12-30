@@ -119,7 +119,6 @@ function Lists({ workspace, held, threads, shown }: PanelProps) {
 			<Overview
 				folders={held.data.folders.rows}
 				queue={queue.rows}
-				readOnly={held.data.readOnly}
 				suggested={held.data.suggested}
 				resolve={held.can.mark}
 				threads={threads}

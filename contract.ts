@@ -375,9 +375,11 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		/** What waits for room. */
 		queue: listOf(QueuedWork),
 		/** What the coordinator suggests to start. */
-		suggested: arr(Suggestion),
+		suggested: whileFollowed(arr(Suggestion)),
 		/** The threads that only read. */
-		readOnly: arr(str()),
+		readOnly: whileFollowed(arr(SessionId)),
+		/** Whether the calling session is one of those. */
+		onlyReads: bool(),
 	},
 	methods: {
 		setGoal: method(obj({ goal: Goal }), nul()),
@@ -409,10 +411,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		suggest: method(Suggest, Suggested),
 		/** Starts or dismisses what was suggested. */
 		decide: method(obj(Decide), nul()),
-		/** Has a thread only read, or change files again: a person's to do. */
-		setReadOnly: method(obj({ thread: SessionId, readOnly: bool() }), nul()),
-		/** Whether the calling session may change files. */
-		mayWrite: method(obj({}), bool()),
+		/** Has a thread that only read change files from now on: a person's to do. */
+		letWrite: method(obj({ thread: SessionId }), nul()),
 		/** Starts a thread: a new session in the workspace with `brief` as its first input, `words` the person's own. */
 		start: method(obj(Brief), Started),
 		/** Gives a thread more to do or to know; `steer`: into the run under way. */
@@ -452,6 +452,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"queue",
 				"suggested",
 				"readOnly",
+				"onlyReads",
 				"paused",
 				"memory",
 				"recall",
@@ -460,7 +461,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		},
 		mark: {
 			label: messages.message("tickMark"),
-			gives: ["read", "setResolved", "arrange", "decide", "setReadOnly"],
+			gives: ["read", "setResolved", "arrange", "decide", "letWrite"],
 			atLeast: participant,
 		},
 		coordinate: {
@@ -472,7 +473,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		report: {
 			label: messages.message("tickReport"),
 			for: "agents",
-			gives: ["read", "note", "ready", "mayWrite", "ended", "remember", "forget"],
+			gives: ["read", "note", "ready", "ended", "remember", "forget"],
 			atLeast: participant,
 		},
 		configure: {

@@ -193,7 +193,7 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 					return threadText({
 						goal,
 						isBeside: isMadeFor(read.session.value, objects.agent.location.value?.folder),
-						readOnly: read.readOnly.value?.includes(sessionOf(objects.here.info.value.workspace)) === true,
+						readOnly: isReading(held),
 					});
 			}
 		},
@@ -246,25 +246,18 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 	});
 }
 
-/** Refuses the tools that change files in a thread that only reads, to its subagents too; asked at each such call. */
+/** Refuses the tools that change files in a thread that only reads, to its subagents too. */
 function writing(held: HeldCoordinator): Hook {
 	return hook(ToolTask, {
-		beforeTool: async ({ name }, _api, context) => {
-			const why = onlyReads(name);
-			if (why === undefined) return undefined;
-			try {
-				const mayWrite = await chord(
-					async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).mayWrite({}, ctx),
-					context,
-				);
-				return mayWrite ? undefined : { block: why };
-			} catch (error) {
-				if (isChordError(error, "forbidden")) return undefined;
-				throw error;
-			}
+		beforeTool: ({ name }) => {
+			const why = isReading(held) ? onlyReads(name) : undefined;
+			return why === undefined ? undefined : { block: why };
 		},
 	});
 }
+
+/** Whether this session is a thread that only reads. */
+const isReading = ({ ref }: HeldCoordinator) => withTicks(ref, "read")?.onlyReads.value === true;
 
 /** Has the coordinator hand work on instead of doing it (see `own-work.ts`). */
 function handingOn(objects: SessionObjects): Hook {

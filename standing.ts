@@ -132,13 +132,10 @@ export async function followsOf(sessions: readonly SessionId[], root: Ctx<PiRoam
 	return bySession(sessions, (some) => follows.ofSessions.page({ sessions: some }, ROWS, root));
 }
 
-/** How many threads that only read one look asks for. */
-const READ_ONLY_MAX = 1_000;
-
-/** The threads of `coordinator` that only read, with what is to become one. */
-export async function readOnlyOf(coordinator: CoordinatorId, root: Ctx<PiRoamPrincipal>): Promise<ReadonlySet<string>> {
+/** Those of threads `sessions` that only read, by thread. */
+export async function readOnlyOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
 	const { marks } = await root.get(ReadOnlyStore, {});
-	return new Set((await marks.of.page({ coordinator }, READ_ONLY_MAX, root)).items.map(({ id }) => id));
+	return bySession(sessions, (some) => marks.ofSessions.page({ sessions: some }, ROWS, root));
 }
 
 /** Whether all work of `coordinator` is paused. */

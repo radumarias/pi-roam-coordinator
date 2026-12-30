@@ -58,8 +58,8 @@ const suggestedOf = (tea: Tea, test: (all: readonly Suggestion[]) => boolean, wh
 const decide = (tea: Tea, who: PagePerson, ids: string[], to: "start" | "dismiss") =>
 	coordinating(world, who, tea, (ref, ctx) => withTicks(ref, "mark")!.decide({ ids, to }, ctx));
 
-const setReadOnly = (tea: Tea, thread: Parameters<typeof saidIn>[1], readOnly: boolean) =>
-	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "mark")!.setReadOnly({ thread, readOnly }, ctx));
+const letWrite = (tea: Tea, thread: Parameters<typeof saidIn>[1]) =>
+	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "mark")!.letWrite({ thread }, ctx));
 
 describe("what the coordinator suggests", () => {
 	it("starts once someone who may says so, through the queue, or goes away", async () => {
@@ -141,7 +141,11 @@ describe("a thread that only reads", () => {
 		assert.match(await toldIn(world, thread!), /only reads/);
 		const look = async () => (await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx))).threads[0]!;
 		assert.equal((await look()).readOnly, true);
-		await setReadOnly(tea, thread!, false);
+		await assert.rejects(
+			coordinatingAs(world, tea, (ref, ctx) => ref.letWrite({ thread: thread! }, ctx)),
+			/people say/,
+		);
+		await letWrite(tea, thread!);
 		await eventually(async () => (await look()).readOnly === undefined, "it may write");
 		await say(world, thread!, "Now write it");
 		await saidIn(world, thread!, (text) => text.includes("Written."), "its work");

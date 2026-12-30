@@ -41,7 +41,6 @@ export function Overview({
 	folders,
 	queue,
 	suggested,
-	readOnly,
 	workspace,
 	resolve,
 }: {
@@ -52,8 +51,6 @@ export function Overview({
 	readonly queue: readonly QueuedWork[];
 	/** What the coordinator suggests: shown above the threads. */
 	readonly suggested: readonly Suggestion[];
-	/** The threads that only read. */
-	readonly readOnly: readonly string[];
 	readonly workspace: WorkspaceId;
 	/** What a reader who may resolve does it with. */
 	readonly resolve: Resolve | undefined;
@@ -78,13 +75,7 @@ export function Overview({
 			{GROUPS.map((group) => {
 				const rows = threads.groups.get(group)!;
 				const list = rows.map((thread) => (
-					<Row
-						key={thread.session}
-						onlyReads={readOnly.includes(thread.session)}
-						resolve={resolve}
-						thread={thread}
-						workspace={workspace}
-					/>
+					<Row key={thread.session} resolve={resolve} thread={thread} workspace={workspace} />
 				));
 				return (
 					<Fragment key={group}>
@@ -154,12 +145,10 @@ function Folded({
 /** A thread's row, and what it asks the reader. */
 function Row({
 	thread,
-	onlyReads,
 	workspace,
 	resolve,
 }: {
 	readonly thread: Thread<RequestView>;
-	readonly onlyReads: boolean;
 	readonly workspace: WorkspaceId;
 	readonly resolve: Resolve | undefined;
 }) {
@@ -203,14 +192,14 @@ function Row({
 							</span>
 						) : null}
 					</span>
-					{state !== undefined || onlyReads || thread.line !== "" ? (
+					{state !== undefined || thread.readOnly || thread.line !== "" ? (
 						<span className={styles.line}>
 							{state === undefined ? null : (
 								<span data-coordinator-state={state}>
 									{t(state === "preparing" ? "preparingFolder" : state)}
 								</span>
 							)}
-							{onlyReads ? <span data-coordinator-only-reads="">{t("onlyReads")}</span> : null}
+							{thread.readOnly ? <span data-coordinator-only-reads="">{t("onlyReads")}</span> : null}
 							{thread.line === "" ? null : <span>{thread.line}</span>}
 						</span>
 					) : null}

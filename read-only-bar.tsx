@@ -19,7 +19,7 @@ export function ReadOnlyBar({ thread, mark }: { readonly thread: SessionId; read
 					data-coordinator-may-write=""
 					density="compact"
 					hierarchy="tertiary"
-					onClick={() => void action.run((ctx) => mark.setReadOnly({ thread, readOnly: false }, ctx))}
+					onClick={() => void action.run((ctx) => mark.letWrite({ thread }, ctx))}
 					pending={action.pending}
 				>
 					{t("mayWrite")}

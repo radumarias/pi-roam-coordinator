@@ -14,7 +14,6 @@ import {
 	type PiRoamPrincipal,
 	queries,
 	query,
-	type Static,
 	str,
 } from "@earendil-works/pi-roam/v1";
 import { CoordinatorId, SUGGESTED_MAX, Suggestion } from "./contract.ts";
@@ -24,10 +23,8 @@ import { Task } from "./queue-store.ts";
 const Of = obj({ coordinator: CoordinatorId });
 const Some = obj({ coordinator: CoordinatorId, ids: arr(str()) });
 
-const Suggested = obj({ id: str(), ...Task, readOnly: bool() });
-
 /** A new thread to be that waits for someone's word, whole. */
-export type Suggested = Static<typeof Suggested>;
+const Whole = { id: str(), ...Task, readOnly: bool() };
 
 export const SuggestStore = coordinatorPlugin.local("suggest", {
 	version: 1,
@@ -36,10 +33,11 @@ export const SuggestStore = coordinatorPlugin.local("suggest", {
 		/** A Coordinator's in their order, without their texts, which may be long. */
 		items: queries(Suggestion, { of: Of }),
 		/** Puts all of `tasks` behind the others; `false`, and none, where that would be too many. */
-		add: method(obj({ coordinator: CoordinatorId, tasks: arr(Suggested) }), bool()),
+		add: method(obj({ coordinator: CoordinatorId, tasks: arr(obj(Whole)) }), bool()),
 		/** Those of `ids` that are there still, whole and in their order. */
-		tasks: method(Some, arr(Suggested)),
-		remove: method(Some, nul()),
+		tasks: method(Some, arr(obj(Whole))),
+		/** Takes out those of `ids` that are there; `false` for none. */
+		remove: method(Some, bool()),
 		clear: method(Of, nul()),
 	},
 });
@@ -47,15 +45,10 @@ export const SuggestStore = coordinatorPlugin.local("suggest", {
 const Suggestions = coordinatorPlugin.table("suggested", {
 	version: 1,
 	columns: {
-		id: str(),
+		...Whole,
+		model: json(Task.model, { version: 1 }),
 		coordinator: CoordinatorId,
 		place: int(),
-		title: str(),
-		text: str(),
-		line: str(),
-		model: json(Task.model, { version: 1 }),
-		code: bool(),
-		readOnly: bool(),
 	},
 	key: ["id"],
 	indexes: { by_coordinator: ["coordinator", "place"] },
@@ -95,9 +88,13 @@ export function serveSuggestStore(host: FacetHost<PiRoamPrincipal>): void {
 			},
 			remove: ({ coordinator, ids }, ctx) =>
 				self.tx(async (tx) => {
+					let any = false;
 					for (const id of ids)
-						if ((await tx.get(suggested, { id }))?.coordinator === coordinator) tx.delete(suggested, { id });
-					return null;
+						if ((await tx.get(suggested, { id }))?.coordinator === coordinator) {
+							tx.delete(suggested, { id });
+							any = true;
+						}
+					return any;
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>
 				self.tx(async (tx) => {

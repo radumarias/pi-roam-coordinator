@@ -4,8 +4,7 @@
 import type { Ctx, PiRoamPrincipal, Reference, SessionId, Static } from "@earendil-works/pi-roam/v1";
 import type { Bell } from "./bell.ts";
 import type { CoordinatorId, QueuedWork, Told } from "./contract.ts";
-import type { QueueStore, StoredQueued, Task } from "./queue-store.ts";
-import { ReadOnlyStore } from "./read-only-store.ts";
+import { type QueueStore, type StoredQueued, type Task, workId } from "./queue-store.ts";
 import type { Own, Standing } from "./standing.ts";
 import type { Turns } from "./turns.ts";
 import { lineOf } from "./words.ts";
@@ -60,23 +59,16 @@ export function nextOf<T extends Pick<StoredQueued, "thread">>(
 /** What a thread is to hear, as work that waits. */
 export const toHear = (text: string): Task => ({ title: "", text, line: lineOf(text), model: null, code: false });
 
-/** What waits, `readOnly` for a new thread that only reads. */
+/** A new thread to be, or what one is to hear: `id` its name in the queue, where it has one already. */
 export type Waiting = Task & { readonly id?: string; readonly readOnly?: boolean };
 
-/**
- * Puts `task` in the queue, for a new thread (`""`) or with what waits for `thread`, under its `id` where it has one;
- * gives its id there.
- */
-export async function enqueue(
+/** Puts `task` in the queue, for a new thread (`""`) or with what waits for `thread`; gives its id there. */
+export const enqueue = (
 	{ queue, coordinator }: Pick<Known, "queue" | "coordinator">,
 	thread: SessionId | "",
-	{ id = crypto.randomUUID().slice(0, 8), readOnly = false, title, text, line, model, code }: Waiting,
+	{ readOnly, id = workId(readOnly), ...task }: Waiting,
 	root: Root,
-): Promise<string> {
-	// First: it may be given as soon as it is there.
-	if (readOnly) await (await root.get(ReadOnlyStore, {})).set({ coordinator, id, readOnly }, root);
-	return queue.add({ id, coordinator, thread, title, text, line, model, code }, root);
-}
+): Promise<string> => queue.add({ id, coordinator, thread, ...task }, root);
 
 /** Has `task` wait for room behind what waits already, for a new thread (`""`) or with what waits for `thread`. */
 export async function wait(

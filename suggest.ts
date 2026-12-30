@@ -3,7 +3,6 @@
 
 import {
 	type Ctx,
-	forbidden,
 	invalid,
 	type PiRoamPrincipal,
 	type Reference,
@@ -11,10 +10,10 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { SUGGESTED_MAX, type Suggest, type Suggested } from "./contract.ts";
-import { changing } from "./queue.ts";
+import { workId } from "./queue-store.ts";
 import { enqueue } from "./room.ts";
 import type { SuggestStore } from "./suggest-store.ts";
-import { type Acting, asCoordinator, taskOf } from "./threads.ts";
+import { type Acting, asCoordinator, inWorkspace, taskOf } from "./threads.ts";
 
 type Suggesting = Acting & { readonly suggestions: Reference<typeof SuggestStore> };
 
@@ -28,7 +27,7 @@ export function suggest(
 	return asCoordinator(
 		acting,
 		async (_own, root) => {
-			const tasks = threads.map((brief) => ({ id: crypto.randomUUID().slice(0, 8), ...taskOf(brief) }));
+			const tasks = threads.map(taskOf).map((task) => ({ id: workId(task.readOnly), ...task }));
 			if (!(await suggestions.add({ coordinator, tasks }, root)))
 				throw invalid(
 					"args",
@@ -41,26 +40,24 @@ export function suggest(
 }
 
 /**
- * Starts or dismisses suggestions: the coordinator's, on a person's word, and anyone's who may mark threads in its
- * workspace (see `changing`). Of several, those that are gone are passed over: someone else decided on them.
+ * Starts or dismisses suggestions: the coordinator's, on a person's word, and people's (see `inWorkspace`). Of several,
+ * those that are gone are passed over: someone else decided on them.
  */
 export function decide(
 	acting: Suggesting,
 	opened: WorkspaceId,
-	{ ids, to }: { readonly ids: readonly string[]; readonly to: "start" | "dismiss" },
+	{ ids, to }: { readonly ids: string[]; readonly to: "start" | "dismiss" },
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<null> {
-	const { suggestions, coordinator, next } = acting;
-	const refusal = forbidden("coordinator: what is suggested is started or dismissed in its workspace");
+	const { suggestions, coordinator, turns, next } = acting;
 	const act = async (root: Ctx<PiRoamPrincipal>) => {
-		const tasks = await suggestions.tasks({ coordinator, ids: [...ids] }, root);
-		if (tasks.length === 0) throw invalid("args", "coordinator: that was started or dismissed already");
-		for (const task of tasks) {
-			if (to === "start") await enqueue(acting, "", task, root);
-			await suggestions.remove({ coordinator, ids: [task.id] }, root);
-		}
-		if (to === "start") next.ring();
+		const tasks = to === "start" ? await suggestions.tasks({ coordinator, ids }, root) : [];
+		for (const task of tasks) await enqueue(acting, "", task, root);
+		if (!(await suggestions.remove({ coordinator, ids }, root)))
+			throw invalid("args", "coordinator: that was started or dismissed already");
+		next.ring();
 		return null;
 	};
-	return changing(acting, opened, refusal, act, ctx);
+	// One after another, so none starts twice; not behind threads being made, which takes a while.
+	return turns.in(`decide:${coordinator}`, () => inWorkspace(acting, opened, act, ctx));
 }

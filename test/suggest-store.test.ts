@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind, SUGGESTED_MAX } from "../contract.ts";
 import { ReadOnlyStore, serveReadOnlyStore } from "../read-only-store.ts";
@@ -48,7 +48,8 @@ it("keeps what is suggested in its order until it is decided on", async () => {
 		task("b"),
 		task("c"),
 	]);
-	await store.remove({ coordinator: one, ids: ["b", "x"] }, context);
+	assert.equal(await store.remove({ coordinator: one, ids: ["b", "x"] }, context), true);
+	assert.equal(await store.remove({ coordinator: one, ids: ["b", "x"] }, context), false);
 	assert.deepEqual([(await items()).length, (await items(two)).length], [2, 1]);
 	const many = Array.from({ length: SUGGESTED_MAX - 1 }, (_one, at) => task(`many ${at}`));
 	assert.equal(await store.add({ coordinator: one, tasks: many }, context), false);
@@ -60,22 +61,22 @@ it("keeps what is suggested in its order until it is decided on", async () => {
 	await close();
 });
 
-it("keeps what only reads, also from before its thread was made", async () => {
+it("keeps which threads only read", async () => {
+	const [read, more, other] = ["s1", "s2", "s3"].map((id) => id as SessionId);
 	const first = await storeHost(folder, serveReadOnlyStore);
 	const before = await first.host.get(ReadOnlyStore, {}, context);
-	for (const id of ["queued", "s1", "s1"]) await before.set({ coordinator: one, id, readOnly: true }, context);
-	await before.set({ coordinator: two, id: "s2", readOnly: true }, context);
+	for (const session of [read!, more!, read!]) await before.mark({ coordinator: one, session }, context);
+	await before.mark({ coordinator: two, session: other! }, context);
 	await first.close();
 	const { host, close } = await storeHost(folder, serveReadOnlyStore);
 	const store = await host.get(ReadOnlyStore, {}, context);
 	const of = async (coordinator = one) =>
-		(await store.marks.of.page({ coordinator }, 100, context)).items.map(({ id }) => id);
-	assert.deepEqual(await of(), ["queued", "s1"]);
-	assert.equal(await store.has({ id: "queued" }, context), true);
-	await store.set({ coordinator: one, id: "queued", readOnly: false }, context);
-	assert.equal(await store.has({ id: "queued" }, context), false);
-	await store.forget({ id: "s1" }, context);
-	assert.deepEqual([await of(), await of(two)], [[], ["s2"]]);
+		(await store.marks.of.page({ coordinator }, 100, context)).items.map(({ session }) => session);
+	assert.deepEqual(await of(), [read, more]);
+	const sessions = [more!, other!, "gone"];
+	assert.equal((await store.marks.ofSessions.page({ sessions }, 100, context)).items.length, 2);
+	await store.forget({ session: read! }, context);
+	assert.deepEqual([await of(), await of(two)], [[more], [other]]);
 	await store.clear({ coordinator: two }, context);
 	assert.deepEqual(await of(two), []);
 	await close();

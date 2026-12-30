@@ -7,7 +7,6 @@ import {
 	type Ctx,
 	contribute,
 	type FacetHost,
-	forbidden,
 	invalid,
 	type PiRoamPrincipal,
 	reportError,
@@ -22,14 +21,13 @@ import type { CoordinatorId } from "./contract.ts";
 import { heard } from "./follow-store.ts";
 import { isNewsStill } from "./following.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { isNews, QueueStore, type StoredQueued } from "./queue-store.ts";
-import { ReadOnlyStore } from "./read-only-store.ts";
+import { isNews, onlyReads, QueueStore, type StoredQueued } from "./queue-store.ts";
 import { authorNamed } from "./reports.ts";
 import { giving, hasRoom, nextOf, QUEUE_MAX, waiting } from "./room.ts";
 import { Beside, scoped } from "./scope.ts";
 import { isHome, type Own, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
-import { type Acting, give, handOver, isCoordinator, make } from "./threads.ts";
+import { type Acting, give, handOver, inWorkspace, make } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 import { type Held, heldText } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
@@ -182,18 +180,15 @@ async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root)
 		const text = await queue.text({ id }, root);
 		return give(acting, own, thread as SessionId, text, requestId, false, root);
 	}
-	const readOnly = thread === "" && (await (await root.get(ReadOnlyStore, {})).has({ id }, root));
 	const made =
 		thread === ""
 			? await make(
 					acting,
 					own,
-					{ ...item, readOnly },
-					async (thread, folder, kept) => {
+					{ ...item, readOnly: onlyReads(id) },
+					async (thread, folder, kept) =>
 						// Its own reference: the loop's ends with the plugin's version, and the thread is there.
-						await (await kept.get(QueueStore, {})).made({ id, thread, folder }, kept);
-						if (readOnly) await (await kept.get(ReadOnlyStore, {})).forget({ id }, kept);
-					},
+						(await kept.get(QueueStore, {})).made({ id, thread, folder }, kept),
 					root,
 				)
 			: { thread, folder: item.folder };
@@ -217,29 +212,7 @@ async function tellHeld(known: Omit<Acting, "caller">, untold: readonly Held[], 
 	}
 }
 
-/**
- * Runs `act`, which changes what is to be given, while nothing is being given: the coordinator's, and anyone's who may
- * mark threads in its workspace, `opened` where they hold it: a role in one thread alone is none over the others' work.
- * Theirs is refused with `refusal`.
- */
-export function changing<T>(
-	acting: Acting,
-	opened: WorkspaceId,
-	refusal: Error,
-	act: (root: Root) => Promise<T>,
-	ctx: Root,
-): Promise<T> {
-	return giving(acting, () =>
-		acting.host().root(async (root) => {
-			const own = await ownOf(acting, root);
-			if (acting.caller.kind === "agent") await isCoordinator(acting, own, root);
-			else if (opened !== own.place) throw refusal;
-			return act(root);
-		}, ctx),
-	);
-}
-
-/** Changes the queue's order, or takes work out (see `changing`). */
+/** Changes the queue's order, or takes work out (see `inWorkspace` for who may). */
 export function arrange(
 	acting: Acting,
 	opened: WorkspaceId,
@@ -252,13 +225,11 @@ export function arrange(
 		const { items } = isNews(id) ? await queue.items.of.page({ coordinator }, QUEUE_MAX, root) : { items: [] };
 		const isThere = await (to === "first" ? queue.first(item, root) : queue.remove(item, root));
 		if (!isThere) throw invalid("args", `coordinator: nothing with the id ${id} waits: it started, or was taken out`);
-		if (to === "out") {
-			const news = items.find((one) => one.id === id);
-			if (news !== undefined) await heard(news, root);
-			await (await root.get(ReadOnlyStore, {})).forget({ id }, root);
-		}
+		const news = to === "out" ? items.find((one) => one.id === id) : undefined;
+		if (news !== undefined) await heard(news, root);
 		next.ring();
 		return null;
 	};
-	return changing(acting, opened, forbidden("coordinator: the queue is changed in its workspace"), act, ctx);
+	// Not while it is being given.
+	return giving(acting, () => inWorkspace(acting, opened, act, ctx));
 }

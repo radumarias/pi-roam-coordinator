@@ -436,7 +436,7 @@ export default defineFacet((host, self) => {
 				},
 				write: (args) => write(acting, args),
 				decideLetter: (args) => decideLetter(acting, workspace, args),
-				dropLink: ({ to }) => dropLink(acting, workspace, to),
+				dropLink: ({ to }, ctx) => dropLink(acting, workspace, to, ctx),
 				isElsewhere: ({ session }, ctx) => isElsewhere(acting, session, ctx),
 				addRepository: (args, ctx) => addRepository(acting, workspace, args, ctx),
 				setRepository: (args, ctx) => setRepository(acting, workspace, args, ctx),

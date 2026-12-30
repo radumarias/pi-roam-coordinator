@@ -9,6 +9,7 @@ import {
 	type PersonId,
 	type SessionId,
 	until,
+	uuidv7,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
@@ -219,16 +220,27 @@ describe("what a coordinator writes to another project", () => {
 			await store.goes({ id: one!.id, to: shop.coordinator }, ctx);
 			await store.goes({ id: two!.id, to: "gone" }, ctx);
 			await store.goes({ id: three!.id, to: bar.coordinator }, ctx);
+			// By itself, but people took that back before it went.
+			const own = { id: uuidv7(), coordinator: tea.coordinator, project: "Shop", text: "No more" };
+			await store.put({ ...own, to: shop.coordinator }, ctx);
+			await store.replies({ id: three!.id, text: "It was." }, ctx);
 		}, context);
 		world = { ...world, t: await world.t.restart(context) };
 		const id = await heardIn(shop, "Cut off");
 		// What can't arrive waits for people again, who are told.
+		const [untried, ...tried] = (await lettersOf(tea, 3)).toSorted(
+			(a, b) => Number(a.isMaybeThere) - Number(b.isMaybeThere),
+		);
+		assert.deepEqual([untried!.text, untried!.isMaybeThere], ["No more", false]);
 		assert.deepEqual(
-			await lettersOf(tea, 2),
+			tried,
 			[two, three].map((one) => ({ ...one, isMaybeThere: true })),
 		);
-		await asksOf(5);
-		// It may have before: then it is answered all the same.
+		assert.equal(await isIn(shop.session, "No more"), false);
+		await asksOf(6);
+		await decide(tea, untried!, "deny");
+		// It may have before: then it is answered all the same, with what may be there of that.
+		await assert.rejects(write(bar, { answers: three!.id, message: "It wasn't." }), /other words/);
 		assert.deepEqual(await write(bar, { answers: three!.id, message: "It was." }), { as: "sent" });
 		await saidIn(world, tea.session, (all) => all.includes("It was."), "the answer");
 		// Nor does it go to another, too, as both would answer.

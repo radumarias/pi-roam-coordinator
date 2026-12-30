@@ -62,7 +62,16 @@ it("keeps what waits in the order it was written, until it is sent or dropped, a
 it("keeps what one says until it arrived, and where it went", async () => {
 	const { store, close, put, waiting } = await opened();
 	const id = (await put("# One\nmore"))!;
-	const kept = { id, coordinator: tea, project: "Shop", text: "# One\nmore", line: "One", to: shop, tried: shop };
+	const kept = {
+		id,
+		coordinator: tea,
+		project: "Shop",
+		text: "# One\nmore",
+		line: "One",
+		to: shop,
+		tried: shop,
+		reply: "",
+	};
 	assert.deepEqual(await store.onTheirWay({}, context), []);
 	await store.goes({ id, to: shop }, context);
 	assert.deepEqual(await store.onTheirWay({}, context), [kept]);
@@ -75,6 +84,17 @@ it("keeps what one says until it arrived, and where it went", async () => {
 	assert.deepEqual(await store.onTheirWay({}, context), []);
 	assert.deepEqual(await store.one({ id }, context), { ...kept, text: "" });
 	assert.equal(await store.one({ id: "none" }, context), null);
+	// It keeps the answer that may be there, and takes no other.
+	assert.equal(await store.replies({ id, text: "Four" }, context), true);
+	assert.equal(await store.replies({ id, text: "Five" }, context), false);
+	assert.equal(await store.replies({ id, text: "Four" }, context), true);
+	assert.equal(await store.replies({ id: "none", text: "Four" }, context), false);
+	// On its way isn't tried yet.
+	const by = (await put("By itself", shop))!;
+	assert.equal((await store.one({ id: by }, context))?.tried, "");
+	await store.waits({ id: by }, context);
+	assert.equal((await waiting())[0]?.isMaybeThere, false);
+	await store.drop({ coordinator: tea, id: by }, context);
 	// Turned down after a try, it may be answered still, but waits no more.
 	const two = (await put("Two"))!;
 	await store.goes({ id: two, to: shop }, context);

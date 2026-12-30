@@ -112,11 +112,13 @@ export default defineFacet((host, self) => {
 	thingHarness(self, CoordinatorKind, (things, objects) => {
 		const held = things.at(-1);
 		if (held === undefined) return {};
+		const part = () => {
+			const before = [writing(held), readying(held, objects, folder)];
+			return partOf(held, objects, asked, before, ending(held, objects, questions, turns, folder));
+		};
 		// Sessions deeper within the project are no threads, but the project's.
-		const before = [writing(held), readying(held, objects, folder)];
-		const part =
-			held.depth === 1 ? partOf(held, objects, asked, before, ending(held, objects, questions, turns, folder)) : {};
-		return { ...part, hooks: [...(part.hooks ?? []), staying(held, objects)] };
+		const { hooks = [], ...rest }: HarnessPart = held.depth === 1 ? part() : {};
+		return { ...rest, hooks: [...hooks, staying(held, objects)] };
 	});
 });
 

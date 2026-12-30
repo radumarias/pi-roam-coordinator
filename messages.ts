@@ -257,7 +257,8 @@ export const messages = coordinatorPlugin.messages({
 		letterAlwaysHint:
 			"Always: what it writes to this project later goes without asking. You can take that back in the settings.",
 		letterNoPlace: "You can't write there, or that project isn't open.",
-		letterLate: "The coordinator there hasn't answered: its session doesn't start. The message may still arrive.",
+		letterSlow: "The session there doesn't start. Nothing was sent: try again later.",
+		letterLate: "The session there didn't answer in time. The message may still arrive.",
 		letterRenamed: "That project has another name by now: look again where this goes.",
 		letterAway: "The coordinator there hears nobody now: its session is Private or was moved away.",
 		linksFull: (most: number) => `A coordinator may write to ${most} projects by itself at most.`,
@@ -613,8 +614,8 @@ export const messages = coordinatorPlugin.messages({
 		letterAlwaysHint:
 			"Immer: Was er diesem Projekt später schreibt, geht ohne Nachfrage hinaus. In den Einstellungen lässt sich das zurücknehmen.",
 		letterNoPlace: "Dort kannst du nicht schreiben, oder das Projekt ist nicht offen.",
-		letterLate:
-			"Der Koordinator dort hat sich nicht gemeldet: Seine Sitzung startet nicht. Die Nachricht kommt vielleicht noch an.",
+		letterSlow: "Die Sitzung dort startet nicht. Es wurde nichts gesendet: Versuche es später noch einmal.",
+		letterLate: "Die Sitzung dort hat nicht rechtzeitig geantwortet. Die Nachricht kommt vielleicht noch an.",
 		letterRenamed: "Das Projekt heißt inzwischen anders: Sieh noch einmal nach, wohin das geht.",
 		letterAway: "Der Koordinator dort hört gerade niemanden: Seine Sitzung ist privat oder wurde verschoben.",
 		linksFull: (most: number) => `Ein Koordinator darf höchstens ${most} Projekten von sich aus schreiben.`,

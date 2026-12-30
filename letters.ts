@@ -80,7 +80,7 @@ export function write(asked: Acting, { project, answers, message }: Write): Prom
 			await mustHear(there, root);
 			await letters.put({ ...letter, to: there.coordinator }, root);
 			try {
-				await send(own, there, letter, root);
+				await send(own, there, letter, true, root);
 				return { as: "sent" };
 			} catch (error) {
 				reportError("coordinator: sending a message to another project", error, root);
@@ -180,7 +180,14 @@ async function answer(acting: Acting, own: Own, id: string, text: string, root: 
 	const { coordinator } = letter;
 	const there = await ownOf({ ...acting, coordinator }, root);
 	await mustHear(there, root);
-	await deliver(own, there, { id, text, answers: letter.line }, root);
+	const replies = async () => {
+		if (!(await letters.replies({ id, text }, root)))
+			throw invalid(
+				"args",
+				`coordinator: message "${id}" was answered in other words, which may have arrived: send "${letter.reply}"`,
+			);
+	};
+	await deliver(own, there, { id, text, answers: letter.line }, replies, root);
 	await letters.drop({ coordinator, id }, root);
 }
 
@@ -194,44 +201,52 @@ async function mustHear(there: Own, root: Root): Promise<void> {
 
 /**
  * Has the coordinator in `there` hear a letter of the one in `own`, or what it `answers` to one: that one's first line.
- * Sent again, it is heard once.
+ * Sent again, it is heard once. `goes` notes that it does, right before.
  */
 async function deliver(
 	own: Own,
 	there: Own,
 	letter: Pick<Letter, "id" | "text"> & { readonly answers?: string },
+	goes: () => Promise<void>,
 	root: Root,
 ): Promise<void> {
 	const { id, answers } = letter;
 	const from = await nameOf(own.place, root);
 	const said = { text: letterText({ ...letter, from }), author: authorNamed(from) };
 	const requestId = `coordinator:${answers === undefined ? "letter" : "answer"}:${id}`;
-	await say(there.session, { ...said, requestId }, () => mustHear(there, root), root);
+	const before = async () => {
+		await mustHear(there, root);
+		await goes();
+	};
+	await say(there.session, { ...said, requestId }, before, root);
 }
 
 /** What a session hears, once for one `requestId`. */
 type Heard = { readonly text: string; readonly author: ReturnType<typeof authorNamed>; readonly requestId: string };
 
 /**
- * Has `session` hear something once its run has ended, `mayHear` looked at once it is up, as that may take a while;
- * refused where it takes too long, though it may hear it still.
+ * Has `session` hear something once its run has ended, after `before`: that is done once the session is up, as that may
+ * take a while, and may refuse. Refused, too, where it all takes too long.
  */
-async function say(session: SessionId, said: Heard, mayHear: () => Promise<void>, root: Root): Promise<void> {
+async function say(session: SessionId, said: Heard, before: () => Promise<void>, root: Root): Promise<void> {
 	const over = new AbortController();
 	const ctx = withAbortSignal(over.signal, root);
+	let isOut = false;
 	const late = sleep(ARRIVES_MS, ctx).then(() => {
-		const why =
-			"coordinator: the session there takes too long to start. This may still arrive: nothing else in its place";
-		throw invalid("args", why, {
-			message: messages.message("letterLate"),
+		const [why, text] = isOut
+			? (["It may still arrive: send nothing else in its place", "letterLate"] as const)
+			: (["Nothing was sent: try again later", "letterSlow"] as const);
+		throw invalid("args", `coordinator: the session there takes too long. ${why}`, {
+			message: messages.message(text),
 		});
 	});
 	const arrives = async () => {
 		const control = await root.get(SessionControl, { session });
 		// Its worker is up once it answered: from here to the send nothing waits.
 		await control.answer({}, ctx);
-		await mayHear();
 		ctx.abortSignal?.throwIfAborted();
+		isOut = true;
+		await before();
 		await control.send({ ...said, whenBusy: "followUp" }, ctx);
 	};
 	try {
@@ -243,11 +258,28 @@ async function say(session: SessionId, said: Heard, mayHear: () => Promise<void>
 	}
 }
 
-/** Has a letter, kept as one that goes there, arrive at the coordinator in `there`; it waits for people where that fails. */
-async function send(own: Own, there: Own, { id, text }: Pick<Letter, "id" | "text">, root: Root): Promise<void> {
+/**
+ * Has a letter arrive at the coordinator in `there`, `isAllowed` where people let it write there by itself, which they may
+ * take back until it goes; it waits for people where that fails.
+ */
+async function send(
+	own: Own,
+	there: Own,
+	{ id, text }: Pick<Letter, "id" | "text">,
+	isAllowed: boolean,
+	root: Root,
+): Promise<void> {
+	const { coordinator } = own;
 	const letters = await root.get(LetterStore, {});
+	const goes = async () => {
+		const links = isAllowed ? (await letters.links.of.page({ coordinator }, LINKS_MAX, root)).items : [];
+		if (isAllowed && !links.some(({ to }) => to === there.coordinator))
+			throw forbidden("coordinator: people took back that it may write there by itself");
+		// Known before it goes, as the server may end between.
+		await letters.goes({ id, to: there.coordinator }, root);
+	};
 	try {
-		await deliver(own, there, { id, text }, root);
+		await deliver(own, there, { id, text }, goes, root);
 	} catch (error) {
 		await letters.waits({ id }, root);
 		throw error;
@@ -274,7 +306,8 @@ export function serveLetters(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 					try {
 						// Cast: any text finds one or none.
 						const there = await ownOf({ store, turns, coordinator: letter.to as CoordinatorId }, root);
-						await send(own, there, letter, root);
+						// One that people let go once was sent already.
+						await send(own, there, letter, letter.tried === "", root);
 					} catch (error) {
 						root.abortSignal?.throwIfAborted();
 						await letters.waits({ id }, root);
@@ -331,9 +364,7 @@ export function decideLetter(asked: Acting, opened: WorkspaceId, { id, to, place
 				});
 		}
 		await mustHear(there, root);
-		// Known before it goes, as the server may end between.
-		await letters.goes({ id, to: there.coordinator }, root);
-		await send(own, there, letter, root);
+		await send(own, there, letter, false, root);
 		if (to === "always")
 			await letters.link({ coordinator, to: there.coordinator, name: called, by: caller.person }, root);
 	};
@@ -376,14 +407,14 @@ async function coordinatorOf(
 	}
 }
 
-/** Has what goes to a project wait for people again (see `CoordinatorKind.dropLink`). */
-export function dropLink(asked: Acting, opened: WorkspaceId, to: string): Promise<null> {
+/** Has what goes to a project wait for people again (see `CoordinatorKind.dropLink`): at once, whatever is on its way. */
+export function dropLink(asked: Acting, opened: WorkspaceId, to: string, ctx: Root): Promise<null> {
 	const { coordinator } = asked;
 	const act = async (_own: Own, root: Root) => {
 		// Cast: any text finds one or none; gone already is as well.
 		await (await root.get(LetterStore, {})).unlink({ coordinator, to: to as CoordinatorId }, root);
 	};
-	return inTurn(asked, (acting, root) => asPerson(acting, opened, ONLY_PEOPLE, act, root));
+	return asPerson(asked, opened, ONLY_PEOPLE, act, ctx);
 }
 
 /**

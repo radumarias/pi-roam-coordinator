@@ -36,8 +36,11 @@ const Pair = { coordinator: CoordinatorId, to: CoordinatorId };
 /** What is kept of a letter: whose, and `to` whom it goes or went (`""`: it waits); its text only until it arrived. */
 const KeptFacts = { ...LetterFacts, coordinator: CoordinatorId, to: str() };
 
-/** A letter as the server knows it: with its first `line`, and to whom it was `tried` to be sent last, as it may be there though it waits. */
-const Kept = obj({ ...KeptFacts, line: str(), tried: str() });
+/**
+ * A letter as the server knows it: with its first `line`, to whom it was sent last (`tried`), as it may be there though
+ * it waits, and what was sent back (`reply`), as that may be, too.
+ */
+const Kept = obj({ ...KeptFacts, line: str(), tried: str(), reply: str() });
 
 /** A letter as the server knows it (see `Kept`). */
 export type Kept = Static<typeof Kept>;
@@ -63,7 +66,10 @@ export const LetterStore = coordinatorPlugin.local("letters", {
 		onTheirWay: method(obj({}), arr(Kept)),
 		/** Keeps one, `to` whom it goes or `""` to wait; `false` where too many wait. */
 		put: method(obj(KeptFacts), bool()),
+		/** One is sent `to` another's. */
 		goes: method(obj({ id: str(), to: str() }), nul()),
+		/** One is answered with `text`; `false` where it was with another. */
+		replies: method(obj({ id: str(), text: str() }), bool()),
 		/** One waits again. */
 		waits: method(One, nul()),
 		/** One is there: its text is no longer kept. */
@@ -94,6 +100,7 @@ const Letters = coordinatorPlugin.table("project-letter", {
 		line: str(),
 		to: str(),
 		tried: str(),
+		reply: str(),
 		at: EpochMs,
 	},
 	key: ["id"],
@@ -169,10 +176,17 @@ export function serveLetterStore(host: FacetHost<PiRoamPrincipal>): void {
 						const { items } = await tx.page(letters, waiting({ coordinator }), LETTERS_MAX);
 						if (items.length >= LETTERS_MAX) return false;
 					}
-					tx.put(letters, { ...letter, line: lineOf(letter.text), tried: to, at });
+					tx.put(letters, { ...letter, line: lineOf(letter.text), tried: "", reply: "", at });
 					return true;
 				}, ctx),
 			goes: ({ id, to }, ctx) => change(id, { to, tried: to, at: epochNow() }, ctx),
+			replies: ({ id, text }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(letters, { id });
+					if (row === undefined || (row.reply !== "" && row.reply !== text)) return false;
+					tx.update(letters, { id }, { reply: text });
+					return true;
+				}, ctx),
 			waits: ({ id }, ctx) => change(id, { to: "" }, ctx),
 			arrived: ({ id }, ctx) => change(id, { text: "" }, ctx),
 			turnedDown: ({ id }, ctx) =>

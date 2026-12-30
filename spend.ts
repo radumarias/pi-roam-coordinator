@@ -1,4 +1,4 @@
-// What a workspace's sessions spent (`spend-store.ts`): kept as their workers tell it at the end of each run (`spentNow`),
+// What a workspace's sessions spent (`spend-store.ts`): kept as their workers tell it (`spentNow`),
 // shown to people by what each sees (`usageSeen`) and read by the coordinator's agent (`usageOf`).
 
 import {
@@ -10,7 +10,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { UsageShown } from "./contract.ts";
 import { SpendStore } from "./spend-store.ts";
-import { lookOfSpent, NOTHING_SPENT, type Spent, sumOf, withSpent } from "./spent.ts";
+import { lookOfSpent, NOTHING_SPENT, type Spent } from "./spent.ts";
 import { type Known, namedAt, ownOf, spendOf } from "./standing.ts";
 
 type Root = Pick<Host<PiRoamPrincipal>, "root">;
@@ -26,11 +26,11 @@ export const spentNow = (host: Root, known: Known, session: SessionId, all: Spen
 		return true;
 	}, BACKGROUND_CONTEXT);
 
-/** What `rows` spent of the `total` for someone who sees `sessions`. */
-export function usageSeen(rows: UsageShown["rows"], total: Spent, sessions: ReadonlySet<string>): UsageShown {
-	const seen = rows.filter(({ session }) => sessions.has(session));
-	return { rows: seen, others: withSpent(total, sumOf(seen), "off") };
-}
+/** `all` that was spent and what each did, for someone who sees `sessions`. */
+export const usageSeen = (rows: UsageShown["rows"], all: Spent, sessions: ReadonlySet<string>): UsageShown => ({
+	rows: rows.filter(({ session }) => sessions.has(session)),
+	all,
+});
 
 /** What sessions of `coordinator` spent as its agent reads that: some `threads`, all there ever were, and its `own`. */
 export async function usageOf(

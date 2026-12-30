@@ -16,7 +16,7 @@ import styles from "./app.module.css";
 import { CoordinatorKind, type UsageShown } from "./contract.ts";
 import { useOwnCoordinator } from "./coordinators.ts";
 import { messages } from "./messages.ts";
-import { costText, type Spent, sumOf, tokensText } from "./spent.ts";
+import { costText, type Spent, sumOf, tokensText, withSpent } from "./spent.ts";
 
 /** What it is read by: only where it shows. */
 const USAGE = ["usage"] as const;
@@ -31,7 +31,7 @@ export function UsagePart({ workspace, own }: { readonly workspace: WorkspaceId;
 	const hold = useThing(CoordinatorKind, workspace, useOwnCoordinator(workspace).coordinator, USAGE);
 	const usage = hold.kind === "ready" ? hold.held.data.usage : null;
 	if (usage === null) return null;
-	const all = sumOf([...usage.rows, usage.others]);
+	const { all } = usage;
 	if (all.input + all.output === 0) return null;
 	return (
 		<section className={styles.group} data-coordinator-usage="">
@@ -47,7 +47,7 @@ export function UsagePart({ workspace, own }: { readonly workspace: WorkspaceId;
 			</RowList>
 			{sheet.isOpen(TABLE) ? (
 				<SheetFrame onClose={sheet.close} title={t("usage")}>
-					<UsageTable all={all} own={own} usage={usage} />
+					<UsageTable own={own} usage={usage} />
 				</SheetFrame>
 			) : null}
 		</section>
@@ -55,16 +55,9 @@ export function UsagePart({ workspace, own }: { readonly workspace: WorkspaceId;
 }
 
 /** Each session's, those the reader doesn't see together, and all. */
-function UsageTable({
-	usage: { rows, others },
-	all,
-	own,
-}: {
-	readonly usage: UsageShown;
-	readonly all: Spent;
-	readonly own: SessionId | null;
-}) {
+function UsageTable({ usage: { rows, all }, own }: { readonly usage: UsageShown; readonly own: SessionId | null }) {
 	const { t } = useMessages(messages);
+	const others = withSpent(all, sumOf(rows), "off");
 	const names = useTargetNames({ workspaces: rows.map(({ session }) => session) });
 	const nameOf = (session: SessionId) =>
 		session === own ? t("coordinator") : (names.workspaces.get(session)?.name ?? t("queuedThread"));

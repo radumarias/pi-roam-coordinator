@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type SessionId, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { type PagePerson, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import type { UsageShown } from "../contract.ts";
+import { NOTHING_SPENT } from "../spent.ts";
 import {
 	coordinating,
 	coordinatingAs,
@@ -49,7 +50,7 @@ const isCounted = (usage: UsageShown | null, session: SessionId) =>
 
 /** What is counted for `session`. */
 const spentBy = (usage: UsageShown | null, session: SessionId) =>
-	usage?.rows.find((row) => row.session === session) ?? { cost: 0, input: 0, output: 0 };
+	usage?.rows.find((row) => row.session === session) ?? NOTHING_SPENT;
 
 const spent = (cost: number) => ({ cost, input: 10, output: 1 });
 
@@ -84,14 +85,26 @@ describe("what a project spends", () => {
 		await usageOf(world.owner, tea, (all) => spentBy(all, thread).output > 300, "the helper's answer counted");
 	});
 
+	it("counts a thread while it still works, as a person may archive it then", async () => {
+		const wait = script("await new Promise((done) => setTimeout(done, 60_000));");
+		const model = await modelAnswering(world, [script("return 1;"), wait]);
+		const tea = await coordinatorAnswering(world, []);
+		const thread = await newSession(world, tea.place, "Green tea", { model });
+		await say(world, thread, "Begin");
+		await usageOf(world.owner, tea, (all) => isCounted(all, thread), "its first round counted");
+		await moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: thread, archived: true }, ctx));
+		const all = await usageOf(world.owner, tea, (all) => all?.rows.length === 0, "it once archived");
+		assert.ok((all?.all.output ?? 0) > 0);
+	});
+
 	it("counts a thread that archives itself once it is done", async () => {
 		const archive = script("return await tools.pi__sessions__session__archive({});");
-		const model = await modelAnswering(world, [archive, "Done."]);
+		const model = await modelAnswering(world, [archive, "word ".repeat(400)]);
 		const tea = await coordinatorAnswering(world, []);
 		const thread = await newSession(world, tea.place, "Green tea", { model });
 		await say(world, thread, "Do it, and archive yourself");
-		const all = await usageOf(world.owner, tea, (all) => (all?.others.output ?? 0) > 0, "it once archived");
-		assert.deepEqual(all?.rows, []);
+		const isGone = (all: UsageShown | null) => all?.rows.length === 0 && all.all.output > 300;
+		await usageOf(world.owner, tea, isGone, "its last answer once it archived itself");
 	});
 
 	it("shows each thread only to who sees it, and none to a guest of one", async () => {
@@ -104,7 +117,7 @@ describe("what a project spends", () => {
 		await reportingAs(world, tea, hidden, (ref, ctx) => ref.spent(spent(50), ctx));
 		const viewer = await person(world.t, { name: "Vi", in: [tea.place], role: "viewer" }, context);
 		const guest = await person(world.t, { name: "Gu", in: [open], role: "viewer" }, context);
-		const seen = await usageOf(viewer, tea, (all) => all?.others.cost === 2, "what the viewer sees");
+		const seen = await usageOf(viewer, tea, (all) => all?.all.cost === 3, "what the viewer sees");
 		assert.deepEqual(seen?.rows, [{ session: open, ...spent(1) }]);
 		assert.equal(await usageOf(guest, { ...tea, place: open }, () => true, "what the guest sees"), null);
 	});
@@ -115,10 +128,10 @@ describe("what a project spends", () => {
 		await reportingAs(world, tea, thread, (ref, ctx) => ref.spent(spent(3), ctx));
 		await usageOf(world.owner, tea, (all) => isCounted(all, thread), "it");
 		await moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: thread, archived: true }, ctx));
-		const archived = await usageOf(world.owner, tea, (all) => all?.others.cost === 3, "it once archived");
-		assert.deepEqual(archived?.rows, []);
+		const isGone = (all: UsageShown | null) => all?.rows.length === 0 && all.all.cost === 3;
+		await usageOf(world.owner, tea, isGone, "it once archived");
 		await moving(world, tea.place, (at, ctx) => at.removeWorkspace({ workspace: thread }, ctx));
-		await usageOf(world.owner, tea, (all) => all?.others.cost === 3, "it once deleted");
+		await usageOf(world.owner, tea, isGone, "it once deleted");
 	});
 
 	it("is told to the coordinator's agent when it asks", async () => {

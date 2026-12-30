@@ -193,10 +193,10 @@ export type WorkShown = Static<typeof WorkShown>;
 /** The most sessions whose usage is shown each by itself: those that spent the most. */
 export const SPENDERS_MAX = 1000;
 
-/** What the sessions of a workspace spent: of each the reader sees, the costliest first, and of all others together. */
+/** What the sessions of a workspace spent: each the reader sees, the costliest first, and all together. */
 export const UsageShown = obj({
 	rows: arr(obj({ session: SessionId, ...SPENT })),
-	others: obj(SPENT),
+	all: obj(SPENT),
 });
 
 /** What the sessions of a workspace spent (see `UsageShown`). */

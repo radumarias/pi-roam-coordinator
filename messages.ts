@@ -334,7 +334,7 @@ export const messages = coordinatorPlugin.messages({
 		usageOthers: "Archived, deleted and others",
 		usageAll: "Total",
 		usageAbout:
-			"Counted at the end of each run, at the models' list prices: what a subscription or your provider bills may differ.",
+			"Counted as threads work, at the models' list prices: what a subscription or your provider bills may differ.",
 		files: "Files",
 		filesNone: "Name files and folders here that the threads should know of.",
 		fileAdd: "Add files",
@@ -701,7 +701,7 @@ export const messages = coordinatorPlugin.messages({
 		usageOthers: "Archivierte, gelöschte und andere",
 		usageAll: "Gesamt",
 		usageAbout:
-			"Gezählt am Ende jedes Laufs, zu den Listenpreisen der Modelle: Was ein Abo oder dein Anbieter berechnet, kann abweichen.",
+			"Gezählt, während die Threads arbeiten, zu den Listenpreisen der Modelle: Was ein Abo oder dein Anbieter berechnet, kann abweichen.",
 		files: "Dateien",
 		filesNone: "Nenne hier Dateien und Ordner, die die Threads kennen sollen.",
 		fileAdd: "Dateien hinzufügen",

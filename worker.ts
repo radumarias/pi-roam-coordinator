@@ -126,7 +126,7 @@ export default defineFacet((host, self) => {
 		// Sessions deeper within the project are no threads, but the project's.
 		if (held.depth !== 1) return { hooks: [staying(held, objects)] };
 		const { hooks = [], ...rest } = part();
-		return { ...rest, hooks: [...hooks, staying(held, objects), counting(held, turns)] };
+		return { ...rest, hooks: [...hooks, staying(held, objects), counting(held, objects, turns)] };
 	});
 });
 
@@ -407,27 +407,38 @@ function ending(
 /** The longest a run waits, once it answered, until what it spent is counted. */
 const COUNT_MS = 3_000;
 
+/** How often what a run spends is counted while it goes on, at most. */
+const COUNT_EVERY_MS = 60_000;
+
 /**
- * Tells what the session spent, as each run of a conversation of it ends, a subagent's too: Roam forgets it. Once the run
- * answered, as one that archives its session has no end, and at each end, however it came.
+ * Tells what the session spent, a subagent's runs too: Roam forgets it. At the end of each run, however it came, and now
+ * and then before, as a session that is archived at work has no end of its run; one that archives itself neither, so the
+ * main conversation's run waits for it once it answered.
  */
-function counting(held: HeldCoordinator, turns: Turns): Hook {
+function counting(held: HeldCoordinator, objects: SessionObjects, turns: Turns): Hook {
 	/** What was kept last: several that end at once have one say it for all. */
 	let kept: Spent | undefined;
-	const count = (context: Context) =>
-		turns.in("spent", () =>
-			chord(async (ctx) => {
-				const spent = await (await ctx.get(Spending, {})).now({}, ctx);
-				if (isDeepStrictEqual(spent, kept)) return;
-				const coordinator = await getThingWith(CoordinatorKind, held.thing, "report", ctx);
-				kept = (await coordinator.spent(spent, ctx)) ? spent : undefined;
-			}, context),
-		);
+	let countedAt = 0;
+	const count = (context: Context) => {
+		countedAt = Date.now();
+		return turns
+			.in("spent", () =>
+				chord(async (ctx) => {
+					const spent = await (await ctx.get(Spending, {})).now({}, ctx);
+					if (isDeepStrictEqual(spent, kept)) return;
+					const coordinator = await getThingWith(CoordinatorKind, held.thing, "report", ctx);
+					kept = (await coordinator.spent(spent, ctx)) ? spent : undefined;
+				}, context),
+			)
+			.catch((error) => reportError("coordinator: counting usage", error, context));
+	};
 	return hook(GenerationTask, {
-		afterRun: async (_run, _api, context) => {
-			// The run waits for it, or its session might be archived first; but not for long.
-			const counted = count(context).catch((error) => reportError("coordinator: counting usage", error, context));
-			await Promise.race([counted, sleep(COUNT_MS, context)]);
+		afterTools: (_assistant, _results, _api, context) => {
+			if (Date.now() - countedAt >= COUNT_EVERY_MS) void count(context);
+			return undefined;
+		},
+		afterRun: async (_run, api, context) => {
+			if (isMain(api.conversationId, objects)) await Promise.race([count(context), sleep(COUNT_MS, context)]);
 			return undefined;
 		},
 		onRunEnd: (_end, _api, context) => count(context),

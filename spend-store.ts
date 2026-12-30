@@ -1,6 +1,6 @@
 // The store of what the sessions of coordinated workspaces spent on models (`SpendStore`, `spent.ts`): the last total of
-// each, as Pi Roam works it out only while a session's worker runs, and of each Coordinator all that was ever spent
-// there. Tables of their own, beside the others.
+// each, as Pi Roam works it out only while a session's worker runs, and of each Coordinator what all did together, deleted
+// ones too; one that moves takes its own along. Tables of their own, beside the others.
 
 import {
 	and,
@@ -40,7 +40,7 @@ export const SpendStore = coordinatorPlugin.local("spend", {
 		}),
 		/** One row: what all sessions of a Coordinator spent together, deleted ones too. */
 		totals: queries(obj(SPENT), { of: obj(Of) }),
-		/** A session's total now, which counts for the Coordinator it is at. */
+		/** A session's total now, which counts for the Coordinator it is at, and no longer for the one it was at. */
 		set: method(obj({ ...Of, session: SessionId, ...SPENT }), nul()),
 		/** Forgets a deleted session; what it spent stays in the total. */
 		forget: method(obj({ session: SessionId }), nul()),

@@ -242,10 +242,11 @@ its name wasn't enough, and chooses.
 Context shows what the project spent on models. Open it for each thread's tokens and cost, the costliest first, with the
 coordinator's own and those of archived and deleted threads.
 
-- It is counted at the end of each run, with what the thread's subagents spent. Sessions from before this version count
-  once they run again.
+- It is counted while a thread works and at the end of each run, with what its subagents spent. Sessions from before this
+  version count once they run again.
 - The cost is an estimate at the models' list prices. With a subscription you pay no such amount.
-- What a Private session spends isn't counted while it is Private.
+- What a Private session spends isn't counted while it is Private, but is once it is shared again and runs. A thread moved
+  to another project takes its usage along.
 - The coordinator reads the same when you ask it what something cost.
 
 ## Alerts

@@ -24,7 +24,7 @@ import type { CoordinatorKind, Schedule, ScheduleWhole, SetSchedule, When } from
 import { useCloseWhileShown, useReadOnce } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { Part } from "./part.tsx";
-import { ownZone } from "./schedule.ts";
+import { ownZone, whenText } from "./schedule.ts";
 
 /** A Coordinator as Read and as Configure give it. */
 type Read = Access<typeof CoordinatorKind.contract, "read">;
@@ -366,6 +366,9 @@ function changesTo(
 ): Partial<SetSchedule> {
 	const before = { ...schedule, on: schedule.next !== NO_TIME };
 	const names = ["title", "brief", "readOnly", "on", "when"] as const;
-	const isOther = (name: (typeof names)[number]) => JSON.stringify(now[name]) !== JSON.stringify(before[name]);
+	const isOther = (name: (typeof names)[number]) =>
+		name === "when"
+			? whenText(now.when, schedule.zone) !== whenText(before.when, schedule.zone)
+			: now[name] !== before[name];
 	return Object.fromEntries(names.filter(isOther).map((name) => [name, now[name]]));
 }

@@ -390,6 +390,10 @@ describe("the app", () => {
 		assert.deepEqual(kept!.when, { every: "week", on: [1, 2, 3, 4, 5, 6], at: "07:30" });
 		assert.equal(kept!.zone, await b.evaluate(`Intl.DateTimeFormat().resolvedOptions().timeZone`));
 
+		// As it is, it is saved, too.
+		await b.click(row);
+		await b.click("[data-coordinator-schedule-save]");
+		await b.wait(`document.querySelector("[data-coordinator-schedule-save]") === null`);
 		await b.click(row);
 		await b.click("[data-coordinator-schedule-on]");
 		await b.click("[data-coordinator-schedule-save]");

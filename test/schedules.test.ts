@@ -59,6 +59,15 @@ const dueSince = (tea: Tea, id: string, at: number) =>
 		await store.changeSchedule({ id, coordinator: tea.coordinator, changes: { next: epochOf(at) } }, ctx);
 	}, context);
 
+/** Has schedule `id` be due now, and waits until it is to run again. */
+async function isDue(tea: Tea, id: string) {
+	await dueSince(tea, id, Date.now() - 1_000);
+	// As it is, it has the server look again.
+	await set(tea, { id });
+	const isNext = (all: readonly Schedule[]) => all.find((one) => one.id === id)!.next > Date.now();
+	await schedulesOf(tea, isNext, "the next run");
+}
+
 const threadsOf = (tea: Tea) => coordinatingAs(world, tea, async (ref, ctx) => (await ref.look({}, ctx)).threads);
 
 describe("a schedule", () => {
@@ -96,21 +105,61 @@ describe("a schedule", () => {
 		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 5" }), "Slow.", "Fresh."]);
 		const tea = await coordinatorAnswering(world, ["Heard.", "Heard."]);
 		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, when: DAILY });
-		const isDue = async () => {
-			await dueSince(tea, id, Date.now() - 1_000);
-			await set(tea, { id, title: "Leaves" });
-			await schedulesOf(tea, ([now]) => now!.next > Date.now(), "the next run");
-		};
-		await isDue();
+		await isDue(tea, id);
 		const names = await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
 		await saidIn(world, names.get("Leaves")!, (text) => text.includes("sleep 5"), "it at work");
-		await isDue();
+		await isDue(tea, id);
 		assert.deepEqual(await queueOf(world, world.owner, tea, () => true, "it"), []);
 		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
 		assert.equal((await threadsOf(tea)).length, 1);
-		await isDue();
+		await isDue(tea, id);
 		await eventually(async () => (await threadsOf(tea)).length === 2, "another thread");
 		await saidIn(world, tea.session, (text) => text.split("Heard.").length === 3, "its report, too");
+	});
+
+	it("begins no thread beside one that asks people something", async () => {
+		const ask = script(
+			`return await tools.pi__things__workspace__ask({ question: 'Oak?', choices: ['Yes', 'No'] });`,
+		);
+		const model = await modelAnswering(world, [ask, "I asked."]);
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, when: DAILY });
+		await isDue(tea, id);
+		await notesOf(world, world.owner, tea, ([note]) => note?.asking === true, "it asking");
+		await isDue(tea, id);
+		assert.deepEqual(await queueOf(world, world.owner, tea, () => true, "it"), []);
+		assert.equal((await threadsOf(tea)).length, 1);
+	});
+
+	it("begins no thread beside one the pause stopped, and none once it is off or deleted", async () => {
+		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" }), "Went on."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, when: DAILY });
+		await isDue(tea, id);
+		const names = await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "its thread");
+		const thread = names.get("Leaves")!;
+		await saidIn(world, thread, (text) => text.includes("sleep 60"), "it at work");
+		await pauseAll(world, tea, true);
+		await isDue(tea, id);
+		const waiting = async (count: number) =>
+			(await queueOf(world, world.owner, tea, ({ length }) => length === count, `${count} that wait`)).map(
+				(item) => item.thread,
+			);
+		assert.deepEqual(await waiting(1), [thread]);
+		const others: string[] = [];
+		for (const title of ["Off", "Deleted"]) {
+			const other = await set(tea, { title, brief: "Look", model, when: DAILY });
+			await isDue(tea, other.id);
+			others.push(other.id);
+		}
+		assert.deepEqual(await waiting(3), [thread, "", ""]);
+		await set(tea, { id: others[0]!, on: false });
+		await coordinatingAs(world, tea, (ref, ctx) => ref.unschedule({ id: others[1]! }, ctx));
+		assert.deepEqual(await waiting(1), [thread]);
+		await pauseAll(world, tea, false);
+		await saidIn(world, thread, (text) => text.includes("Went on."), "it going on");
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
+		assert.equal((await threadsOf(tea)).length, 1);
 	});
 
 	it("runs once for all it missed while the server was off", async () => {
@@ -246,6 +295,9 @@ describe("who sets a schedule", () => {
 		// One that stays as it is keeps its time; another time moves it.
 		const { id, next } = await set(tea, { ...whole, zone: "UTC" });
 		assert.equal((await set(tea, { id, brief: "Look closely" })).next, next);
+		const { id: hourly, next: then } = await set(tea, { ...whole, when: { hours: 5, every: "hours" } });
+		assert.equal((await set(tea, { id: hourly, when: { every: "hours", hours: 5 } })).next, then);
+		assert.equal((await set(tea, { id: hourly, on: true })).next, then);
 		assert.notEqual((await set(tea, { id, zone: "Asia/Tokyo" })).next, next);
 	});
 });

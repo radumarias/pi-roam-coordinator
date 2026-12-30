@@ -1,7 +1,7 @@
 // The schedules of a coordinated workspace: how people and the coordinator set them, and the loop that has their runs
 // begin. The server keeps what is due, so nothing depends on a model remembering it. A run is a new thread that waits in
 // the queue like all else: the limit and a pause hold for it. What was missed while the server was off happens once, and
-// so does what is due while the last run still waits or works: runs never pile up.
+// what is due while the last run still waits, works or asks people is left out: runs never pile up.
 
 import {
 	type Ctx,
@@ -22,10 +22,11 @@ import { SCHEDULES_MAX, type Schedule, type ScheduleWhole, type SetSchedule, typ
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore, runId, workId } from "./queue-store.ts";
+import { giving } from "./room.ts";
 import { isZone, nextRun, ownZone, runText, tidied, whenText } from "./schedule.ts";
-import type { StoredSchedule } from "./schedule-store.ts";
+import type { LastRun, StoredSchedule } from "./schedule-store.ts";
 import { Beside, scoped } from "./scope.ts";
-import { isHome, type Known, ownOf, standing } from "./standing.ts";
+import { isHome, type Known, ownOf, type Standing, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, inWorkspace, taskOf } from "./threads.ts";
 import type { Turns } from "./turns.ts";
@@ -95,10 +96,12 @@ export function schedule(
 		if (before === null) throw none(id);
 		const isOn = on ?? before.next !== NO_TIME;
 		const { when = before.when, zone = before.zone } = changes;
-		// One whose time stays goes on as it was: a run that is due isn't put off by another name.
-		const isMoved = changes.when !== undefined || changes.zone !== undefined || before.next === NO_TIME;
+		// One whose time stays goes on as it was, said again or not: a run that is due isn't put off by another name.
+		const isMoved = before.next === NO_TIME || whenText(when, zone) !== whenText(before.when, before.zone);
 		const next = !isOn ? { next: NO_TIME } : isMoved ? { next: nextOf(when, zone) } : {};
-		if (!(await queue.changeSchedule({ id, coordinator, changes: { ...changes, ...next } }, root))) throw none(id);
+		const store = () => queue.changeSchedule({ id, coordinator, changes: { ...changes, ...next } }, root);
+		// Off, it takes its run out of the queue, but not while that is being given.
+		if (!(await (isOn ? store() : giving(acting, store)))) throw none(id);
 		return { ...before, ...changes, ...next };
 	};
 	return turns.in(`schedule:${coordinator}`, () => inWorkspace(acting, opened, act, ctx));
@@ -111,7 +114,8 @@ export function unschedule(acting: Acting, opened: WorkspaceId, id: string, ctx:
 		if (!(await queue.dropSchedule({ id, coordinator }, root))) throw none(id);
 		return null;
 	};
-	return inWorkspace(acting, opened, act, ctx);
+	// Its run that waits goes, too, but not while that is being given.
+	return giving(acting, () => inWorkspace(acting, opened, act, ctx));
 }
 
 const none = (id: string) =>
@@ -183,7 +187,7 @@ export function serveSchedules(
 async function runAll(known: Known, rows: readonly StoredSchedule[], root: Root): Promise<boolean> {
 	const own = await ownOf(known, root);
 	if (!(await isHome(own, root))) return false;
-	const { working } = await standing(known, own, root);
+	const found = await standing(known, own, root);
 	const queue = await root.get(QueueStore, {});
 	let any = false;
 	for (const { id, when, zone, next: was, thread, brief, ...said } of rows) {
@@ -192,10 +196,18 @@ async function runAll(known: Known, rows: readonly StoredSchedule[], root: Root)
 		const planned = when.every === "once" ? NO_TIME : (nextRun(when, zone, was) ?? NO_TIME);
 		const next = planned === NO_TIME || planned > now ? planned : (nextRun(when, zone, now) ?? NO_TIME);
 		const { readOnly, ...task } = taskOf({ ...said, model: said.model ?? undefined, brief });
-		const work = working.has(thread as SessionId)
-			? null
-			: { ...task, id: runId(readOnly), text: runText(brief, when, zone) };
-		if (await queue.runSchedule({ id, was, next, work }, root)) any = true;
+		const work = { ...task, id: runId(readOnly), text: runText(brief, when, zone) };
+		if (await queue.runSchedule({ id, was, next, thread, last: lastRun(thread as SessionId, found), work }, root))
+			any = true;
 	}
 	return any;
+}
+
+/** How the thread of a schedule's last run is: one that asks people something, or whose folder has work for it, is at it. */
+function lastRun(thread: SessionId, { threads, rows, folders, working }: Standing): LastRun {
+	if (working.has(thread)) return "works";
+	if (!threads.some(({ session }) => session === thread)) return "away";
+	const [row, folder] = [rows.get(thread), folders.get(thread)];
+	const waits = row?.asking === true || (folder?.due === true && folder.state === "ready");
+	return waits && row?.resolved !== true ? "works" : "rests";
 }

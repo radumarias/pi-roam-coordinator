@@ -168,7 +168,10 @@ each time a new thread starts with that task, and its report comes to the coordi
   computer Pi runs on when the coordinator does, unless you name another.
 - **Pi has to run then.** What a schedule missed while Pi was off happens once, at its next start, however many times that was.
 - A run waits in the queue like other work: for room, and while all work is paused.
-- Runs don't pile up: while the last one still waits or works, the next is left out.
+- Runs don't pile up: while the last one still waits, works or asks you something, the next is left out.
+- A run that finds nothing new and changes no files is resolved by itself. While the coordinator's chat is archived
+  nothing starts; what was missed happens once when it is back.
+- Switched off or deleted, a schedule also takes its run that waits out of the queue. Threads that began stay.
 - Each run is a new thread that knows its task and the workspace's notes, not what the last one found.
 - Editors, and the coordinator when someone asks it, add, change, switch off and delete schedules. A workspace has at most 20.
 

@@ -18,6 +18,7 @@ import {
 	NO_TIME,
 	nul,
 	obj,
+	oneOf,
 	opt,
 	type PiRoamPrincipal,
 	queries,
@@ -58,6 +59,15 @@ const Listed = obj({ ...Known, ...Said });
 /** A schedule as stored (see `StoredSchedule`). */
 export type StoredSchedule = Static<typeof StoredSchedule>;
 
+/**
+ * How the thread of a schedule's last run is: it works or waits for people (`works`), it is there (`rests`), or not (`away`:
+ * archived, Private, deleted or none yet). What an `away` one is still to hear holds up no other run.
+ */
+const LastRun = oneOf("works", "rests", "away");
+
+/** How the thread of a schedule's last run is (see `LastRun`). */
+export type LastRun = Static<typeof LastRun>;
+
 /** What there is of schedules in `QueueStore`. */
 export const SCHEDULE_MEMBERS = {
 	/** A Coordinator's, the oldest first. */
@@ -66,7 +76,7 @@ export const SCHEDULE_MEMBERS = {
 	schedule: method(obj(Known), union([StoredSchedule, nul()])),
 	/** Keeps a new one; `false` where there are as many as there may be. */
 	addSchedule: method(obj(Made), bool()),
-	/** Changes one; `false` where it is gone. */
+	/** Changes one, and takes its run that waits out of the queue where it is off now; `false` where it is gone. */
 	changeSchedule: method(
 		obj({
 			...Known,
@@ -83,16 +93,24 @@ export const SCHEDULE_MEMBERS = {
 		}),
 		bool(),
 	),
-	/** Drops one; `false` where it is gone. */
+	/** Drops one, with its run that waits in the queue; `false` where it is gone. */
 	dropSchedule: method(obj(Known), bool()),
 	/** Those due at `at`, the longest due first, and when the first after these is (`NO_TIME`: there is none). */
 	dueSchedules: method(obj({ at: EpochMs }), obj({ due: arr(StoredSchedule), next: EpochMs })),
 	/**
-	 * Has one that was due at `was` be due at `next` from now on, or gone at `NO_TIME`, and puts `work` in the queue unless its last run
-	 * still waits there; whether it did.
+	 * Has one that was due at `was` be due at `next` from now on, or gone at `NO_TIME`, and puts `work` in the queue; whether it
+	 * did. Not beside its last run: while that waits there, or its thread, `thread` when it was found to be as `last`
+	 * says, is at it or still to hear something. One that is gone has no other time to run, so its work goes anyway.
 	 */
 	runSchedule: method(
-		obj({ id: str(), was: EpochMs, next: EpochMs, work: union([obj({ id: str(), ...Task }), nul()]) }),
+		obj({
+			id: str(),
+			was: EpochMs,
+			next: EpochMs,
+			thread: str(),
+			last: LastRun,
+			work: obj({ id: str(), ...Task }),
+		}),
 		bool(),
 	),
 	/** Whether a thread is one that a Coordinator's schedule began. */
@@ -125,9 +143,13 @@ const Runs = coordinatorPlugin.table("schedule-run", {
 /** The columns of `Listed`. */
 const LISTED = ["id", "coordinator", "title", "model", "code", "readOnly", "when", "zone", "next"] as const;
 
-/** What putting a run in the queue takes, in the same transaction. */
+/** What schedules need of the queue, in the same transaction. */
 type Queueing = {
+	/** Whether work `id` waits for its thread to be made. */
 	readonly waits: (tx: Tx, id: string) => Promise<boolean>;
+	/** Whether a thread is still to hear something. */
+	readonly hears: (tx: Tx, thread: string) => Promise<boolean>;
+	readonly drop: (tx: Tx, id: string) => void;
 	readonly put: (
 		tx: Tx,
 		work: { readonly id: string; readonly coordinator: CoordinatorId; readonly thread: "" } & Task,
@@ -138,7 +160,7 @@ type Queueing = {
 type ScheduleMembers = Pick<Implementation<typeof QueueStore, Ctx<PiRoamPrincipal>>, keyof typeof SCHEDULE_MEMBERS>;
 
 /** `SCHEDULE_MEMBERS` over the store `self`, and what else goes on with schedules in transactions of that store. */
-export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, put }: Queueing) {
+export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, hears, drop, put }: Queueing) {
 	const schedules = self.table(Schedules);
 	const runs = self.table(Runs);
 	// Index `by_coordinator`.
@@ -146,9 +168,15 @@ export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, put }: Qu
 		query(Schedules)
 			.where((row) => eq(row.coordinator, coordinator))
 			.orderBy((row) => row.place, order);
-	/** Whether `coordinator` has one with `id`. */
-	const own = async (tx: Tx, { id, coordinator }: { readonly id: string; readonly coordinator: CoordinatorId }) =>
-		(await tx.get(schedules, { id }))?.coordinator === coordinator;
+	/** The one of `coordinator` with `id`; `undefined` for none. */
+	const own = async (tx: Tx, { id, coordinator }: { readonly id: string; readonly coordinator: CoordinatorId }) => {
+		const row = await tx.get(schedules, { id });
+		return row?.coordinator === coordinator ? row : undefined;
+	};
+	/** Has the run `last` not begin, unless its thread was made. */
+	const callOff = async (tx: Tx, last: string) => {
+		if (await waits(tx, last)) drop(tx, last);
+	};
 	return {
 		members: {
 			schedules: self.queries(
@@ -171,14 +199,19 @@ export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, put }: Qu
 				}, ctx),
 			changeSchedule: ({ changes, ...one }, ctx) =>
 				self.tx(async (tx) => {
-					if (!(await own(tx, one))) return false;
-					tx.update(schedules, { id: one.id }, changes);
+					const row = await own(tx, one);
+					if (row === undefined) return false;
+					// The table takes no change that changes nothing.
+					if (Object.keys(changes).length > 0) tx.update(schedules, { id: one.id }, changes);
+					if (changes.next === NO_TIME) await callOff(tx, row.last);
 					return true;
 				}, ctx),
 			dropSchedule: (one, ctx) =>
 				self.tx(async (tx) => {
-					if (!(await own(tx, one))) return false;
+					const row = await own(tx, one);
+					if (row === undefined) return false;
 					tx.delete(schedules, { id: one.id });
+					await callOff(tx, row.last);
 					return true;
 				}, ctx),
 			dueSchedules: async ({ at }, ctx) => {
@@ -193,11 +226,16 @@ export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, put }: Qu
 				for await (const { place: _place, last: _last, ...row } of schedules.rows(due, ctx)) found.push(row);
 				return { due: found, next: (await schedules.page(later, 1, ctx)).items[0]?.next ?? NO_TIME };
 			},
-			runSchedule: ({ id, was, next, work }, ctx) =>
+			runSchedule: ({ id, was, next, thread, last, work }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(schedules, { id });
 					if (row === undefined || row.next !== was) return false;
-					const goes = work !== null && !(await waits(tx, row.last));
+					const isAtIt = async () =>
+						last === "works" ||
+						row.thread !== thread ||
+						(await waits(tx, row.last)) ||
+						(last === "rests" && (await hears(tx, thread)));
+					const goes = next === NO_TIME || !(await isAtIt());
 					if (goes) await put(tx, { ...work, coordinator: row.coordinator, thread: "" });
 					if (next === NO_TIME) tx.delete(schedules, { id });
 					else tx.update(schedules, { id }, { next, ...(goes ? { last: work.id } : {}) });

@@ -10,6 +10,7 @@ import { BACKGROUND_CONTEXT as context, epochOf, NO_TIME, type Reference } from 
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind, SCHEDULES_MAX, type When } from "../contract.ts";
 import { QueueStore, runId, serveQueueStore } from "../queue-store.ts";
+import type { LastRun } from "../schedule-store.ts";
 import { storeHost } from "./store-host.ts";
 
 const COORDINATOR = ids.thing("c1", CoordinatorKind);
@@ -53,6 +54,19 @@ const add = (id: string, next: number, coordinator = COORDINATOR) =>
 		context,
 	);
 const work = (id: string) => ({ id, title: "Tea", text: "Do it", line: "", model: null, code: true });
+/** Has a schedule run (see `runSchedule`), `work` the id of what waits. */
+const runs = (asked: {
+	readonly id?: string;
+	readonly was: number;
+	readonly next: number;
+	readonly thread?: string;
+	readonly last?: LastRun;
+	readonly work: string;
+}) => {
+	const { id = "tea", was, next, thread = "", last = "rests" } = asked;
+	const times = { was: epochOf(was), next: epochOf(next) };
+	return store.runSchedule({ id, ...times, thread, last, work: work(asked.work) }, context);
+};
 const listed = async (coordinator = COORDINATOR) =>
 	(await store.schedules.of.page({ coordinator }, 100, context)).items;
 const names = async (coordinator = COORDINATOR) => (await listed(coordinator)).map(({ id }) => id);
@@ -80,8 +94,7 @@ it("knows what is due and what comes next, also after a restart", async () => {
 
 it("puts a run in the queue once, and no other while that one waits", async () => {
 	await add("tea", 100);
-	const run = (was: number, next: number, id: string) =>
-		store.runSchedule({ id: "tea", was: epochOf(was), next: epochOf(next), work: work(id) }, context);
+	const run = (was: number, next: number, id: string) => runs({ was, next, work: id });
 	assert.equal(await run(100, 200, "run-one"), true);
 	// Known as it was before.
 	assert.equal(await run(100, 200, "run-again"), false);
@@ -94,11 +107,10 @@ it("puts a run in the queue once, and no other while that one waits", async () =
 	await store.made({ id: "run-one", thread: "t1", folder: "" }, context);
 	await store.remove({ id: "run-one", coordinator: COORDINATOR }, context);
 	assert.equal((await store.schedule({ id: "tea", coordinator: COORDINATOR }, context))?.thread, "t1");
-	assert.equal(
-		await store.runSchedule({ id: "tea", was: epochOf(300), next: epochOf(400), work: null }, context),
-		false,
-	);
-	assert.equal(await run(400, 500, "run-three"), true);
+	assert.equal(await runs({ was: 300, next: 400, last: "works", thread: "t1", work: "run-more" }), false);
+	// Begun since whoever asks looked.
+	assert.equal(await runs({ was: 400, next: 450, last: "away", thread: "", work: "run-more" }), false);
+	assert.equal(await runs({ was: 450, next: 500, thread: "t1", work: "run-three" }), true);
 	assert.deepEqual(
 		(await queued()).map(({ id }) => id),
 		["run-three"],
@@ -107,12 +119,55 @@ it("puts a run in the queue once, and no other while that one waits", async () =
 
 it("forgets one that has no run left, once that waits in the queue", async () => {
 	await add("once", 100);
-	assert.equal(
-		await store.runSchedule({ id: "once", was: epochOf(100), next: NO_TIME, work: work("one") }, context),
-		true,
-	);
+	assert.equal(await runs({ id: "once", was: 100, next: NO_TIME, work: "one" }), true);
 	assert.deepEqual(await names(), []);
 	assert.equal((await queued()).length, 1);
+});
+
+it("begins none while its last thread is still to hear something, unless that is away", async () => {
+	await add("tea", 100);
+	await runs({ was: 100, next: 200, work: "run-one" });
+	// Made, but it couldn't be told its work.
+	await store.made({ id: "run-one", thread: "t1", folder: "" }, context);
+	assert.equal(await runs({ was: 200, next: 300, thread: "t1", work: "run-two" }), false);
+	assert.equal(await runs({ was: 300, next: 400, thread: "t1", last: "away", work: "run-two" }), true);
+	await store.made({ id: "run-two", thread: "t2", folder: "" }, context);
+	await store.remove({ id: "run-two", coordinator: COORDINATOR }, context);
+	// Told to go on, once a pause ends.
+	await store.add({ ...work("on"), coordinator: COORDINATOR, thread: "t2" }, context);
+	assert.equal(await runs({ was: 400, next: 500, thread: "t2", work: "run-three" }), false);
+	await store.forget({ thread: "t2" }, context);
+	assert.equal(await runs({ was: 500, next: 600, thread: "t2", work: "run-three" }), true);
+});
+
+it("begins the only run of one whatever its last does", async () => {
+	await add("tea", 100);
+	await runs({ was: 100, next: 200, work: "run-one" });
+	assert.equal(await runs({ was: 200, next: NO_TIME, work: "run-two" }), true);
+	assert.deepEqual(
+		(await queued()).map(({ id }) => id),
+		["run-one", "run-two"],
+	);
+	assert.deepEqual(await names(), []);
+});
+
+it("takes the run that waits out of the queue with one that is dropped or switched off, but none that began", async () => {
+	const waiting = async () => (await queued()).map(({ id }) => id);
+	const change = (id: string, changes: { title?: string; next?: typeof NO_TIME }) =>
+		store.changeSchedule({ id, coordinator: COORDINATOR, changes }, context);
+	for (const id of ["drops", "rests", "begun"]) {
+		await add(id, 100);
+		await runs({ id, was: 100, next: 200, work: `run-${id}` });
+	}
+	await store.made({ id: "run-begun", thread: "t1", folder: "" }, context);
+	// As it was, too.
+	assert.equal(await change("rests", {}), true);
+	assert.equal(await change("rests", { title: "Cups" }), true);
+	assert.deepEqual(await waiting(), ["run-drops", "run-rests", "run-begun"]);
+	assert.equal(await change("rests", { next: NO_TIME }), true);
+	assert.deepEqual(await waiting(), ["run-drops", "run-begun"]);
+	for (const id of ["drops", "begun"]) await store.dropSchedule({ id, coordinator: COORDINATOR }, context);
+	assert.deepEqual(await waiting(), ["run-begun"]);
 });
 
 it("changes and drops only a Coordinator's own, and holds only so many", async () => {
@@ -139,7 +194,7 @@ it("changes and drops only a Coordinator's own, and holds only so many", async (
 it("knows the threads that schedules began, also of one that ran once, until they are deleted", async () => {
 	await add("once", 100);
 	const id = runId(true);
-	await store.runSchedule({ id: "once", was: epochOf(100), next: NO_TIME, work: work(id) }, context);
+	await runs({ id: "once", was: 100, next: NO_TIME, work: id });
 	await store.add({ ...work("other"), coordinator: COORDINATOR, thread: "" }, context);
 	await store.made({ id, thread: "t1", folder: "" }, context);
 	await store.made({ id: "other", thread: "t2", folder: "" }, context);

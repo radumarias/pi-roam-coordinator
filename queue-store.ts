@@ -211,7 +211,9 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				tx.put(queue, { ...one, place: after + at, folder: "", sent: false, why: "", told: false });
 		};
 		const schedules = schedulesIn(self, {
-			waits: async (tx, id) => (await tx.get(queue, { id })) !== undefined,
+			waits: async (tx, id) => (await tx.get(queue, { id }))?.thread === "",
+			hears: async (tx, thread) => (await tx.page(queue, ofThread(thread), 1)).items.length > 0,
+			drop: (tx, id) => tx.delete(queue, { id }),
 			put: atEnd,
 		});
 		return {

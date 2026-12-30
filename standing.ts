@@ -107,6 +107,22 @@ export async function sessionsAt(
 	});
 }
 
+/** What `live` does by now, and when something was last said there; `undefined` where it isn't in reach any more. */
+export async function liveNow(live: Live, root: Ctx<PiRoamPrincipal>): Promise<Live | undefined> {
+	try {
+		const { activity } = await root.get(Workspace, { workspace: live.session });
+		if (activity === undefined) return undefined;
+		const now = await activity.watch(root);
+		const { touchedAt, summary } = now.value;
+		await now.stop();
+		// Cast: as in `sessionsAt`.
+		return { ...live, touchedAt, summary: summary as SessionSummary | null };
+	} catch (error) {
+		if (isChordError(error, "forbidden")) return undefined;
+		throw error;
+	}
+}
+
 /** Whether a session does something now, its main agent or a subagent. */
 export function isBusy({ summary }: Live): boolean {
 	return summary !== null && (summary.run === "busy" || summary.busy > 0);

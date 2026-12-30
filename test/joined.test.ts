@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
 import { callAnswer } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace } from "../contract.ts";
+import { keepFirst, TRIES_MAX } from "../joined.ts";
+import { ThreadMessages } from "../own.ts";
+import { ownOf, rowsOf, sessionsAt } from "../standing.ts";
+import { CoordinatorStore } from "../store.ts";
+import { Turns } from "../turns.ts";
 import {
 	coordinatingAs,
 	coordinatorAnswering,
@@ -92,18 +97,47 @@ describe("a session with work of before", () => {
 		assert.deepEqual([isNew(after), after.split("assistant:").length], [1, 2]);
 	});
 
-	it("is reported at its next run's end where that comes first, with what was before that alone", async () => {
+	it("is reported at its next run's end where that comes first, and that run after it, both quietly", async () => {
 		const tea = await coordinatorAnswering(world, ["Heard."]);
 		const other = await makePlace(world, world.pi, CoordinatedWorkspace.name, "Elsewhere");
 		const session = await worked(other, "Three shops.", "Prices are in.");
 		await answered(session, "Three shops.");
 		await movedTo(tea, session, other);
 		await say(world, session, "Add prices");
-		const chat = await chatOf(tea, (text) => isNew(text) > 0, "the first report");
-		assert.match(chat, /> Compare the shops[\s\S]*> Three shops\./);
-		assert.doesNotMatch(chat, /Add prices|Prices are in/);
+		const chat = await chatOf(tea, (text) => text.includes("finished a run"), "both reports");
+		assert.match(chat, /> Compare the shops[\s\S]*> Three shops\.[\s\S]*finished a run[\s\S]*Prices are in\./);
+		assert.doesNotMatch(chat.split("finished a run")[0]!, /Add prices|Prices are in/);
 		await swept(world);
 		assert.equal(isNew(await chatOf(tea)), 1);
+		assert.doesNotMatch(await chatOf(tea), /assistant:/);
+	});
+
+	it("is tried again when it can't be read at first, and said to be unread in the end", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const session = await worked(world.pi, "Three shops.");
+		await answered(session, "Three shops.");
+		await movedTo(tea, session);
+		const store = { coordinator: tea.coordinator, turns: new Turns() };
+		/** Tries the first report while no session can be read. */
+		const failing = () =>
+			world.t.host.root(async (ctx) => {
+				const known = { ...store, store: await ctx.get(CoordinatorStore, {}) };
+				const [live] = await sessionsAt(await ownOf(known, ctx), ctx);
+				const get = ctx.get.bind(ctx) as typeof ctx.get;
+				const broken = (...args: Parameters<typeof ctx.get>) =>
+					(args[0] as unknown) === ThreadMessages ? Promise.reject(new Error("no worker")) : get(...args);
+				Object.defineProperty(ctx, "get", { value: broken });
+				await keepFirst(known, live!, true, ctx);
+				return (await rowsOf(known, [session], ctx)).has(session);
+			}, context);
+		await eventually(async () => {
+			const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+			return threads.every(({ state }) => state === "idle");
+		}, "it idle");
+		for (let tries = 1; tries < TRIES_MAX; tries += 1) assert.equal(await failing(), false);
+		assert.equal(await failing(), true);
+		await swept(world);
+		assert.match(await chatOf(tea), /is new here[^\n]*\n\n[^\n]*can't be read now/);
 	});
 
 	it("is reported to a coordinator that gives it work right away", async () => {

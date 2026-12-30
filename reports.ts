@@ -27,7 +27,7 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
-import { firstReport, isNew, keepFirst } from "./joined.ts";
+import { type First, firstReport, isNew, keepFirst, pastOf } from "./joined.ts";
 import { limited, limitsMoved, limitUnknown } from "./limits.ts";
 import { madeIn } from "./made.ts";
 import { authorNamed } from "./maker.ts";
@@ -130,7 +130,7 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 		else if (!unseen(one.touchedAt, row?.touchedAt ?? NO_TIME, looks)) continue;
 		// `line`: known to a version that didn't note what it saw.
 		else if (row === undefined || (isNew(row) && row.line === "")) {
-			if (firsts < FIRSTS_MAX && (await keepFirst(known, one, root))) firsts += 1;
+			if (firsts < FIRSTS_MAX && (await keepFirst(known, one, true, root))) firsts += 1;
 		} else await missed(known, one, looks, root);
 	}
 	await markAbsent(known, own, new Set(sessions), root);
@@ -344,10 +344,13 @@ async function told(
 		reports.push(missedReport(row, run.before, run.run - 1, explored));
 		said = "";
 	}
-	// Named the same way. A run told of without its first entry is of a worker of before.
-	const isLater = isNew(row) && run.before !== NO_TIME && run.first !== undefined;
-	const named = { run: run.run - 1, at: run.before, until: run.first, explored };
-	const first = isLater ? await firstReport(thread, named, root) : undefined;
+	let first: First | undefined;
+	if (isNew(row) && run.before !== NO_TIME) {
+		// A worker of a version before doesn't say where the run began.
+		const past = explored ? undefined : await pastOf(thread.session, run.first ?? run.run, root);
+		// Named the same way.
+		first = await firstReport(thread, { run: run.run - 1, at: run.before, explored }, past, root);
+	}
 	reports.push(...(first?.reports ?? []));
 	// A run going on with a failed one begins with what was told of that.
 	const lately = run.said.filter(({ entry }) => entry > taken);
@@ -368,14 +371,21 @@ async function told(
 	const line = lineOf(run.text) || before;
 	// Work, or a person's words in a thread that waited for an answer: they answer it, with or without its card. One that
 	// ends with a question waits for a person, in their list; the coordinator hears of it with the answer.
-	const asked = row?.asking === true || (first?.questions.length ?? 0) > 0;
+	const wasOpen = first?.questions ?? [];
+	const asked =
+		row?.asking === true ||
+		wasOpen.some(({ request }) => settled.has(request)) ||
+		(await openOf(wasOpen, root)).length > 0;
 	const worth = run.work || (asked && run.said.some(({ kind }) => kind === "wrote"));
 	const outcomes = await Promise.all(
 		run.asks.filter(({ request }) => !settled.has(request)).map(({ request }) => outcomeOf(request, root)),
 	);
 	// One it took back itself waits for nobody, though its end may be recorded only later.
 	const asks = outcomes.some(({ kind }) => kind !== "closed");
-	if (worth && !asks) {
+	// What people have done in one that just came is part of what was done before: the coordinator hears it, too.
+	const isToKnow = !worth && first !== undefined && run.outcome === "answered";
+	if ((worth || isToKnow) && !asks) {
+		if (isToKnow) await (await root.get(QuietStore, {})).mark({ ...thread, run: run.run }, root);
 		reports.push({
 			run: run.run,
 			at: run.endedAt,

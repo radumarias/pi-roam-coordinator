@@ -55,7 +55,6 @@ import { lookOfSpent } from "./spent.ts";
 import {
 	exploredBy,
 	followsOf,
-	isBusy,
 	isHome,
 	type Known,
 	type Own,
@@ -368,14 +367,14 @@ export async function give(
 /**
  * From when on a thread is followed that gets its first work (`isWork`) or mark; nothing for one followed already. What
  * it did before isn't the coordinator's, though it hears of that with the first work. Should anything after be missed,
- * that is noticed. Of one that a person has at work both are left to its run's end, but not when it is marked.
+ * that is noticed. With work, both are seen to by that first report, or by the end of the run under way.
  */
 async function seenFrom(known: Known, own: Own, thread: SessionId, isWork: boolean, root: Ctx<PiRoamPrincipal>) {
 	if (await isFollowed(known, thread, root)) return {};
 	const live = (await sessionsAt(own, root)).find(({ session }) => session === thread);
 	if (isWork && live !== undefined) {
-		if (isBusy(live)) return {};
-		await keepFirst(known, live, root);
+		await keepFirst(known, live, false, root);
+		return {};
 	}
 	return { touchedAt: live?.touchedAt ?? BEFORE_ALL };
 }

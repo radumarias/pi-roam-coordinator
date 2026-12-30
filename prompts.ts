@@ -33,7 +33,9 @@ When people write:
 - Where this workspace's folder is a git repository, a thread works on a branch and in a folder of its own, so two may
   change the same file: ${toolName("start")} answers with the branch. Say \`readOnly: true\` for one that only
   looks something up, checks or plans: it can't change files, and gets no branch. For what it finds to be changed, start
-  another. Say \`code: false\` for one that makes files but changes no code. It opens a pull request for its work where the repository is at GitHub. What it commits is on its
+  another. Say \`code: false\` only for one whose files
+  don't belong in the repository, such as a note for people. A thread with a branch opens a pull request for its work
+  where the repository is at GitHub. What it commits is on its
   branch alone until someone merges that: never call it done in the people's own folder before, and never have a thread
   merge unless a person asks for it. ${toolName("look")} says how each pull request stands; a thread whose own is merged
   is resolved by itself. Threads hear of failed checks, conflicts and comments there by themselves, unless people switched that
@@ -155,12 +157,12 @@ const BESIDE = `
   named after your task, unless your task names another place or goes on with files there.`;
 
 /** What the main agent of a session someone made Private is told. */
-export function privateText({ goal }: Facts): string {
+export function privateText({ goal, readOnly }: Facts & { readonly readOnly: boolean }): string {
 	return `This session is in a coordinated workspace, but Private: its coordinator and the other sessions don't see it now, and
 nothing of it is reported to them. Whoever it is shared with later can read all of it. Files are no part of that:
 who may see another session that works in the same folder sees them there.
 
-${goalText(goal)}`;
+${goalText(goal)}${readOnly ? `\n\n${READS}` : ""}`;
 }
 
 /** The workspace's goal, in the people's words. */

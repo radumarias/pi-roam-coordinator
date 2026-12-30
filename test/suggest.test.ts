@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import {
 	callAnswer,
 	type PagePerson,
@@ -17,6 +17,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import type { Suggestion } from "../contract.ts";
 import {
+	as,
 	coordinating,
 	coordinatingAs,
 	coordinatorAnswering,
@@ -59,8 +60,8 @@ const suggestedOf = (tea: Tea, test: (all: readonly Suggestion[]) => boolean, wh
 const decide = (tea: Tea, who: PagePerson, ids: string[], to: "start" | "dismiss") =>
 	coordinating(world, who, tea, (ref, ctx) => withTicks(ref, "mark")!.decide({ ids, to }, ctx));
 
-const letWrite = (tea: Tea, thread: Parameters<typeof saidIn>[1]) =>
-	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "mark")!.letWrite({ thread }, ctx));
+const letWrite = (tea: Tea, thread: Parameters<typeof saidIn>[1], who = world.owner) =>
+	coordinating(world, who, tea, (ref, ctx) => withTicks(ref, "mark")!.letWrite({ thread }, ctx));
 
 describe("what the coordinator suggests", () => {
 	it("starts once someone who may says so, through the queue, or goes away", async () => {
@@ -152,6 +153,17 @@ describe("a thread that only reads", () => {
 			coordinatingAs(world, tea, (ref, ctx) => ref.letWrite({ thread: thread! }, ctx)),
 			/people say/,
 		);
+		// Nor does someone who doesn't see it.
+		const stranger = await person(world.t, { name: "Pa", in: [tea.place], role: "participant" }, context);
+		const setPrivate = (isPrivate: boolean) =>
+			as(world, world.owner, async (ctx) => {
+				const at = await ctx.get(Workspace, { workspace: thread! });
+				await withTicks(at, "share")!.setPrivate({ private: isPrivate }, ctx);
+			});
+		await setPrivate(true);
+		await assert.rejects(letWrite(tea, thread!, stranger), /no thread/);
+		await setPrivate(false);
+		assert.equal((await look()).readOnly, true);
 		await letWrite(tea, thread!);
 		await eventually(async () => (await look()).readOnly === undefined, "it may write");
 		await say(world, thread!, "Now write it");

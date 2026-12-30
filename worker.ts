@@ -186,7 +186,7 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 				case "none":
 					return undefined;
 				case "private":
-					return privateText({ goal });
+					return privateText({ goal, readOnly: isReading(held) });
 				case "coordinator":
 					return coordinatorText({ goal });
 				case "thread":

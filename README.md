@@ -77,7 +77,7 @@ threads.
   so in the chat. What was started goes through the queue. At most 20 wait at once.
 - **Threads that only read:** one the coordinator starts to look something up, check or plan is marked **Only reads**: the tools that
   change files are refused there, also to its subagents, and it gets no branch. **Let it change files** above the
-  thread ends that. It may still run commands, and those can change files: this prevents mistakes, it is no wall.
+  thread ends that; it goes on without a branch, so for changes to code have the coordinator start another. It may still run commands, and those can change files: this prevents mistakes, it is no wall.
 - **Instructions** are what every session here is told, such as how you want code written and checked. They are Roam's own
   Instructions at this place; the Coordinator's settings show them, so you needn't look for them. Those of the places
   above count as well.

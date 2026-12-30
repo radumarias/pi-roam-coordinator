@@ -520,15 +520,20 @@ export function resolve(
 	}, ctx);
 }
 
-/** Lets a thread that only read change files: a person's to do in its workspace (see `inWorkspace`), and no agent's. */
+/**
+ * Lets a thread that only read change files: a person's to do in its workspace (see `inWorkspace`), where it is `seen` by
+ * them, and no agent's.
+ */
 export function letWrite(
 	acting: Acting,
 	opened: WorkspaceId,
 	thread: SessionId,
+	seen: boolean,
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<null> {
 	if (acting.caller.kind === "agent") throw forbidden("coordinator: people say whether a thread may change files");
 	const act = async (own: Own, root: Ctx<PiRoamPrincipal>) => {
+		if (!seen) throw notThread(thread);
 		await below(own, thread, root);
 		return (await root.get(ReadOnlyStore, {})).forget({ session: thread }, root);
 	};

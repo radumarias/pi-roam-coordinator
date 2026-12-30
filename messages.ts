@@ -110,7 +110,8 @@ export const messages = coordinatorPlugin.messages({
 		cardSuggest: "Suggested threads",
 		cardDecide: "Decided on suggestions",
 		onlyReads: "Only reads",
-		onlyReadsText: "This thread only reads: it can't change files.",
+		onlyReadsText:
+			"This thread only reads. It has no branch of its own: to change code, better have the coordinator start another.",
 		mayWrite: "Let it change files",
 		cardQueue: "Changed the queue",
 		keptFolders: "Kept folders",
@@ -302,7 +303,8 @@ export const messages = coordinatorPlugin.messages({
 		cardSuggest: "Threads vorgeschlagen",
 		cardDecide: "Über Vorschläge entschieden",
 		onlyReads: "Liest nur",
-		onlyReadsText: "Dieser Thread liest nur: Er kann keine Dateien ändern.",
+		onlyReadsText:
+			"Dieser Thread liest nur. Er hat keinen eigenen Branch: Für Änderungen am Code startet der Koordinator besser einen neuen.",
 		mayWrite: "Dateien ändern lassen",
 		cardQueue: "Schlange geändert",
 		keptFolders: "Behaltene Ordner",

@@ -205,10 +205,16 @@ export default defineFacet((host, self) => {
 				return row;
 			};
 			/** The sessions here that the caller sees, as one text: a turn in a thread, which changes its row, changes nothing. */
-			const seenSessions = () =>
+			const readSessions = () =>
 				self.derive([self.get(Workspace, { workspace }).children], ([{ rows }]) =>
 					rows.flatMap((row) => (row.presence.kind === "present" ? [row.workspace] : [])).join(" "),
 				);
+			let sessions: ReturnType<typeof readSessions> | undefined;
+			/** The same, read once for the members below. */
+			const seenSessions = () => {
+				sessions ??= readSessions();
+				return sessions;
+			};
 			return {
 				goal: () => self.derive([theRow()], ([own]) => own?.goal ?? null),
 				// Cast: `""` until made, else the id the store was given.
@@ -351,7 +357,10 @@ export default defineFacet((host, self) => {
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
 				suggest: (args, ctx) => suggest(acting, args, ctx),
 				decide: (args, ctx) => decide(acting, workspace, args, ctx),
-				letWrite: ({ thread }, ctx) => letWrite(acting, workspace, thread, ctx),
+				letWrite: async ({ thread }, ctx) => {
+					const seen = (await until(seenSessions(), () => true, ctx)).split(" ");
+					return letWrite(acting, workspace, thread, seen.includes(thread), ctx);
+				},
 				setWork: (changes, ctx) =>
 					host().root(
 						async (root) => setWork({ coordinator, work, caller }, await ownOf(known, root), changes, root),

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { heldBack, onlyReads } from "../own-work.ts";
-import { coordinatorText, threadText } from "../prompts.ts";
+import { coordinatorText, privateText, threadText } from "../prompts.ts";
 import { toolName } from "../tool-names.ts";
 
 it("runs no commands and changes no files, and is told what to call instead", () => {
@@ -32,6 +32,9 @@ it("leaves files alone in a thread that only reads, which may run commands", () 
 	assert.match(threadText({ ...facts, readOnly: true }), /only reads/);
 	assert.doesNotMatch(threadText({ ...facts, readOnly: true }), /worktree|subfolder/);
 	assert.doesNotMatch(threadText({ ...facts, readOnly: false }), /only reads/);
+	// Private, too.
+	assert.match(privateText({ goal: "", readOnly: true }), /only reads/);
+	assert.doesNotMatch(privateText({ goal: "", readOnly: false }), /only reads/);
 });
 
 it("suggests first where people want that, and leaves it to them to start it", () => {
@@ -39,6 +42,8 @@ it("suggests first where people want that, and leaves it to them to start it", (
 	assert.match(text, new RegExp(toolName("suggest")));
 	assert.match(text, new RegExp(`${toolName("decide")}[^.]*only`));
 	assert.match(text, /`readOnly: true`/);
+	// All that belongs in a repository gets a branch, also a text.
+	assert.match(text, /`code: false` only for one whose files\s+don't belong in the repository/);
 });
 
 it("is told first of all that threads do the work, and shown how one is started", () => {

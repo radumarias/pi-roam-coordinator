@@ -891,8 +891,7 @@ describe("the app", () => {
 		await page.open(`/at/w/${tea.place}`);
 		const left = (count: number) =>
 			b.wait(`document.querySelectorAll("[data-coordinator-advised]").length === ${count}`);
-		await left(3);
-		await b.wait(`document.querySelectorAll("[data-coordinator-suggested]").length === 1`);
+		await left(4);
 		await b.settled("[data-coordinator-advice]");
 		await shot(b, "96-advice");
 		const accept = async (kind: Advice["kind"], name: string) => {
@@ -903,11 +902,14 @@ describe("the app", () => {
 			await b.wait(`document.querySelector("[data-coordinator-advice-text]") === null`);
 		};
 		await accept("command", "97-advice-command");
-		await left(2);
+		await left(3);
 		await accept("instructions", "98-advice-instructions");
-		await left(1);
+		await left(2);
 		await accept("schedule", "99-advice-schedule");
+		await left(1);
+		await accept("task", "99-advice-task");
 		await left(0);
+		await b.wait(`document.querySelector("[data-coordinator-overview]")?.textContent.includes("Fix the flaky test")`);
 		await page.open(`/at/w/${tea.place}`);
 		await b.click("[data-coordinator-goal-link]");
 		await b.wait(`document.querySelector("[data-coordinator-work=setup]")?.value === "npm ci && npm run build"`);

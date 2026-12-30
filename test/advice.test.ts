@@ -2,7 +2,7 @@
 // there and proposes, and nothing of it counts before an Editor accepts it.
 
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -15,13 +15,16 @@ import {
 	testServer,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import type { Advice, Proposal, When } from "../contract.ts";
+import { type Advice, CoordinatedWorkspace, type Proposal, type When } from "../contract.ts";
 import { EXPLORE_TITLE } from "../prompts.ts";
+import { toolName } from "../tool-names.ts";
 import {
 	coordinating,
 	coordinatingAs,
 	coordinatorAnswering,
+	makePlace,
 	modelAnswering,
+	notesOf,
 	pauseAll,
 	pluginCopy,
 	queueOf,
@@ -29,8 +32,10 @@ import {
 	saidIn,
 	script,
 	sessionsIn,
+	startOn,
 	type Tea,
 	TOOLS,
+	teaAt,
 	type World,
 	worldOf,
 } from "./world.ts";
@@ -82,13 +87,14 @@ const explorer = async (tea: Tea) =>
 describe("a setup proposed for a workspace", () => {
 	it("comes from a thread that only reads, and counts once an Editor accepts it", async () => {
 		const tea = await coordinatorAnswering(world, [proposes, "Looked.", "Heard."], { folder, explore: true });
-		const all = await adviceOf(tea, ({ length }) => length === 3);
+		const all = await adviceOf(tea, ({ length }) => length === 4);
 		assert.deepEqual(
 			all.map(({ kind, title, text }) => [kind, title, text]),
 			[
 				["command", "", "npm ci"],
 				["instructions", "", "Run the tests before you commit."],
 				["schedule", "Check the dependencies", "List what is out of date"],
+				["task", "Fix the flaky test", "Find why cups.test fails now and then"],
 			],
 		);
 		const thread = await explorer(tea);
@@ -98,24 +104,28 @@ describe("a setup proposed for a workspace", () => {
 			assert.deepEqual(await until(now.readOnly, () => true, ctx), [thread]);
 			assert.equal((await until(now.work, () => true, ctx))?.setup, "");
 			assert.deepEqual(await until(now.schedules, () => true, ctx), []);
-			const tasks = await until(now.suggested, () => true, ctx);
-			assert.deepEqual(
-				tasks.map(({ title }) => title),
-				["Fix the flaky test"],
-			);
+			assert.deepEqual(await until(now.suggested, () => true, ctx), []);
 		});
 
 		const helper = await person(world.t, { name: "Pa", in: [tea.place], role: "participant" }, context);
-		assert.equal((await adviceOf(tea, () => true, helper)).length, 3);
+		assert.equal((await adviceOf(tea, () => true, helper)).length, 4);
 		await coordinating(world, helper, tea, async (ref) => assert.equal(withTicks(ref, "configure"), undefined));
 
-		const [command, instructions, check] = all as [Advice, Advice, Advice];
+		const [command, instructions, check, first] = all as [Advice, Advice, Advice, Advice];
 		const editor = await person(world.t, { name: "Ann", in: [tea.place], role: "editor" }, context);
 		await settle(tea, command, "accept");
 		await settle(tea, check, "accept", editor);
 		await settle(tea, instructions, "dismiss", editor);
 		await assert.rejects(settle(tea, check, "accept"), /settled already/);
+		await settle(tea, first, "accept", editor);
 		await adviceOf(tea, ({ length }) => length === 0);
+		const begun = await sessionsIn(world, editor, tea.place, (now) => now.includes("Fix the flaky test"), "the task");
+		await saidIn(
+			world,
+			begun.get("Fix the flaky test")!,
+			(text) => text.includes("Find why cups.test fails now and then"),
+			"its brief",
+		);
 		await coordinating(world, world.owner, tea, async (ref, ctx) => {
 			const now = withTicks(ref, "read")!;
 			await until(now.work, (work) => work?.setup === "npm ci", within("the command", ctx));
@@ -156,21 +166,70 @@ describe("a setup proposed for a workspace", () => {
 		const wrong = { ...PROPOSAL, schedules: [{ ...PROPOSAL.schedules![0]!, zone: "Mars/Base" }] };
 		const model = [
 			script(`return await ${TOOLS}propose(${JSON.stringify(wrong)});`),
-			callAnswer("bash", { command: "sleep 30" }),
-			"Looked.",
+			script(
+				"return await tools.pi__things__workspace__ask({ question: 'Which part?', choices: ['Shop', 'Site'] });",
+			),
+			"I asked.",
 			"Heard.",
 		];
 		const tea = await coordinatorAnswering(world, model, { folder, explore: true });
 		const thread = await explorer(tea);
 		await saidIn(world, thread, (text) => text.includes("Mars/Base") && text.includes("time zone"), "the refusal");
 		assert.deepEqual(await adviceOf(tea, () => true), []);
+		// It waits for a person's answer: it isn't done.
+		await notesOf(world, world.owner, tea, ([note]) => note?.asking === true, "the thread asking");
 		await assert.rejects(explore(tea), /already/);
 		// Another proposal takes the place of the one nobody decided on.
 		const propose = (more: object) =>
 			reportingAs(world, tea, thread, (ref, ctx) => ref.propose({ command: "make", ...more }, ctx));
-		await propose({ instructions: "Be brief." });
+		await propose({ instructions: "Be brief.", tasks: PROPOSAL.tasks });
 		await propose({});
 		const [only] = await adviceOf(tea, ({ length }) => length === 1);
 		assert.equal(only!.text, "make");
+	});
+
+	it("runs nothing of the project, and lists its files instead", async () => {
+		await mkdir(join(folder, "src"));
+		await writeFile(join(folder, "src", "cups.ts"), "export const cups = 2;");
+		const model = [
+			callAnswer("bash", { command: "touch ran" }),
+			callAnswer(toolName("list"), {}),
+			callAnswer(toolName("list"), { path: "src" }),
+			callAnswer(toolName("list"), { path: "gone" }),
+			"Looked.",
+			"Heard.",
+		];
+		const tea = await coordinatorAnswering(world, model, { folder, explore: true });
+		const said = await saidIn(world, await explorer(tea), (text) => text.includes("Looked."), "its answer");
+		assert.match(said, /runs no commands/);
+		assert.match(said, /\{"files":\["src\/","src\/cups\.ts"\]\}/);
+		assert.match(said, /\{"files":\["cups\.ts"\]\}/);
+		assert.match(said, /can't list .*gone/);
+		await assert.rejects(readFile(join(folder, "ran")));
+	});
+
+	it("waits for a model where none is chosen yet", async () => {
+		const place = await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea", { explore: true });
+		const tea = await teaAt(world, place);
+		const [waits] = await queueOf(
+			world,
+			world.owner,
+			tea,
+			([one]) => one?.why !== undefined && one.why !== "",
+			"why",
+		);
+		assert.match(waits!.why, /model/);
+		assert.equal((await sessionsIn(world, world.owner, tea.place, () => true, "none")).has(EXPLORE_TITLE), false);
+		await startOn(world, await modelAnswering(world, [proposes, "Looked.", "Heard."]), tea.place);
+		await adviceOf(tea, ({ length }) => length === 4);
+	});
+
+	it("is asked for no second time while its thread is stopped by a pause", async () => {
+		const busy = script(`for (;;) try { await ${TOOLS}recall({ name: "none" }); } catch {}`);
+		const tea = await coordinatorAnswering(world, [busy, "Looked."], { folder, explore: true });
+		await saidIn(world, await explorer(tea), (text) => text.includes("recall"), "it at work");
+		await pauseAll(world, tea, true);
+		await queueOf(world, world.owner, tea, ([one]) => one?.thread !== "" && one !== undefined, "its word to go on");
+		await assert.rejects(explore(tea), /already/);
 	});
 });

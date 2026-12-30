@@ -606,7 +606,7 @@ async function below(own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>) {
 }
 
 /** Refuses a session that is no thread of the Coordinator: elsewhere, archived, the coordinator's own, or Private. */
-async function threadAt(own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<void> {
+export async function threadAt(own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<void> {
 	const at = await below(own, thread, root);
 	// Its id was given to the coordinator while it was shared, so this says nothing it didn't know.
 	if (at.private)

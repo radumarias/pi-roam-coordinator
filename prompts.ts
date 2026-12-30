@@ -140,7 +140,7 @@ export const EXPLORE_TITLE = "Suggest a setup";
 export function exploreText(): string {
 	return `Look through the project in your folder and propose how this workspace should be set up for work on it. Read what says how
 it is built, tested and worked on: its README and notes for contributors, files for agents (AGENTS.md, CLAUDE.md), its
-manifests, what its checks at GitHub or elsewhere run, and its newest history. Change nothing, and don't run its build or tests.
+manifests and what its checks at GitHub or elsewhere run. ${toolName("list")} shows which files there are. You run no commands and change nothing.
 
 Then call ${toolName("propose")} once, with only what you are sure helps:
 - the command that makes a fresh copy ready to work in, if it needs one. It runs in a new folder each time, without

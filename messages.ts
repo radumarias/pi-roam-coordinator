@@ -187,6 +187,7 @@ export const messages = coordinatorPlugin.messages({
 		adviceInstructions:
 			"Every session here is told this from then on. It goes under what the instructions say already.",
 		adviceSchedule: "A new thread starts with this each time. You can change it in the settings later.",
+		adviceTask: "A new thread starts with this as soon as there is room.",
 		adviceGone: "Someone settled this already.",
 		adviceNotYours: "The instructions here aren't yours to change.",
 		scheduleGone: "There is no such schedule any more.",
@@ -496,6 +497,7 @@ export const messages = coordinatorPlugin.messages({
 		adviceInstructions:
 			"Jede Sitzung hier erfährt das von da an. Es kommt unter das, was die Anweisungen schon sagen.",
 		adviceSchedule: "Ein neuer Thread beginnt jedes Mal damit. Du kannst es später in den Einstellungen ändern.",
+		adviceTask: "Ein neuer Thread beginnt damit, sobald Platz ist.",
 		adviceGone: "Darüber hat schon jemand entschieden.",
 		adviceNotYours: "Die Anweisungen hier darfst du nicht ändern.",
 		scheduleGone: "Diesen Zeitplan gibt es nicht mehr.",

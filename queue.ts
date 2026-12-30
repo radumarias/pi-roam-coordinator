@@ -17,6 +17,7 @@ import { formatThrownValue, ServerRuntime } from "@earendil-works/pi-roam/v1/ser
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { AdviceStore } from "./advice-store.ts";
+import { modelFor } from "./beginning.ts";
 import type { Bell } from "./bell.ts";
 import type { CoordinatorId } from "./contract.ts";
 import { heard } from "./follow-store.ts";
@@ -44,6 +45,9 @@ const WAITS_MS = [250, 500, 1_000, 2_000, 15_000] as const;
 
 /** How long what couldn't start rests before it is tried again: twice as long each time, up to the last. */
 const REST_MS = { first: 15_000, last: 300_000 };
+
+/** Why the look through a new project waits where no model is chosen. */
+const NO_MODEL = "no model is chosen for new threads yet";
 
 /** Until when each that couldn't start rests, and how long that is. */
 type Rests = Map<string, { readonly until: number; readonly ms: number }>;
@@ -111,9 +115,10 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 		const found = await standing(acting, own, root);
 		const now = Date.now();
 		const items = await waiting(acting, found, root);
+		const unmodelled = await withoutModel(known, own, items, root);
 		const item = nextOf(items, {
 			// Not behind what its thread does now: a Stop of that would drop it.
-			mayGo: ({ thread }) => hasRoom(own, found) && !found.working.has(thread as SessionId),
+			mayGo: ({ id, thread }) => id !== unmodelled && hasRoom(own, found) && !found.working.has(thread as SessionId),
 			rests: ({ id, why }) => tried.has(id) || (why !== "" && (rests.get(id)?.until ?? 0) > now),
 		});
 		if (item === undefined) return false;
@@ -157,6 +162,25 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 		if (next === "ask") trouble = await troubleWith(known, root);
 	}
 	if (untold.length > 0) await tellHeld(known, untold, root);
+}
+
+/**
+ * The look through a new project (`advice.ts`) that waits for a model: it may be asked for with the workspace itself,
+ * before anyone chose one, and its run would end at once. People see why with the work; the coordinator can't be told, it has none either.
+ */
+async function withoutModel(
+	{ coordinator, queue }: Pick<Acting, "coordinator" | "queue">,
+	own: Own,
+	items: readonly StoredQueued[],
+	root: Root,
+): Promise<string | undefined> {
+	if (!items.some(({ id, thread }) => thread === "" && onlyReads(id))) return undefined;
+	const [asked] = (await (await root.get(AdviceStore, {})).asked.of.page({ coordinator }, 1, root)).items;
+	const item = items.find(({ id, thread }) => thread === "" && id === asked?.work);
+	// Which models there are may not be known yet: then its start says so.
+	if (item === undefined || (await modelFor(own, root).catch(() => undefined)) !== null) return undefined;
+	if (item.why !== NO_MODEL) await queue.held({ id: item.id, why: NO_MODEL }, root);
+	return item.id;
 }
 
 /** What keeps threads that change code from starting in a Coordinator's workspace now. */

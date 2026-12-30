@@ -17,7 +17,7 @@ import {
 	useThing,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import styles from "./app.module.css";
 import type { Advice, CoordinatorKind } from "./contract.ts";
 import { useCloseWhileShown } from "./kept.ts";
@@ -72,7 +72,7 @@ export function AdviceList({ advice, workspace, configure }: AdviceListProps) {
 	);
 }
 
-/** What a part is called: what it sets, or the schedule's own title. */
+/** What a part is called: what it sets, or the title of the schedule or the task. */
 function useAdviceName(): (one: Advice) => string {
 	const { t } = useMessages(messages);
 	return ({ kind, title }) =>
@@ -149,7 +149,12 @@ function Whole({
 }) {
 	const { t } = useMessages(messages);
 	const time = useAdviceTime()(one);
-	const uses = { command: "adviceCommand", instructions: "adviceInstructions", schedule: "adviceSchedule" } as const;
+	const uses = {
+		command: "adviceCommand",
+		instructions: "adviceInstructions",
+		schedule: "adviceSchedule",
+		task: "adviceTask",
+	} as const;
 	return (
 		<Stack align="stretch" gap="medium">
 			<Text>{t(uses[one.kind])}</Text>
@@ -159,7 +164,7 @@ function Whole({
 			</pre>
 			{one.readOnly ? <Text>{t("onlyReads")}</Text> : null}
 			{configure === undefined ? null : one.kind === "instructions" ? (
-				<WriteFirst close={close} configure={configure} one={one} workspace={workspace} />
+				<AcceptInstructions close={close} configure={configure} one={one} workspace={workspace} />
 			) : (
 				<Accept close={close} configure={configure} one={one} />
 			)}
@@ -167,29 +172,32 @@ function Whole({
 	);
 }
 
-/** Accept, after what `first` does where there is something to do. */
+/** Accept, with what `after` does once it is this one's to do: it was settled by nobody else then. */
 function Accept({
 	one,
 	configure,
 	close,
-	first,
+	after,
 	disabled = false,
 }: {
 	readonly one: Advice;
 	readonly configure: Configure;
 	readonly close: () => void;
-	readonly first?: (ctx: Context) => Promise<unknown>;
+	readonly after?: (ctx: Context) => Promise<unknown>;
 	readonly disabled?: boolean;
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction(configure);
 	const done = useCloseWhileShown(close);
+	// Clicked again after `after` failed, only that is left to do.
+	const isSettled = useRef(false);
 	const accept = async () => {
-		const settled = await action.run(async (ctx) => {
-			await first?.(ctx);
-			await configure.settle({ id: one.id, to: "accept" }, ctx);
+		const accepted = await action.run(async (ctx) => {
+			if (!isSettled.current) await configure.settle({ id: one.id, to: "accept" }, ctx);
+			isSettled.current = true;
+			await after?.(ctx);
 		});
-		if (settled.kind === "done") done();
+		if (accepted.kind === "done") done();
 	};
 	return (
 		<>
@@ -207,7 +215,7 @@ function Accept({
 }
 
 /** Accept for instructions: they go under those of the workspace, or are its first. */
-function WriteFirst({
+function AcceptInstructions({
 	workspace,
 	...rest
 }: {
@@ -222,15 +230,21 @@ function WriteFirst({
 	const thing = things.kind === "ready" ? things.rows.map((row) => idOf(InstructionsKind, row))[0] : undefined;
 	const hold = useThing(InstructionsKind, workspace, thing, ["text"]);
 	const { text } = rest.one;
+	const edit = hold.kind === "ready" ? hold.held.can.edit : undefined;
 	const before = hold.kind === "ready" ? hold.held.data.text.trim() : "";
 	const write = async (ctx: Context): Promise<unknown> => {
 		if (thing === undefined)
 			return makeIn(workspace, InstructionsKind, { name: t("instructions"), input: { text } }, ctx);
-		if (hold.kind !== "ready" || hold.held.can.edit === undefined) throw new Error(t("adviceNotYours"));
-		// Written before, but not settled then.
+		if (edit === undefined) throw new Error(t("adviceNotYours"));
 		if (before.includes(text.trim())) return;
-		return hold.held.can.edit.set({ text: before === "" ? text : `${before}\n\n${text}` }, ctx);
+		return edit.set({ text: before === "" ? text : `${before}\n\n${text}` }, ctx);
 	};
 	const isKnown = things.kind === "ready" && (thing === undefined || hold.kind !== "loading");
-	return <Accept {...rest} disabled={!isKnown} first={write} />;
+	const isYours = thing === undefined || edit !== undefined;
+	return (
+		<>
+			{isKnown && !isYours ? <Text>{t("adviceNotYours")}</Text> : null}
+			<Accept {...rest} after={write} disabled={!isKnown || !isYours} />
+		</>
+	);
 }

@@ -1,6 +1,6 @@
 // The store of what a thread proposes for a workspace's setup (`AdviceStore`), until people settle it, and which thread
-// was asked to (`advice.ts`). The first tasks it proposes are suggestions like the coordinator's (`queue-store.ts`).
-// Tables of its own, beside the others.
+// was asked to (`advice.ts`). Tables of
+// its own, beside the others.
 
 import {
 	arr,

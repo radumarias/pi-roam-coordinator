@@ -12,27 +12,20 @@ export function suggest(
 	{ threads }: Static<typeof Suggest>,
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<Static<typeof Suggested>> {
+	const { queue, coordinator } = acting;
 	return asCoordinator(
 		acting,
 		async (_own, root) => {
-			const kept = await keepSuggested(acting, threads, "ask people which they want, or dismiss some", root);
-			return { suggested: kept.map(({ id, title }) => ({ id, title })) };
+			const tasks = threads.map(taskOf).map((task) => ({ id: workId(task.readOnly), ...task }));
+			if (!(await queue.suggest({ coordinator, tasks }, root)))
+				throw invalid(
+					"args",
+					`coordinator: at most ${SUGGESTED_MAX} suggestions wait at once: ask people which they want, or dismiss some.`,
+				);
+			return { suggested: tasks.map(({ id, title }) => ({ id, title })) };
 		},
 		ctx,
 	);
-}
-
-/** Keeps `threads` as a Coordinator's suggestions; refused, with what to do (`instead`), where that would be too many. */
-export async function keepSuggested(
-	{ queue, coordinator }: Pick<Acting, "queue" | "coordinator">,
-	threads: Static<typeof Suggest>["threads"],
-	instead: string,
-	root: Ctx<PiRoamPrincipal>,
-) {
-	const tasks = threads.map(taskOf).map((task) => ({ id: workId(task.readOnly), ...task }));
-	if (!(await queue.suggest({ coordinator, tasks }, root)))
-		throw invalid("args", `coordinator: at most ${SUGGESTED_MAX} suggestions wait at once: ${instead}.`);
-	return tasks;
 }
 
 /**

@@ -173,11 +173,12 @@ command that makes a new folder ready to work in, instructions for every session
 **Suggest a setup** off in the form if you don't want it, or on for a folder of your own. In the Coordinator's
 settings you can ask for it at any time.
 
-- That thread only reads. Like all others it waits for room, and uses the model new threads begin with.
+- That thread only reads, and runs no commands: it sees the project's files, nothing of it is run. Like all others it waits
+  for room, and uses the model new threads begin with; it waits where none is chosen yet.
 - **Nothing counts before an Editor accepts it**, one by one, in the list. You see each whole first: what is in a repository
   may have been written by anyone, and a set-up command runs on your computer.
 - Accepted instructions go under those that are there. A command takes the place of the one set before.
-- First tasks stand under **Suggested**, like what the coordinator suggests.
+- An accepted task starts a thread as soon as there is room.
 - Asked again, it replaces what nobody decided on.
 
 ## Schedules

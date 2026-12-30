@@ -17,11 +17,10 @@ import { messages } from "./messages.ts";
 import { EXPLORE_TITLE, exploreText } from "./prompts.ts";
 import { QueueStore } from "./queue-store.ts";
 import { enqueue, giving, waiting } from "./room.ts";
-import { ownZone } from "./schedule.ts";
+import { ownZone, tidied } from "./schedule.ts";
 import { nextOf, schedule } from "./schedules.ts";
-import { type Own, standing } from "./standing.ts";
-import { keepSuggested } from "./suggest.ts";
-import { type Acting, asPerson, taskOf } from "./threads.ts";
+import { type Own, ownOf, standing } from "./standing.ts";
+import { type Acting, asPerson, taskOf, threadAt } from "./threads.ts";
 import { setWork } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
@@ -39,7 +38,10 @@ export function explore(acting: Acting, opened: WorkspaceId, ctx: Root): Promise
 				if (last !== undefined) {
 					const found = await standing(acting, own, root);
 					const waits = await waiting(acting, found, root);
-					if (waits.some(({ id }) => id === last.work) || found.working.has(last.thread as SessionId))
+					const thread = last.thread as SessionId;
+					const isWaiting = waits.some((one) => one.id === last.work || (thread !== "" && one.thread === thread));
+					// Paused, its word to go on waits; asking, it waits for a person's.
+					if (isWaiting || found.working.has(thread) || found.rows.get(thread)?.asking === true)
 						throw invalid("args", "coordinator: a thread is looking through it already", {
 							message: messages.message("exploring"),
 						});
@@ -65,16 +67,18 @@ async function lastAsked(coordinator: CoordinatorId, root: Root) {
 	return (await (await root.get(AdviceStore, {})).asked.of.page({ coordinator }, 1, root)).items[0];
 }
 
-/** Keeps what the thread that was asked proposes, in place of what it did before; the first tasks as suggestions. */
+/** Keeps what the thread that was asked proposes, in place of what it did before. */
 export function propose(
-	{ host, caller, coordinator, queue }: Acting,
+	acting: Acting,
 	{ command, instructions, schedules = [], tasks = [] }: Proposal,
 	ctx: Root,
 ): Promise<null> {
+	const { host, caller, coordinator } = acting;
 	return host().root(async (root) => {
 		const last = await lastAsked(coordinator, root);
 		if (caller.kind !== "agent" || last?.thread !== caller.session)
 			throw forbidden("coordinator: only the thread asked for a setup proposes one");
+		await threadAt(await ownOf(acting, root), caller.session, root);
 		const none = { title: "", when: null, zone: "", readOnly: false };
 		const advice: Omit<Advice, "id">[] = [
 			...(command === undefined ? [] : [{ ...none, kind: "command" as const, text: command }]),
@@ -82,18 +86,24 @@ export function propose(
 			...schedules.map(({ title, brief, when, zone = ownZone(), readOnly = false }) => {
 				// Refused here, where the thread can still correct it.
 				nextOf(when, zone);
-				return { kind: "schedule" as const, title, text: brief, when, zone, readOnly };
+				return { kind: "schedule" as const, title, text: brief, when: tidied(when), zone, readOnly };
 			}),
+			...tasks.map(({ title, brief, readOnly = false }) => ({
+				...none,
+				kind: "task" as const,
+				title,
+				text: brief,
+				readOnly,
+			})),
 		];
-		if (tasks.length > 0) await keepSuggested({ queue, coordinator }, tasks, "propose fewer tasks", root);
 		await (await root.get(AdviceStore, {})).put({ coordinator, advice }, root);
 		return null;
 	}, ctx);
 }
 
 /**
- * Accepts or dismisses what was proposed: a person's to do. Accepted instructions are written by the page before, as whoever
- * accepts them: they are a thing of Pi's own.
+ * Accepts or dismisses what was proposed: a person's to do. An accepted task waits in the queue like all that is started.
+ * Accepted instructions are written by the page then, as whoever accepts them: they are a thing of Pi's own.
  */
 export function settle(
 	acting: Acting & { readonly due: Bell },
@@ -101,7 +111,7 @@ export function settle(
 	{ id, to }: { readonly id: string; readonly to: "accept" | "dismiss" },
 	ctx: Root,
 ): Promise<null> {
-	const { coordinator, turns } = acting;
+	const { coordinator, turns, next } = acting;
 	const act = async (own: Own, root: Root) => {
 		const store = await root.get(AdviceStore, {});
 		const advice = await store.one({ coordinator, id }, root);
@@ -111,6 +121,10 @@ export function settle(
 		if (to === "accept" && kind === "command") await setWork(acting, own, { setup: text }, root);
 		if (to === "accept" && when !== null)
 			await schedule(acting, opened, { title, brief: text, when, zone, readOnly }, root);
+		if (to === "accept" && kind === "task") {
+			await enqueue(acting, "", taskOf({ title, brief: text, readOnly }), root);
+			next.ring();
+		}
 		await store.drop({ coordinator, id }, root);
 	};
 	// One after another: two who accept it at once get it once.

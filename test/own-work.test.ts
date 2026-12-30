@@ -26,8 +26,9 @@ it("sends what only looks something up to a thread that can't change files", () 
 });
 
 it("leaves files alone in a thread that only reads, which may run commands", () => {
-	for (const name of ["write", "edit"]) assert.match(onlyReads(name)!, /only reads/, name);
-	for (const name of ["bash", "read", "codemode", toolName("note")]) assert.equal(onlyReads(name), undefined, name);
+	for (const name of ["write", "edit"]) assert.match(onlyReads(name, false)!, /only reads/, name);
+	for (const name of ["bash", "read", "codemode", toolName("note")])
+		assert.equal(onlyReads(name, false), undefined, name);
 	const facts = { goal: "", isBeside: true };
 	assert.match(threadText({ ...facts, readOnly: true }), /only reads/);
 	assert.doesNotMatch(threadText({ ...facts, readOnly: true }), /worktree|subfolder/);
@@ -35,6 +36,15 @@ it("leaves files alone in a thread that only reads, which may run commands", () 
 	// Private, too.
 	assert.match(privateText({ goal: "", readOnly: true }), /only reads/);
 	assert.doesNotMatch(privateText({ goal: "", readOnly: false }), /only reads/);
+});
+
+it("runs nothing in a thread asked for a setup, as long as it only reads", () => {
+	for (const name of ["bash", "pi__terminals__tools__open", "pi__terminals__tools__send"]) {
+		assert.match(onlyReads(name, true)!, new RegExp(toolName("list")), name);
+		assert.equal(onlyReads(name, false), undefined, name);
+	}
+	for (const name of ["read", "codemode", toolName("list")]) assert.equal(onlyReads(name, true), undefined, name);
+	assert.match(onlyReads("write", true)!, /only reads/);
 });
 
 it("suggests first where people want that, and leaves it to them to start it", () => {

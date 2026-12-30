@@ -323,13 +323,13 @@ export const ADVICE_LONGEST = 8_000;
 export const ADVICE_SCHEDULES = 5;
 export const ADVICE_TASKS = 5;
 
-/** The most parts a proposed setup has beside its tasks: with a command and instructions. */
-export const ADVICE_MAX = ADVICE_SCHEDULES + 2;
+/** The most parts a proposed setup has: with a command and instructions. */
+export const ADVICE_MAX = ADVICE_SCHEDULES + ADVICE_TASKS + 2;
 
-/** What is known of a part of a workspace's setup that a thread proposes: `when` and `zone` of a schedule, whose brief is `text`. */
+/** What is known of a part of a workspace's setup that a thread proposes: `when` and `zone` of a schedule; `text` is its brief or a task's. */
 export const AdviceFacts = {
 	id: str(),
-	kind: oneOf("command", "instructions", "schedule"),
+	kind: oneOf("command", "instructions", "schedule", "task"),
 	title: str(),
 	text: str(),
 	when: union([When, nul()]),

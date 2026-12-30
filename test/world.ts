@@ -111,17 +111,13 @@ export async function modelAnswering({ t, owner, pi }: World, answers: readonly 
 	return { provider, model: ids.model("faux-1"), thinking: "off" };
 }
 
-/** New sessions in Pi, and in projects made from now on, start on `model`. */
-export async function startOn(world: World, model: ModelChoice): Promise<void> {
-	const { t, owner, pi } = world;
-	const defaults = await until(
-		(await t.host.get(OneThing, { kind: SessionDefaultsKind.name }, context)).thing,
-		(id) => id !== "",
-		within("Pi's session defaults", context),
-	);
-	await as(world, owner, async (ctx) => {
-		const thing = ids.thing(defaults, SessionDefaultsKind);
-		const ref = await ctx.get(SessionDefaultsKind.contract, { workspace: pi, thing });
+/** New sessions at `place`, or in Pi and in projects made there from now on, start on `model`. */
+export async function startOn(world: World, model: ModelChoice, place = world.pi): Promise<void> {
+	await as(world, world.owner, async (ctx) => {
+		const { list } = await ctx.get(ThingsList, { workspace: place, kind: SessionDefaultsKind.name, from: "here" });
+		const { rows } = await until(list, ({ rows }) => rows.length > 0, within("the session defaults", ctx));
+		const thing = idOf(SessionDefaultsKind, rows[0]!)!;
+		const ref = await ctx.get(SessionDefaultsKind.contract, { workspace: place, thing });
 		await withTicks(ref, "edit")!.setFields({ model }, ctx);
 	});
 }

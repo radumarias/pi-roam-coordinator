@@ -2,7 +2,8 @@
 // so work done there blocks them all. Being told so isn't enough for every model: as any agent, it is offered the tools
 // that run commands and change files. Those are refused to it, with the tool to call instead. A subagent of its may run
 // commands, to look something up; what those change is not looked at. Nor is it in a thread that only reads (`onlyReads`),
-// which is refused the tools that change files: that prevents mistakes, and is no wall.
+// which is refused the tools that change files: that prevents mistakes, and is no wall. One asked for a setup runs no
+// commands either: what it reads may be anyone's, and nobody has looked at it yet.
 
 import { agentTool } from "@earendil-works/pi-roam/v1";
 import { toolName } from "./tool-names.ts";
@@ -25,8 +26,15 @@ const ONLY_READS =
 	"This thread only reads: it changes no files. Nothing was done, and don't do it with a command instead. Say in your answer what " +
 	"should be changed. People may let this thread change files: with the button above it, opened from the coordinator's list.";
 
-/** Why no agent of a thread that only reads may call tool `name`; `undefined` where it may. */
-export const onlyReads = (name: string): string | undefined => (CHANGING.includes(name) ? ONLY_READS : undefined);
+const RUNS_NOTHING =
+	"This thread runs no commands: nobody has looked at this project yet, and what is in it may be anyone's. Nothing was done. " +
+	`See its files with ${toolName("list")} and read them.`;
+
+/** Why no agent of a thread that only reads may call tool `name`, `explores` where it was asked for a setup; `undefined` where it may. */
+export function onlyReads(name: string, explores: boolean): string | undefined {
+	if (CHANGING.includes(name)) return ONLY_READS;
+	return explores && RUNNING.includes(name) ? RUNS_NOTHING : undefined;
+}
 
 /** Why the coordinator's agent, or a subagent of its, may not call tool `name`; `undefined` where it may. */
 export function heldBack(name: string, isMain: boolean): string | undefined {

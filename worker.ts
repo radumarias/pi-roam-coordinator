@@ -43,7 +43,7 @@ import { heldBack, onlyReads } from "./own-work.ts";
 import { coordinatorText, filesText, memoryText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
-import { coordinatorTools, memoryTools, noteTool, proposeTool, quietTool } from "./tools.ts";
+import { coordinatorTools, listTool, memoryTools, noteTool, proposeTool, quietTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
 import { isMadeFor, needsFolder } from "./work.ts";
 
@@ -167,7 +167,7 @@ function partOf(
 				tools: [
 					noteTool(held.thing),
 					quietTool(),
-					...(advises.value === true ? [proposeTool(held.thing)] : []),
+					...(advises.value === true ? [listTool(), proposeTool(held.thing)] : []),
 					...memoryTools(held.thing),
 				],
 				prompt: [sectionOf(held, objects), added(held, objects), remembered(held, objects)],
@@ -286,16 +286,19 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 	});
 }
 
-/** Refuses the tools that change files in a thread that only reads, to its subagents too. */
+/** Refuses the tools that change files in a thread that only reads, and those that run commands in one asked for a setup; to its subagents too. */
 function writing(held: HeldCoordinator): Hook {
 	return hook(ToolTask, {
 		beforeTool: async ({ name }, _api, context) => {
-			const why = onlyReads(name);
 			const read = withTicks(held.ref, "read");
-			if (why === undefined || read === undefined) return undefined;
-			// Right after a start it may not be known yet.
-			const reads = await chord((ctx) => until(read.onlyReads, () => true, ctx), context);
-			return reads ? { block: why } : undefined;
+			if (onlyReads(name, true) === undefined || read === undefined) return undefined;
+			// Right after a start neither may be known yet.
+			const [reads, explores] = await chord(
+				(ctx) => Promise.all([until(read.onlyReads, () => true, ctx), until(read.advises, () => true, ctx)]),
+				context,
+			);
+			const why = reads ? onlyReads(name, explores) : undefined;
+			return why === undefined ? undefined : { block: why };
 		},
 	});
 }

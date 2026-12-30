@@ -332,7 +332,7 @@ export const messages = coordinatorPlugin.messages({
 		usageWritten: "Tokens written",
 		usageCost: "Cost",
 		usageOthers: "Archived, deleted and others",
-		usageAll: "Together",
+		usageAll: "Total",
 		usageSomething: "A thread",
 		usageAbout:
 			"Counted at the end of each run, at the models' list prices: what a subscription or your provider bills may differ.",
@@ -700,7 +700,7 @@ export const messages = coordinatorPlugin.messages({
 		usageWritten: "Tokens geschrieben",
 		usageCost: "Kosten",
 		usageOthers: "Archivierte, gelöschte und andere",
-		usageAll: "Zusammen",
+		usageAll: "Gesamt",
 		usageSomething: "Ein Thread",
 		usageAbout:
 			"Gezählt am Ende jedes Laufs, zu den Listenpreisen der Modelle: Was ein Abo oder dein Anbieter berechnet, kann abweichen.",

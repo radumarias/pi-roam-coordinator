@@ -63,6 +63,7 @@ describe("what a project spends", () => {
 		const first = await usageOf(world.owner, tea, (all) => isCounted(all, thread), "the first run counted");
 		const { output } = spentBy(first, thread);
 		assert.ok(output > 0, "tokens are counted");
+		await say(world, tea.session, "Hello");
 		await usageOf(world.owner, tea, (all) => isCounted(all, tea.session), "the coordinator's own run counted");
 		await say(world, thread, "Again");
 		await saidIn(world, thread, (text) => text.includes("Done again."), "the second run");

@@ -1033,7 +1033,7 @@ describe("the app", () => {
 			"Black tea|5M|4.2K|$3.40",
 			"Green tea|1.3M|4.2K|$1.25",
 			"Coordinator|900|4.2K|<$0.01",
-			"Together|6.3M|12.6K|$4.65",
+			"Total|6.3M|12.6K|$4.65",
 		]);
 		await b.settled("[data-coordinator-usage-table]");
 		await shot(b, "98-usage-table");

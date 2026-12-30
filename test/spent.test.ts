@@ -26,11 +26,11 @@ it("adds up several", () => {
 
 it("says money and tokens as people read them", () => {
 	assert.deepEqual(
-		[0, 1, 9_999, 10_000, 12_404_000, 99_994_000, 99_996_000, 1_234_567_000].map((cost) => costText(cost, "en-US")),
+		[0, 1, 9_999, 10_000, 12_404_000, 99_994_000, 99_996_000, 1_234_567_000].map((cost) => costText(cost)),
 		["$0.00", "<$0.01", "<$0.01", "$0.01", "$12.40", "$99.99", "$100", "$1,235"],
 	);
 	assert.deepEqual(
-		[0, 999, 1_234, 1_250_000].map((tokens) => tokensText(tokens, "en-US")),
+		[0, 999, 1_234, 1_250_000].map((tokens) => tokensText(tokens)),
 		["0", "999", "1.2K", "1.3M"],
 	);
 });

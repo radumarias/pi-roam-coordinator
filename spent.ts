@@ -1,7 +1,7 @@
 // What sessions spent on models (`Spent`): summed from what Pi Durable keeps of each conversation (`spentIn`, on a
 // session's worker), added up (`sumOf`) and in words (`costText`, `tokensText`). Pure.
 
-import { int, obj, type Static, str } from "@earendil-works/pi-roam/v1";
+import { formatNumber, int, obj, type Static, str } from "@earendil-works/pi-roam/v1";
 
 /** What was spent: `cost` in millionths of a dollar, tokens read (`input`, `cached` of them kept from before) and written. */
 export const SPENT = { cost: int(), input: int(), cached: int(), output: int() };
@@ -56,22 +56,28 @@ export function sumOf(all: readonly Spent[]): Spent {
 	);
 }
 
+/** A number as text; `formatNumber` in the reader's language. */
+type Form = typeof formatNumber;
+
+/** Numbers as agents read them, whatever the computer's language. */
+const inEnglish: Form = (value, options) => new Intl.NumberFormat("en-US", options).format(value);
+
 /** `cost` in dollars, as people read money: whole ones from a hundred on, and what is less than a cent as that. */
-export function costText(cost: number, locale?: string): string {
+export function costText(cost: number, form: Form = formatNumber): string {
 	const dollars = cost / MILLION;
-	if (cost > 0 && dollars < 0.01) return `<${costText(MILLION / 100, locale)}`;
+	if (cost > 0 && dollars < 0.01) return `<${costText(MILLION / 100, form)}`;
 	const digits = dollars >= 99.995 ? 0 : 2;
-	const format = { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits };
-	return new Intl.NumberFormat(locale, format as Intl.NumberFormatOptions).format(dollars);
+	const cents = { minimumFractionDigits: digits, maximumFractionDigits: digits };
+	return form(dollars, { style: "currency", currency: "USD", ...cents });
 }
 
 /** `tokens` in short, such as 1.2M. */
-export const tokensText = (tokens: number, locale?: string): string =>
-	new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(tokens);
+export const tokensText = (tokens: number): string =>
+	formatNumber(tokens, { notation: "compact", maximumFractionDigits: 1 });
 
 /** `spent` as agents read it. */
 export const lookOfSpent = ({ cost, input, output }: Spent): Static<typeof SpentLook> => ({
-	cost: costText(cost, "en-US"),
+	cost: costText(cost, inEnglish),
 	read: input,
 	written: output,
 });

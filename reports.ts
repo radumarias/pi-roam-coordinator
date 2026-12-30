@@ -46,6 +46,9 @@ type Root = Pick<Host<PiRoamPrincipal>, "root">;
 /** How often the sweep looks. */
 const SWEEP_MS = 60_000;
 
+/** `Looks.arrivesMs` of its sweeps. */
+const ARRIVES_MS = 30_000;
+
 /** Sweeps at the plugin's start and once a minute from then on. */
 export function serveReports(host: FacetHost<PiRoamPrincipal>, turns: Turns): void {
 	contribute(host, coordinatorPlugin.id("reports"), (self) => {
@@ -53,6 +56,7 @@ export function serveReports(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 		const looks: Looks = {
 			workers: async () => (await runtime.value.runner(BACKGROUND_CONTEXT))?.state() ?? {},
 			started: new Map(),
+			arrivesMs: ARRIVES_MS,
 		};
 		self.onLive(async (ctx) => {
 			for (;;) {
@@ -104,7 +108,7 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 		if (row === undefined) continue;
 		if (!row.here) await store.setThread({ coordinator, session: one.session, here: true }, root);
 		if (isBusy(one)) await refreshed(one, looks, root);
-		else if (unseen(one.touchedAt, row.touchedAt)) await missed(known, one, root);
+		else if (unseen(one.touchedAt, row.touchedAt, looks)) await missed(known, one, looks, root);
 	}
 	await markAbsent(known, own, new Set(live.map(({ session }) => session)), root);
 	await deliver(known, root);
@@ -115,6 +119,8 @@ export type Looks = {
 	readonly workers: () => Promise<Readonly<Record<SessionId, unknown>>>;
 	/** Each with when it last said something: started once for that, not at every sweep. */
 	readonly started: Map<SessionId, EpochMs>;
+	/** How long a run's end may take to get here before it counts as missed. */
+	readonly arrivesMs: number;
 };
 
 /**
@@ -132,23 +138,25 @@ async function refreshed({ session, touchedAt }: Live, looks: Looks, root: Ctx<P
 	}
 }
 
-/** How long a run's end may take to get here before the sweep counts it as missed. */
-const ARRIVES_MS = 30_000;
-
 /** How far back a thread of before is worth a word. */
 const LONG_PAST_MS = 7 * 24 * 3_600_000;
 
 /** Whether something was said at `touchedAt` that wasn't seen, when all was up to `seen`. */
-function unseen(touchedAt: EpochMs, seen: EpochMs): boolean {
-	return touchedAt > seen && touchedAt < epochNow() - ARRIVES_MS;
+function unseen(touchedAt: EpochMs, seen: EpochMs, { arrivesMs }: Looks): boolean {
+	return touchedAt > seen && touchedAt < epochNow() - arrivesMs;
 }
 
 /** Records that thread `live` did something unseen. */
-async function missed({ store, coordinator, turns }: Known, live: Live, root: Ctx<PiRoamPrincipal>): Promise<void> {
+async function missed(
+	{ store, coordinator, turns }: Known,
+	live: Live,
+	looks: Looks,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<void> {
 	const { session, touchedAt } = live;
 	await turns.in(`thread:${coordinator}:${session}`, async () => {
 		const row = await wholeOf(store, { coordinator, session }, root);
-		if (row === undefined || !unseen(touchedAt, row.touchedAt)) return;
+		if (row === undefined || !unseen(touchedAt, row.touchedAt, looks)) return;
 		const asking = await anyOpen(row.questions, root);
 		const seen = { coordinator, session, touchedAt, asking, givenAt: NO_TIME };
 		// A row of a version that didn't note what it saw: whether something was missed isn't known, so it is said once,

@@ -79,20 +79,17 @@ async function threadNamed(tea: Tea, name: string): Promise<SessionId> {
 	return sessions.get(name)!;
 }
 
-/** A sweep half a minute from now: what was said by now counts as told or missed. */
-async function agedSweep(): Promise<void> {
-	const now = Date.now;
-	Date.now = () => now() + 31_000;
-	try {
-		await sweeping();
-	} finally {
-		Date.now = now;
-	}
+/**
+ * A sweep to which what was said by now counts as told or missed. The clock stays as it is: Roam takes one that jumps
+ * for a worker that fell silent, and closes its link.
+ */
+function agedSweep(): Promise<void> {
+	return sweeping({ ...freshLooks(), arrivesMs: -1_000 });
 }
 
 /** What a plugin's first sweep has. */
 function freshLooks(): Looks {
-	return { workers: () => world.t.workers(context), started: new Map() };
+	return { workers: () => world.t.workers(context), started: new Map(), arrivesMs: 30_000 };
 }
 
 /** One sweep, as each minute has one. */

@@ -47,7 +47,6 @@ import {
 	sessionsAt,
 	standing,
 } from "./standing.ts";
-import { SuggestStore } from "./suggest-store.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
 import { besideOwn, folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
@@ -80,14 +79,15 @@ export function asCoordinator<T>(
 export function inWorkspace<T>(
 	acting: Acting,
 	opened: WorkspaceId,
-	act: (root: Ctx<PiRoamPrincipal>) => Promise<T>,
+	act: (own: Own, root: Ctx<PiRoamPrincipal>) => Promise<T>,
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<T> {
 	return acting.host().root(async (root) => {
 		const own = await ownOf(acting, root);
 		if (acting.caller.kind === "agent") await isCoordinator(acting, own, root);
-		else if (opened !== own.place) throw forbidden("coordinator: what is to start is changed in its workspace");
-		return act(root);
+		else if (opened !== own.place)
+			throw forbidden("coordinator: that is decided in its workspace, not in one thread");
+		return act(own, root);
 	}, ctx);
 }
 
@@ -469,9 +469,8 @@ export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<
 }
 
 /** What a Coordinator suggested that nobody decided on yet, where there is any. */
-async function suggestedOf({ coordinator }: Known, root: Ctx<PiRoamPrincipal>) {
-	const { items } = await root.get(SuggestStore, {});
-	const suggested = [...(await items.of.page({ coordinator }, SUGGESTED_MAX, root)).items];
+async function suggestedOf({ queue, coordinator }: Acting, root: Ctx<PiRoamPrincipal>) {
+	const suggested = [...(await queue.suggested.of.page({ coordinator }, SUGGESTED_MAX, root)).items];
 	return suggested.length === 0 ? {} : { suggested };
 }
 
@@ -521,23 +520,19 @@ export function resolve(
 	}, ctx);
 }
 
-/**
- * Lets a thread that only read change files: a person's to do, and no agent's. `opened`: where they hold the
- * Coordinator, its workspace or that very thread.
- */
+/** Lets a thread that only read change files: a person's to do in its workspace (see `inWorkspace`), and no agent's. */
 export function letWrite(
 	acting: Acting,
 	opened: WorkspaceId,
 	thread: SessionId,
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<null> {
-	return acting.host().root(async (root) => {
-		if (acting.caller.kind === "agent") throw forbidden("coordinator: people say whether a thread may change files");
-		const own = await ownOf(acting, root);
-		if (opened !== own.place && opened !== thread) throw notThread(thread);
+	if (acting.caller.kind === "agent") throw forbidden("coordinator: people say whether a thread may change files");
+	const act = async (own: Own, root: Ctx<PiRoamPrincipal>) => {
 		await below(own, thread, root);
 		return (await root.get(ReadOnlyStore, {})).forget({ session: thread }, root);
-	}, ctx);
+	};
+	return inWorkspace(acting, opened, act, ctx);
 }
 
 /** Keeps whether `thread` is resolved, whoever says so. */

@@ -113,8 +113,8 @@ describe("what the coordinator suggests", () => {
 			assert.deepEqual(await until(withTicks(ref, "read")!.suggested, () => true, ctx), []);
 			const mark = withTicks(ref, "mark")!;
 			await assert.rejects(mark.decide({ ids: [suggested[0]!.id], to: "start" }, ctx), /workspace/);
-			await assert.rejects(mark.letWrite({ thread: other.thread! }, ctx), /no thread/);
-			await mark.letWrite({ thread: thread! }, ctx);
+			for (const one of [other.thread!, thread!])
+				await assert.rejects(mark.letWrite({ thread: one }, ctx), /workspace/);
 		});
 		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
 		assert.equal(threads.find(({ name }) => name === "Reads")?.readOnly, true);

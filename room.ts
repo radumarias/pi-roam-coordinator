@@ -59,16 +59,16 @@ export function nextOf<T extends Pick<StoredQueued, "thread">>(
 /** What a thread is to hear, as work that waits. */
 export const toHear = (text: string): Task => ({ title: "", text, line: lineOf(text), model: null, code: false });
 
-/** A new thread to be, or what one is to hear: `id` its name in the queue, where it has one already. */
-export type Waiting = Task & { readonly id?: string; readonly readOnly?: boolean };
+/** A new thread to be, `readOnly` where it is one that only reads, or what one is to hear. */
+export type Waiting = Task & { readonly readOnly?: boolean };
 
 /** Puts `task` in the queue, for a new thread (`""`) or with what waits for `thread`; gives its id there. */
 export const enqueue = (
 	{ queue, coordinator }: Pick<Known, "queue" | "coordinator">,
 	thread: SessionId | "",
-	{ readOnly, id = workId(readOnly), ...task }: Waiting,
+	{ readOnly, ...task }: Waiting,
 	root: Root,
-): Promise<string> => queue.add({ id, coordinator, thread, ...task }, root);
+): Promise<string> => queue.add({ id: workId(readOnly), coordinator, thread, ...task }, root);
 
 /** Has `task` wait for room behind what waits already, for a new thread (`""`) or with what waits for `thread`. */
 export async function wait(

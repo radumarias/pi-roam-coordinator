@@ -17,13 +17,13 @@ const NOT_YOU =
 const HAND_ON = `${NOT_YOU}Hand it to a thread now with ${toolName("start")}, or with ${toolName("tell")} to the one already on it.`;
 const HAND_ON_COMMAND =
 	`${NOT_YOU}Is it work? Hand it to a thread now with ${toolName("start")}, or with ${toolName("tell")} to the one ` +
-	"already on it. Only to look something up? A subagent of yours may, or a thread with `code: false`.";
+	"already on it. Only to look something up? A subagent of yours may, or a thread with `readOnly: true`.";
 const NOT_HERE =
 	"You help a coordinator, which changes no files, and neither do you. Nothing was done. Answer that a thread must do it.";
 
 const ONLY_READS =
 	"This thread only reads: it changes no files. Nothing was done, and don't do it with a command instead. Say in your answer what " +
-	"should be changed. A person may let this thread change files, with the button above it.";
+	"should be changed. People may let this thread change files: with the button above it, opened from the coordinator's list.";
 
 /** Why no agent of a thread that only reads may call tool `name`; `undefined` where it may. */
 export const onlyReads = (name: string): string | undefined => (CHANGING.includes(name) ? ONLY_READS : undefined);

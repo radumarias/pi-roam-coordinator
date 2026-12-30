@@ -20,6 +20,11 @@ it("may have a subagent look something up, which changes no files either", () =>
 	for (const name of ["bash", "read", "reply"]) assert.equal(heldBack(name, false), undefined, name);
 });
 
+it("sends what only looks something up to a thread that can't change files", () => {
+	assert.match(heldBack("bash", true)!, /`readOnly: true`/);
+	assert.doesNotMatch(heldBack("bash", true)!, /`code: false`/);
+});
+
 it("leaves files alone in a thread that only reads, which may run commands", () => {
 	for (const name of ["write", "edit"]) assert.match(onlyReads(name)!, /only reads/, name);
 	for (const name of ["bash", "read", "codemode", toolName("note")]) assert.equal(onlyReads(name), undefined, name);

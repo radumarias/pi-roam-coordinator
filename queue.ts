@@ -220,7 +220,7 @@ export function arrange(
 	ctx: Root,
 ): Promise<null> {
 	const { queue, coordinator, next } = acting;
-	const act = async (root: Root) => {
+	const act = async (_own: Own, root: Root) => {
 		const item = { id, coordinator };
 		const { items } = isNews(id) ? await queue.items.of.page({ coordinator }, QUEUE_MAX, root) : { items: [] };
 		const isThere = await (to === "first" ? queue.first(item, root) : queue.remove(item, root));

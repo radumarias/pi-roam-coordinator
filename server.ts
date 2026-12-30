@@ -75,7 +75,6 @@ import { QUEUE_MAX, shownQueue } from "./room.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
 import { decide, suggest } from "./suggest.ts";
-import { SuggestStore, serveSuggestStore } from "./suggest-store.ts";
 import { answers, letWrite, look, note, read, resolve, send, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
 import { serveWorkStore, WorkStore } from "./work-store.ts";
@@ -110,7 +109,6 @@ export default defineFacet((host, self) => {
 	serveQuietStore(host);
 	serveMemoryStore(host);
 	servePauseStore(host);
-	serveSuggestStore(host);
 	serveReadOnlyStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
@@ -186,7 +184,6 @@ export default defineFacet((host, self) => {
 			const followStore = self.get(FollowStore, {});
 			const memory = self.get(MemoryStore, {});
 			const pauses = self.get(PauseStore, {});
-			const suggestions = self.get(SuggestStore, {});
 			const readers = self.get(ReadOnlyStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
@@ -321,7 +318,7 @@ export default defineFacet((host, self) => {
 					});
 				},
 				suggested: () => {
-					const kept = self.liveQuery(suggestions.items.of, { coordinator }, { first: SUGGESTED_MAX });
+					const kept = self.liveQuery(queue.suggested.of, { coordinator }, { first: SUGGESTED_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
 				readOnly: () => {
@@ -352,8 +349,8 @@ export default defineFacet((host, self) => {
 				remember: (args, ctx) => remember(acting, args, ctx),
 				forget: (args, ctx) => forget(acting, args, ctx),
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
-				suggest: (args, ctx) => suggest({ ...acting, suggestions }, args, ctx),
-				decide: (args, ctx) => decide({ ...acting, suggestions }, workspace, args, ctx),
+				suggest: (args, ctx) => suggest(acting, args, ctx),
+				decide: (args, ctx) => decide(acting, workspace, args, ctx),
 				letWrite: ({ thread }, ctx) => letWrite(acting, workspace, thread, ctx),
 				setWork: (changes, ctx) =>
 					host().root(
@@ -422,7 +419,6 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(QuietStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(MemoryStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(PauseStore, {})).clear({ coordinator }, ctx);
-			await (await ctx.get(SuggestStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(ReadOnlyStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},

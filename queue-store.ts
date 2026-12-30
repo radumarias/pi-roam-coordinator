@@ -1,5 +1,6 @@
 // The store of work that waits for room (`QueueStore`): what a Coordinator was asked to start or to tell a thread while
-// as many threads worked as may, in the order it goes. A table of its own, beside the Coordinator's (`store.ts`).
+// as many threads worked as may, in the order it goes; and what the coordinator suggests, which waits there once someone
+// starts it. Tables of its own, beside the Coordinator's (`store.ts`).
 
 import {
 	and,
@@ -24,7 +25,7 @@ import {
 	union,
 } from "@earendil-works/pi-roam/v1";
 import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { CoordinatorId } from "./contract.ts";
+import { CoordinatorId, Decide, SUGGESTED_MAX, Suggestion } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 
 /**
@@ -78,6 +79,9 @@ export const workId = (readOnly = false) => `${readOnly ? READS : ""}${crypto.ra
 /** Whether what waits is to be a thread that only reads. */
 export const onlyReads = (id: string) => id.startsWith(READS);
 
+/** A new thread to be that is suggested: its `id` is what it has in the queue once it is started (see `workId`). */
+const Suggested = { id: str(), ...Task, readOnly: bool() };
+
 const One = obj({ id: str() });
 const OfCoordinator = obj({ coordinator: CoordinatorId });
 const OneOf = obj({ id: str(), coordinator: CoordinatorId });
@@ -112,6 +116,13 @@ export const QueueStore = coordinatorPlugin.local("queue", {
 		remove: method(OneOf, bool()),
 		/** Takes out what waits for a thread, of one Coordinator or of all; `false` for nothing. */
 		forget: method(obj({ thread: str(), coordinator: opt(CoordinatorId) }), bool()),
+		/** What a Coordinator suggests, in its order, without the texts. */
+		suggested: queries(Suggestion, { of: OfCoordinator }),
+		/** Suggests all of `tasks`, after the others; `false`, and none, where that would be too many. */
+		suggest: method(obj({ coordinator: CoordinatorId, tasks: arr(obj(Suggested)) }), bool()),
+		/** Has those of `ids` that are suggested still wait at the end, in their order, or drops them; `false` for none. */
+		decide: method(obj({ coordinator: CoordinatorId, ids: arr(str()), to: Decide.to }), bool()),
+		/** Forgets all of it. */
 		clear: method(OfCoordinator, nul()),
 	},
 });
@@ -137,6 +148,18 @@ const Queue = coordinatorPlugin.table("queue", {
 	indexes: { by_coordinator: ["coordinator", "place"], by_thread: ["thread"] },
 });
 
+const Suggestions = coordinatorPlugin.table("suggested", {
+	version: 1,
+	columns: {
+		...Suggested,
+		model: json(Task.model, { version: 1 }),
+		coordinator: CoordinatorId,
+		place: int(),
+	},
+	key: ["id"],
+	indexes: { by_coordinator: ["coordinator", "place"] },
+});
+
 /** The columns of `StoredQueued`: all but the text. */
 const LISTED = [
 	"id",
@@ -157,6 +180,7 @@ const LISTED = [
 export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(QueueStore, (_params, self) => {
 		const queue = self.table(Queue);
+		const suggested = self.table(Suggestions);
 		// Index `by_coordinator`.
 		const inOrder = ({ coordinator }: { coordinator: CoordinatorId }, order: "asc" | "desc" = "asc") =>
 			query(Queue)
@@ -164,6 +188,11 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				.orderBy((row) => row.place, order);
 		// Index `by_thread`.
 		const ofThread = (thread: string) => query(Queue).where((row) => and(eq(row.thread, thread), ne(row.thread, "")));
+		// Index `by_coordinator`.
+		const suggestedBy = ({ coordinator }: { coordinator: CoordinatorId }) =>
+			query(Suggestions)
+				.where((row) => eq(row.coordinator, coordinator))
+				.orderBy((row) => row.place);
 		/** Changes the one with `id`; nothing where it is gone. */
 		const change = (id: string, changes: Partial<StoredQueued>, ctx: Ctx<PiRoamPrincipal>) =>
 			self.tx(async (tx) => {
@@ -203,8 +232,7 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 							tx.update(queue, { id: waits.id }, { text: `${waits.text}\n\n${added.text}` });
 							return waits.id;
 						}
-					// Asked again after a stop, it is there already, and may have begun.
-					if ((await tx.get(queue, { id: added.id })) === undefined) await atEnd(tx, added);
+					await atEnd(tx, added);
 					return added.id;
 				}, ctx),
 			put: (added, ctx) =>
@@ -250,9 +278,36 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 						}
 					return any;
 				}, ctx),
+			suggested: self.queries(
+				suggested,
+				{
+					map: ({ id, title, line, readOnly }) => ({ id, title, line, readOnly }),
+					reads: ["id", "title", "line", "readOnly"],
+				},
+				{ of: (args: { coordinator: CoordinatorId }) => suggestedBy(args) },
+			),
+			suggest: ({ coordinator, tasks }, ctx) =>
+				self.tx(async (tx) => {
+					const { items } = await tx.page(suggested, suggestedBy({ coordinator }), SUGGESTED_MAX);
+					if (items.length + tasks.length > SUGGESTED_MAX) return false;
+					const after = (items.at(-1)?.place ?? 0) + 1;
+					for (const [at, task] of tasks.entries()) tx.put(suggested, { ...task, coordinator, place: after + at });
+					return true;
+				}, ctx),
+			decide: ({ coordinator, ids, to }, ctx) =>
+				self.tx(async (tx) => {
+					const { items } = await tx.page(suggested, suggestedBy({ coordinator }), SUGGESTED_MAX);
+					const chosen = items.filter(({ id }) => ids.includes(id));
+					for (const { place: _place, readOnly: _readOnly, ...task } of chosen) {
+						if (to === "start") await atEnd(tx, { ...task, thread: "" });
+						tx.delete(suggested, { id: task.id });
+					}
+					return chosen.length > 0;
+				}, ctx),
 			clear: ({ coordinator }, ctx) =>
 				self.tx(async (tx) => {
 					tx.deleteWhere(queue, (row) => eq(row.coordinator, coordinator));
+					tx.deleteWhere(suggested, (row) => eq(row.coordinator, coordinator));
 					return null;
 				}, ctx),
 		};

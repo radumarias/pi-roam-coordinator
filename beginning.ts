@@ -88,16 +88,21 @@ export async function workPlace(
 	const location = (await ownAgent(own, root))?.location ?? null;
 	// Everyone in the workspace sees the files where its threads work: a Private session's stay its people's.
 	if (location === null || (await placed(own.session, root))?.private !== false) return undefined;
-	// The machine may be there for the coordinator's session alone: what a new session's agents get here decides.
+	// The machine may be there for the coordinator's session alone.
+	return (await mayWorkOn(own, location.machine, root))
+		? { location: await peoplesOwn(location, root), own: true }
+		: undefined;
+}
+
+/** Whether threads may work on `machine`: what a new session's agents get in the workspace decides. */
+export async function mayWorkOn(own: Own, machine: Location["machine"], root: Root): Promise<boolean> {
 	const { answers } = await root.get(Gives, { workspace: own.place, callerKey: NEW_AGENTS });
-	const machine = (await until(answers, () => true, root))[location.machine];
-	const may =
-		machine?.implements === Machine.name && machineAvailable({ kind: "agent", session: own.session }, machine);
-	return may ? { location: await peoplesOwn(location, root), own: true } : undefined;
+	const found = (await until(answers, () => true, root))[machine];
+	return found?.implements === Machine.name && machineAvailable({ kind: "agent", session: own.session }, found);
 }
 
 /** `location`, but where a thread's own folder was made from for one in there: that folder goes with its thread. */
-async function peoplesOwn(location: Location, root: Root): Promise<Location> {
+export async function peoplesOwn(location: Location, root: Root): Promise<Location> {
 	const { machine, folder } = location;
 	const { folders } = await root.get(WorkStore, {});
 	let after: string | undefined;

@@ -48,8 +48,12 @@ const remove = () => removeFolder(run, { root: repo.root, folder, branch, base: 
 
 describe("finding a repository", () => {
 	it("knows its top folder and where in it a folder is", async () => {
-		assert.deepEqual(await repositoryOf(run, repo.root), { root: repo.root, inside: "" });
-		assert.deepEqual(await repositoryOf(run, join(repo.root, "shop")), { root: repo.root, inside: "shop/" });
+		const common = join(repo.root, ".git");
+		assert.deepEqual(await repositoryOf(run, repo.root), { root: repo.root, common, inside: "" });
+		assert.deepEqual(await repositoryOf(run, join(repo.root, "shop")), { root: repo.root, common, inside: "shop/" });
+		// Another working copy of it has another top folder, and the same branches.
+		await add();
+		assert.deepEqual(await repositoryOf(run, folder), { root: folder, common, inside: "" });
 	});
 
 	it("finds none in a plain folder, a missing one, a bare repository, or one without a commit", async () => {

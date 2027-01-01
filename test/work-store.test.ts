@@ -11,7 +11,7 @@ import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind } from "../contract.ts";
 import { FIRST_WORK } from "../work.ts";
-import { type StoredFolder, serveWorkStore, toSay, WorkStore } from "../work-store.ts";
+import { calledIn, firstOf, type StoredFolder, serveWorkStore, toSay, WorkStore } from "../work-store.ts";
 import { storeHost } from "./store-host.ts";
 
 const COORDINATOR = ids.thing("c1", CoordinatorKind);
@@ -40,8 +40,22 @@ const FOLDER: StoredFolder = {
 	saying: 0,
 	texts: [],
 	sent: 0,
+	begun: false,
 	took: "",
 	at: epochOf(1),
+	beside: "",
+	repository: "",
+	called: "",
+};
+/** One more of the same thread, in another repository. */
+const BESIDE: StoredFolder = {
+	...FOLDER,
+	id: "5e6f7a8b",
+	root: "/home/ann/shop",
+	folder: "/home/ann/.pi-coordinator/shop/green-tea-1a2b3c4d",
+	beside: FOLDER.id,
+	repository: "r1",
+	called: "store",
 };
 
 let folder: string;
@@ -67,7 +81,7 @@ const row = async () => (await store.folders.one.page({ id: FOLDER.id }, 1, cont
 
 it("keeps what a thread is to hear until all of it was said, also what came meanwhile", async () => {
 	await store.add(FOLDER, context);
-	await store.own({ id: FOLDER.id, session: ids.session("t1") }, context);
+	await store.own({ ids: [FOLDER.id], session: ids.session("t1") }, context);
 	await say("Write it.");
 	assert.deepEqual(
 		[(await row())!.session, (await row())!.texts, (await row())!.state],
@@ -99,7 +113,7 @@ it("keeps what a thread is to hear until all of it was said, also what came mean
 
 it("takes the same words once, also when it was told them before they were said again", async () => {
 	await store.add(FOLDER, context);
-	await store.own({ id: FOLDER.id, session: ids.session("t1") }, context);
+	await store.own({ ids: [FOLDER.id], session: ids.session("t1") }, context);
 	// Made, but not told anything yet: its thread is known, and nothing is due.
 	assert.deepEqual([(await row())!.session, (await row())!.state], [ids.session("t1"), "making"]);
 	await say("Write it.");
@@ -115,7 +129,7 @@ it("takes the same words once, also when it was told them before they were said 
 it("keeps what was called off, unsaid, until there is more to say", async () => {
 	await store.add(FOLDER, context);
 	assert.equal(await store.callOff({ id: FOLDER.id }, context), false);
-	await store.own({ id: FOLDER.id, session: ids.session("t1") }, context);
+	await store.own({ ids: [FOLDER.id], session: ids.session("t1") }, context);
 	await say("Write it.");
 	assert.equal(await store.callOff({ id: FOLDER.id }, context), true);
 	// The folder may be made ready all the same, for a person who goes on there.
@@ -128,12 +142,12 @@ it("keeps what was called off, unsaid, until there is more to say", async () => 
 it("finds a thread's folder by its session and a Coordinator's by it, and changes a state only from the one seen", async () => {
 	await store.add(FOLDER, context);
 	const session = ids.session("t1");
-	await store.own({ id: FOLDER.id, session }, context);
+	await store.own({ ids: [FOLDER.id], session }, context);
 	await say("Write it.");
 	await store.said({ id: FOLDER.id, count: 1 }, context);
-	assert.equal((await store.folders.ofSession.page({ session }, 1, context)).items[0]?.id, FOLDER.id);
+	assert.equal((await store.folders.ofSessions.page({ sessions: [session] }, 9, context)).items[0]?.id, FOLDER.id);
 	const shown = async () => (await store.folders.shown.page({ coordinator: COORDINATOR }, 9, context)).items.length;
-	assert.equal((await store.folders.of.page({ sessions: [session] }, 9, context)).items.length, 1);
+	assert.equal((await store.folders.ofSessions.page({ sessions: [session] }, 9, context)).items.length, 1);
 	assert.equal(await shown(), 1);
 	assert.equal(await store.move({ id: FOLDER.id, from: "preparing", to: "removing" }, context), false);
 	assert.equal(await store.move({ id: FOLDER.id, from: "ready", to: "removing" }, context), true);
@@ -174,4 +188,27 @@ it("keeps how a Coordinator's threads work on code, and its folders beyond it", 
 	await store.clear({ coordinator: COORDINATOR }, context);
 	assert.equal(await read(), undefined);
 	assert.equal((await row())?.id, FOLDER.id);
+});
+
+it("gives a thread several folders, the first of which speaks for all", async () => {
+	for (const each of [BESIDE, FOLDER]) await store.add(each, context);
+	const session = ids.session("t1");
+	await store.own({ ids: [FOLDER.id, BESIDE.id], session }, context);
+	const idsOf = (page: { readonly items: readonly StoredFolder[] }) => page.items.map(({ id }) => id);
+	const all = async () => (await store.folders.ofSessions.page({ sessions: [session, ""] }, 9, context)).items;
+	assert.deepEqual(
+		(await all()).map(({ id }) => id),
+		[FOLDER.id, BESIDE.id],
+	);
+	assert.equal(firstOf(await all())?.id, FOLDER.id);
+	assert.deepEqual((await all()).map(calledIn), ["tea", "store"]);
+	assert.deepEqual(idsOf(await store.folders.named.page({ ids: [BESIDE.id, "none"] }, 9, context)), [BESIDE.id]);
+	// Heard with the thread's words, what it is to know of the others is no news any more.
+	for (const { id } of [FOLDER, BESIDE]) await store.change({ id, news: "Made." }, context);
+	await say("Write it.");
+	assert.equal(await store.said({ id: FOLDER.id, count: 0 }, context), false);
+	const news = async () => (await all()).map(({ news }) => news);
+	assert.deepEqual(await news(), ["Made.", "Made."]);
+	assert.equal(await store.said({ id: FOLDER.id, count: 1 }, context), true);
+	assert.deepEqual(await news(), ["", ""]);
 });

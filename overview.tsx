@@ -214,11 +214,11 @@ function Row({
 				</span>
 				<TimeAgo at={thread.touchedAt} className={styles.time} />
 			</a>
-			{thread.pull === undefined ? null : (
-				<p className={styles.pullLine}>
-					<PullLink pull={thread.pull} />
+			{thread.pulls.map((pull) => (
+				<p className={styles.pullLine} key={pull.url}>
+					<PullLink isOneOfSeveral={thread.pulls.length > 1} pull={pull} />
 				</p>
-			)}
+			))}
 			{resolve === undefined ? null : <ResolveInRow resolve={resolve} thread={thread} />}
 			{thread.requests.map((request) => (
 				<Asked key={request.request} request={request} />

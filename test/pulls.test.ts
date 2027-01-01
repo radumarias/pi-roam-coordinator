@@ -65,7 +65,23 @@ beforeEach(async () => {
 	await git(repo.root, "config", `url.${repo.origin}.insteadOf`, "https://github.com/ann/tea.git");
 });
 
-afterEach(async () => {
+/** Says how all stands where a test failed: what was asked, what is kept, and what each thread did. */
+async function sayStanding(): Promise<void> {
+	const { pulls, folders } = await world.t.host.root(async (ctx) => {
+		const due = await (await ctx.get(PullStore, {})).pulls.due.page({}, 9, ctx);
+		return {
+			pulls: due.items,
+			folders: (await (await ctx.get(WorkStore, {})).folders.standing.page({}, 9, ctx)).items,
+		};
+	}, context);
+	console.error("asked:", ghAsked().slice(-6), "\npulls:", pulls, "\nfolders:", folders);
+	for (const { session } of folders)
+		if (session !== "")
+			console.error(`${session}:\n${await saidIn(world, session as SessionId, () => true, "all of it")}`);
+}
+
+afterEach(async (test) => {
+	if ("passed" in test && !test.passed) await sayStanding().catch((error) => console.error("how it stands:", error));
 	const { errors } = world.t;
 	await world.t.close(context);
 	await rm(plugin, { recursive: true, force: true });
@@ -112,12 +128,21 @@ async function oneThread(commands: readonly string[], more: readonly string[] = 
 	return { tea, thread, folder: folder! };
 }
 
+/** When the thread's pull request is asked about next; `undefined` before the first time and where it never is. */
+const nextAsked = (thread: SessionId) =>
+	world.t.host.root(async (ctx) => {
+		const { items } = await (await ctx.get(PullStore, {})).pulls.due.page({}, 9, ctx);
+		return items.find(({ session }) => session === thread)?.next;
+	}, context);
+
 /** Has `gh` answer `state` for the thread's branch, and the thread's person say something, whose answer has it asked. */
 async function seen(
 	{ tea, thread, folder }: Awaited<ReturnType<typeof oneThread>>,
 	node: object,
 	state: ThreadPull["state"],
 ) {
+	// Asked about after its first run: with this answer then, a merged one would close it before it is told to go on.
+	await eventually(async () => ((await nextAsked(thread)) ?? 0) > epochNow(), "it asked about");
 	ghAnswers({ [folder.branch]: [node] });
 	await say(world, thread, "Go on");
 	return stateOf(tea, state);
@@ -132,6 +157,27 @@ const dueNow = (branch: string) =>
 		const session = row.session as SessionId;
 		await (await ctx.get(PullStore, {})).ask({ id, coordinator, session, at: epochNow(), opened: false }, ctx);
 	}, context);
+
+/** Up to when a thread's runs were heard of. */
+const heardAt = (coordinator: Tea["coordinator"], thread: SessionId) =>
+	world.t.host.root(async (ctx) => {
+		const { threads } = await ctx.get(CoordinatorStore, {});
+		return (await threads.of.page({ coordinator, sessions: [thread] }, 1, ctx)).items[0]!.touchedAt;
+	}, context);
+
+/**
+ * Has the thread's person say `text`, and its pull requests asked about after that run: GitHub's next answer is then for
+ * the next one alone.
+ */
+async function toldOnce({ tea: { coordinator }, thread }: Awaited<ReturnType<typeof oneThread>>, text: string) {
+	const heard = () => heardAt(coordinator, thread);
+	const before = await heard();
+	await say(world, thread, text);
+	await eventually(async () => (await heard()) > before, "its run heard of");
+	// That is asked for right after.
+	await new Promise((done) => setTimeout(done, 1_000));
+	await eventually(async () => ((await nextAsked(thread)) ?? Infinity) > epochNow(), "it asked about");
+}
 
 /** What was asked of branches' pull requests, not of one in detail, which comes after. */
 const askedOfBranches = () => ghAsked().filter((line) => line.includes(`"b0=`));
@@ -168,7 +214,7 @@ describe("a thread's pull request", () => {
 			new RegExp(`"github.com".*"owner=ann".*"name=tea".*"b0=${folder.branch}"`),
 		);
 		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
-		assert.deepEqual(threads[0]!.pull, { number: 12, url: "https://github.com/ann/tea/pull/12", state: "failed" });
+		assert.deepEqual(threads[0]!.pulls, [{ number: 12, url: "https://github.com/ann/tea/pull/12", state: "failed" }]);
 		assert.equal(await there(folder.folder), true);
 
 		// Merged before that, it would stay open for what its person asks then.
@@ -268,11 +314,7 @@ describe("a thread's pull request", () => {
 		const one = await oneThread([WRITE], ["Opened.", "More."]);
 		const { tea, thread, folder } = one;
 		const { coordinator } = tea;
-		const heard = () =>
-			world.t.host.root(async (ctx) => {
-				const { threads } = await ctx.get(CoordinatorStore, {});
-				return (await threads.of.page({ coordinator, sessions: [thread] }, 1, ctx)).items[0]!.touchedAt;
-			}, context);
+		const heard = () => heardAt(coordinator, thread);
 		const first = await heard();
 		await seen(one, pullNode("open"), "open");
 		// It may show from what was asked after the first run.
@@ -439,6 +481,26 @@ describe("a thread's pull request", () => {
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
 	});
 
+	it("closed as merged, goes on when a person writes in it, and is closed again once that is merged, too", async () => {
+		const more =
+			"echo more > more.md && git add -A && git -c user.name=T -c user.email=t@example.com commit -qm more";
+		const one = await oneThread([WRITE], ["Opened.", bash(more), bash(more), "On."]);
+		const { tea, thread, folder } = one;
+		const headRefOid = await git(folder.folder, "rev-parse", "HEAD");
+		await seen(one, pullNode("merged", 12, { headRefOid }), "merged");
+		const resolved = (is: boolean) =>
+			notesOf(world, world.owner, tea, ([note]) => note?.resolved === is, `resolved: ${is}`);
+		await resolved(true);
+		await say(world, thread, "The footer, too");
+		await saidIn(world, thread, (text) => text.includes("On."), "more");
+		await resolved(false);
+		const last = await git(repo.root, "rev-parse", folder.branch);
+		assert.notEqual(last, headRefOid);
+		ghAnswers({ [folder.branch]: [pullNode("merged", 15, { headRefOid: last })] });
+		await dueNow(folder.branch);
+		await resolved(true);
+	});
+
 	it("merged, closes its thread by its own branch, not by the one it looks at or went on to", async () => {
 		await git(repo.root, "checkout", "-q", "-b", "theirs");
 		await commit(repo.root, "theirs.md", "Theirs\n");
@@ -453,9 +515,11 @@ describe("a thread's pull request", () => {
 		);
 		const { tea, thread, folder } = one;
 		const headRefOid = await git(folder.folder, "rev-parse", "HEAD");
-		await seen(one, pullNode("open", 12, { headRefOid }), "open");
+		ghAnswers({ [folder.branch]: [pullNode("open", 12, { headRefOid })] });
+		await toldOnce(one, "Go on");
+		await stateOf(tea, "open");
 		ghAnswers({ [folder.branch]: [pullNode("merged", 12, { headRefOid })] });
-		await say(world, thread, "The footer, too");
+		await toldOnce(one, "The footer, too");
 		await stateOf(tea, "merged");
 		await new Promise((done) => setTimeout(done, 1_000));
 		assert.equal((await notesOf(world, world.owner, tea, () => true, "the note"))[0]!.resolved, false);
@@ -711,7 +775,7 @@ describe("a thread sees to its own pull request", () => {
 		await pullsOf(tea, ([pull]) => pull?.stuck === true, "it given up");
 		assert.equal(await times(thread, "A check failed"), 3);
 		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
-		assert.equal(threads[0]!.pull?.stuck, true);
+		assert.equal(threads[0]!.pulls?.[0]?.stuck, true);
 		// Mended by someone: it starts again from there.
 		ghAnswers({ [folder.branch]: [pullNode("open", 12, { headRefOid: "c5" })] }, { details: { 12: {} } });
 		await dueNow(folder.branch);
@@ -812,11 +876,11 @@ describe("a thread sees to its own pull request", () => {
 		assert.equal(stopped, true);
 		await dueNow(folder.branch);
 		await eventually(async () => {
-			const kept = await world.t.host.root(
-				async (ctx) => (await ctx.get(FollowStore, {})).one({ session: thread }, ctx),
+			const { items } = await world.t.host.root(
+				async (ctx) => (await ctx.get(FollowStore, {})).follows.ofSessions.page({ sessions: [thread] }, 1, ctx),
 				context,
 			);
-			return kept?.waits === null && kept.looked !== "";
+			return items[0]?.waits === null && items[0].looked !== "";
 		}, "it looked at");
 		await waitsIn(tea, (count) => count === 0, "nothing waiting");
 	});

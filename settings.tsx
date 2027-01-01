@@ -20,14 +20,26 @@ import {
 import { useState } from "react";
 import { AlertsPart } from "./alert-part.tsx";
 import styles from "./app.module.css";
-import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, SETUP_MAX, type WorkShown } from "./contract.ts";
+import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, type WorkShown } from "./contract.ts";
 import { InstructionsPart, MemoryPart } from "./memory.tsx";
 import { messages } from "./messages.ts";
 import { ModelsPart } from "./models.tsx";
+import { RepositoriesPart } from "./repositories-part.tsx";
 import { SchedulesPart } from "./schedule-part.tsx";
+import { BaseField, SetupField } from "./work-fields.tsx";
 
 /** What the part reads. */
-export const SETTINGS_READ = ["goal", "limit", "work", "gh", "memory", "schedules", "alerts", "session"] as const;
+export const SETTINGS_READ = [
+	"goal",
+	"limit",
+	"work",
+	"gh",
+	"memory",
+	"schedules",
+	"alerts",
+	"session",
+	"repositories",
+] as const;
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -52,6 +64,7 @@ export function CoordinatorSettings({
 			<>
 				<MemoryPart configure={configure} notes={held.data.memory} read={read} />
 				<SchedulesPart configure={configure} read={read} schedules={held.data.schedules} />
+				<RepositoriesPart configure={configure} repositories={held.data.repositories} workspace={workspace} />
 				{held.data.alerts === null ? null : <AlertsPart alerts={held.data.alerts} configure={configure} />}
 			</>
 		);
@@ -137,26 +150,19 @@ function WorkFields({ work, configure }: { readonly work: WorkShown; readonly co
 		if (saved.kind === "done") setDraft((later) => (later === draft ? {} : later));
 	};
 	const typing = (field: WorkField) => ({
-		"data-coordinator-work": field,
+		data: { "data-coordinator-work": field },
 		onValueChange: (text: string) => setDraft((before) => ({ ...before, [field]: text })),
 		value: now[field],
 	});
+	const prefix = typing("prefix");
 	return (
 		<div className={styles.goalField}>
-			<Field.Root>
-				<Field.Label>{t("workBase")}</Field.Label>
-				<Input {...typing("base")} placeholder={t("workBaseNone")} />
-				<Field.Description>{t("workBaseUse")}</Field.Description>
-			</Field.Root>
+			<BaseField {...typing("base")} />
 			<Field.Root>
 				<Field.Label>{t("workPrefix")}</Field.Label>
-				<Input {...typing("prefix")} />
+				<Input data-coordinator-work="prefix" onValueChange={prefix.onValueChange} value={prefix.value} />
 			</Field.Root>
-			<Field.Root>
-				<Field.Label>{t("workSetup")}</Field.Label>
-				<TextArea {...typing("setup")} maxLength={SETUP_MAX} placeholder="npm ci" rows={2} />
-				<Field.Description>{t(work.setupOff ? "workSetupOff" : "workSetupUse")}</Field.Description>
-			</Field.Root>
+			<SetupField {...typing("setup")} isOff={work.setupOff} />
 			<ErrorLine text={action.error} />
 			{changed || work.setupOff ? (
 				<Button data-coordinator-work-save="" onClick={() => void save()} pending={action.pending}>

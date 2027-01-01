@@ -40,7 +40,15 @@ import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, Coordinato
 import { makeTool } from "./make-tool.ts";
 import { serveOwnChat } from "./own-chat.ts";
 import { heldBack, onlyReads } from "./own-work.ts";
-import { coordinatorText, exploringText, filesText, memoryText, privateText, threadText } from "./prompts.ts";
+import {
+	coordinatorText,
+	exploringText,
+	filesText,
+	memoryText,
+	privateText,
+	repositoriesText,
+	threadText,
+} from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, listTool, memoryTools, noteTool, proposeTool, quietTool, recallTool } from "./tools.ts";
@@ -157,7 +165,12 @@ function partOf(
 				description:
 					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room, suggest some for people to start, set a schedule for one. And its notes: read, keep, drop one.",
 				tools: [...coordinatorTools(held.thing), ...memoryTools(held.thing)],
-				prompt: [sectionOf(held, objects), added(held, objects), remembered(held, objects)],
+				prompt: [
+					sectionOf(held, objects),
+					added(held, objects),
+					repositories(held, objects),
+					remembered(held, objects),
+				],
 				hooks: [asked, handingOn(objects), ending],
 			};
 		case "thread":
@@ -170,7 +183,12 @@ function partOf(
 						? [listTool(), proposeTool(held.thing), recallTool(held.thing)]
 						: [noteTool(held.thing), quietTool(), ...memoryTools(held.thing)]),
 				],
-				prompt: [sectionOf(held, objects), added(held, objects), remembered(held, objects)],
+				prompt: [
+					sectionOf(held, objects),
+					added(held, objects),
+					repositories(held, objects),
+					remembered(held, objects),
+				],
 				hooks: [asked, ...before, ending],
 			};
 	}
@@ -225,6 +243,16 @@ const remembered = (held: HeldCoordinator, objects: SessionObjects) =>
 const added = (held: HeldCoordinator, objects: SessionObjects) =>
 	listed("workspace_files", held, objects, async (read, main, ctx) =>
 		filesText(await until(read.files, () => true, ctx), (await workedIn(main, objects, ctx))?.machine),
+	);
+
+/** Its list of the repositories threads may work in, by whose conversation it is. */
+const repositories = (held: HeldCoordinator, objects: SessionObjects) =>
+	listed("workspace_repositories", held, objects, async (read, main, ctx) =>
+		repositoriesText(
+			await until(read.repositories, () => true, ctx),
+			(await workedIn(main, objects, ctx))?.machine,
+			roleOf(held, objects) === "coordinator",
+		),
 	);
 
 /**

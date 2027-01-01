@@ -47,6 +47,7 @@ const TOLD = {
 	aside: [],
 };
 const row = (id: string, coordinator: typeof COORDINATOR, session: typeof T1): StoredFollow => ({
+	id: `f${id}`,
 	coordinator,
 	session,
 	url: `https://github.com/ann/tea/pull/${id}`,
@@ -66,8 +67,8 @@ it("keeps what each thread was told, also after a restart, until its thread or C
 	await store.keep({ ...one, others: 4 }, context);
 	await close();
 	await open();
-	assert.deepEqual(await store.one({ session: T1 }, context), { ...one, others: 4 });
-	assert.equal(await store.one({ session: "t9" }, context), null);
+	assert.deepEqual(await store.of({ id: "f1", session: T1 }, context), { ...one, others: 4 });
+	assert.equal(await store.of({ id: "f9", session: T3 }, context), null);
 	assert.deepEqual(new Set((await all()).map(({ session }) => session)), new Set([T1, T2]));
 	for (const session of [T2, T3]) await store.forget({ session }, context);
 	assert.deepEqual([(await all()).length, (await all(OTHER)).length], [1, 0]);
@@ -76,12 +77,15 @@ it("keeps what each thread was told, also after a restart, until its thread or C
 });
 
 it("has a thread stand for as long as the same pull request is open", () => {
-	const told = row("1", COORDINATOR, T1);
+	const [told, other] = [row("1", COORDINATOR, T1), { ...row("3", COORDINATOR, T1), isStuck: false }];
 	const pull = { url: told.url, state: "failed" } as const;
-	assert.deepEqual(standsAt(pull, told), { stuck: true, others: 3 });
-	assert.deepEqual(standsAt({ ...pull, state: "closed" }, told), { stuck: false, others: 3 });
-	assert.deepEqual(standsAt({ ...pull, url: "https://github.com/ann/tea/pull/2" }, told), { stuck: false, others: 0 });
-	assert.deepEqual(standsAt(pull, undefined), { stuck: false, others: 0 });
+	assert.deepEqual(standsAt(pull, [other, told]), { stuck: true, others: 3 });
+	assert.deepEqual(standsAt({ ...pull, state: "closed" }, [told]), { stuck: false, others: 3 });
+	assert.deepEqual(standsAt({ ...pull, url: "https://github.com/ann/tea/pull/2" }, [told]), {
+		stuck: false,
+		others: 0,
+	});
+	assert.deepEqual(standsAt(pull), { stuck: false, others: 0 });
 });
 
 it("counts as told what waited for a thread only once that heard it", async () => {
@@ -91,12 +95,12 @@ it("counts as told what waited for a thread only once that heard it", async () =
 		context,
 	);
 	await store.given({ session: T1, id: "w0", at: epochOf(5) }, context);
-	assert.deepEqual((await store.one({ session: T1 }, context))?.told, TOLD);
+	assert.deepEqual((await store.of({ id: "f1", session: T1 }, context))?.told, TOLD);
 	await store.given({ session: T1, id: "w1", at: epochOf(5) }, context);
-	const { told, waits, givenAt } = (await store.one({ session: T1 }, context))!;
+	const { told, waits, givenAt } = (await store.of({ id: "f1", session: T1 }, context))!;
 	assert.deepEqual([told, waits, givenAt], [after, null, 5]);
 	await store.given({ session: T2, id: "w1", at: epochOf(5) }, context);
-	assert.equal(await store.one({ session: T2 }, context), null);
+	assert.equal(await store.of({ id: "f2", session: T2 }, context), null);
 });
 
 it("has a thread hear later what people wrote, when what waited for it was called off", async () => {
@@ -104,9 +108,9 @@ it("has a thread hear later what people wrote, when what waited for it was calle
 	const waits = { id: "w1", told: after, words: "", at: epochOf(1) };
 	await store.keep({ ...row("1", COORDINATOR, T1), waits }, context);
 	await store.left({ session: T1, id: "w0" }, context);
-	assert.deepEqual((await store.one({ session: T1 }, context))?.waits, waits);
+	assert.deepEqual((await store.of({ id: "f1", session: T1 }, context))?.waits, waits);
 	await store.left({ session: T1, id: "w1" }, context);
-	const kept = (await store.one({ session: T1 }, context))!;
+	const kept = (await store.of({ id: "f1", session: T1 }, context))!;
 	assert.deepEqual([kept.told, kept.waits, kept.looked], [{ ...after, heard: ["C1"] }, null, ""]);
 	assert.equal(kept.givenAt, NO_TIME);
 });
@@ -144,4 +148,24 @@ it("keeps whether threads see to their pull requests, which they do where nothin
 	assert.equal((await set())?.since, 7);
 	await store.clear({ coordinator: COORDINATOR }, context);
 	assert.equal(await set(), undefined);
+});
+
+it("keeps what a thread was told of each of its pull requests by itself", async () => {
+	const waits = (id: string) => ({ id, told: { ...TOLD, tries: 3 }, words: "", at: epochOf(1) });
+	await store.keep({ ...row("1", COORDINATOR, T1), waits: waits("w1") }, context);
+	await store.keep({ ...row("2", COORDINATOR, T1), waits: waits("w2") }, context);
+	const rows = async () => (await store.follows.ofSessions.page({ sessions: [T1] }, 9, context)).items;
+	assert.equal((await rows()).length, 2);
+	await store.given({ session: T1, id: "w2", at: epochOf(5) }, context);
+	assert.deepEqual((await rows()).map(({ id, waits, told }) => [id, waits?.id, told.tries]).toSorted(), [
+		["f1", "w1", 2],
+		["f2", undefined, 3],
+	]);
+	await store.left({ session: T1, id: "w1" }, context);
+	assert.deepEqual(
+		(await rows()).map(({ waits }) => waits),
+		[null, null],
+	);
+	await store.forget({ session: T1 }, context);
+	assert.deepEqual(await rows(), []);
 });

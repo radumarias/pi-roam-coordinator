@@ -33,7 +33,7 @@ import { type Acting, give, handOver, inWorkspace, make } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 import { type Held, heldText } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
-import { repositoryFor } from "./worktrees.ts";
+import { repositoriesFor } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
@@ -102,13 +102,17 @@ export function serveQueue(
 async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): Promise<void> {
 	const tried = new Set<string>();
 	const untold: Held[] = [];
-	/** What keeps every new thread that changes code from starting, `undefined` until that was asked: once for all. */
-	let trouble: { readonly error?: unknown } | undefined;
+	/**
+	 * What keeps every new thread that changes code from starting, by the repositories it works in (see `troubleWith`);
+	 * asked once for each set of them.
+	 */
+	const troubles = new Map<string, { readonly error?: unknown }>();
+	const keyOf = (item: StoredQueued) => JSON.stringify(item.repositories);
 	/** The look through the project for which there is a model. */
 	let modelled = "";
 	/**
-	 * Gives the next that may go; `false` for none, `"ask"` where `trouble` must be known first, or a look through the
-	 * project where it must be known whether there is a model for it. A turn each: others
+	 * Gives the next that may go; `false` for none, or it where something must be known first: what trouble there is, or
+	 * for a look through the project whether there is a model for it. A turn each: others
 	 * change the queue or start work in between.
 	 */
 	const one = async () => {
@@ -126,10 +130,11 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 		if (item === undefined) return false;
 		if (item.thread === "" && explores(item.id) && item.id !== modelled) return item;
 		const plans = item.thread === "" && item.code;
-		if (plans && trouble === undefined) return "ask";
+		const trouble = plans ? troubles.get(keyOf(item)) : undefined;
+		if (plans && trouble === undefined) return item;
 		tried.add(item.id);
 		try {
-			if (plans && trouble?.error !== undefined) throw trouble.error;
+			if (trouble?.error !== undefined) throw trouble.error;
 			// Sent before a stop, it is told again by its name: whether it heard it isn't known.
 			if (!isNews(item.id) || item.sent || (await isNewsStill(known.coordinator, item, found, root))) {
 				await giveOne(acting, own, item, root);
@@ -161,10 +166,11 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 	for (;;) {
 		const next = await giving(known, one);
 		if (next === false) break;
+		if (next === true) continue;
 		// Outside the turn: a machine that takes its time would hold up what the coordinator and people do meanwhile.
-		if (next === "ask") trouble = await troubleWith(known, root);
-		else if (next !== true && (await hasModel(known, root))) modelled = next.id;
-		else if (next !== true) {
+		if (!explores(next.id)) troubles.set(keyOf(next), await troubleWith(known, next, root));
+		else if (await hasModel(known, root)) modelled = next.id;
+		else {
 			tried.add(next.id);
 			if (next.why !== NO_MODEL) await known.queue.held({ id: next.id, why: NO_MODEL }, root);
 		}
@@ -186,10 +192,14 @@ async function hasModel(known: Omit<Acting, "caller">, root: Root): Promise<bool
 	}
 }
 
-/** What keeps threads that change code from starting in a Coordinator's workspace now. */
-async function troubleWith(known: Omit<Acting, "caller">, root: Root): Promise<{ readonly error?: unknown }> {
+/** What keeps threads that change code in `repositories` from starting now. */
+async function troubleWith(
+	known: Omit<Acting, "caller">,
+	{ repositories }: StoredQueued,
+	root: Root,
+): Promise<{ readonly error?: unknown }> {
 	try {
-		await repositoryFor(known, await ownOf(known, root), root);
+		await repositoriesFor(known, await ownOf(known, root), repositories, root);
 		return {};
 	} catch (error) {
 		root.abortSignal?.throwIfAborted();

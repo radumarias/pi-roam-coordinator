@@ -1,6 +1,6 @@
-// Threads' pull requests on the server. One loop (`servePulls`) asks GitHub about the branch of each thread that is due:
+// Threads' pull requests on the server, one for each repository a thread works in. One loop (`servePulls`) asks GitHub about each branch that is due:
 // right after its run ended, often while checks run, now and then while people are waited for. It asks with `gh`, on the
-// machine the thread works on, as the person signed in there. Once one is merged, its thread is resolved, and its folder
+// machine the thread works on, as the person signed in there. Once all of a thread's are merged, it is resolved, and its folders
 // may go at once (`isDue`). Without `gh`, or signed out, threads work as before and the settings say so.
 
 import {
@@ -22,8 +22,8 @@ import { MachineConnections, type MachineHost, type MachineKeep } from "@earendi
 import type { Bell } from "./bell.ts";
 import { isOver, isReady } from "./contract.ts";
 import { followsSet, followUp, type Open } from "./following.ts";
-import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs } from "./git.ts";
-import { askFor, type Found, type Heard, nextAsk, type Pull, pullsIn, type Repository } from "./github.ts";
+import { atRemote, beganAt, branchAt, goesOn, isTaken, pushedAs, type Run, repositoryOf } from "./git.ts";
+import { askFor, type Found, type Heard, nextAsk, type Pull, projectKey, pullsIn, type Repository } from "./github.ts";
 import { NoticeStore } from "./notice-store.ts";
 import { notify } from "./notify.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -31,14 +31,15 @@ import { PullStore, type StoredPull } from "./pull-store.ts";
 import { isNews, QueueStore } from "./queue-store.ts";
 import { giving, QUEUE_MAX, type Queueing } from "./room.ts";
 import { atMost, Beside, scoped } from "./scope.ts";
-import { foldersOf, followsOf, type Known, ownOf, placed, settles, standing } from "./standing.ts";
+import { followsOf, type Known, ownOf, placed, pullsOf, settles, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { marked } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 import { RETRY_MS } from "./work.ts";
 import { type StoredFolder, WorkStore } from "./work-store.ts";
 import {
-	askSoon,
+	allFoldersOf,
+	askOf,
 	ghOn,
 	gitOn,
 	reached,
@@ -79,16 +80,16 @@ export function servePulls(host: FacetHost<PiRoamPrincipal>, given: Given): void
 			const seeing = { ...given, keep: () => connections.value };
 			// One that takes long to look at keeps nobody else's from being asked about.
 			const following = new Beside(given.pulls);
-			const opens = new Map<SessionId, Open>();
+			const opens = new Map<string, Open>();
 			const limited = atMost(FOLLOWED_AT_ONCE);
-			/** Sees to `open` once what is under way for its thread is done: the newest alone. */
+			/** Sees to `open` once what is under way for it is done: the newest alone. */
 			const follow = (open: Open) => {
-				const { session } = open;
-				opens.set(session, open);
-				following.start(session, false, async () => {
-					for (let one = opens.get(session); one !== undefined; one = opens.get(session)) {
+				const { id } = open;
+				opens.set(id, open);
+				following.start(id, false, async () => {
+					for (let one = opens.get(id); one !== undefined; one = opens.get(id)) {
 						const now = one;
-						opens.delete(session);
+						opens.delete(id);
 						const { host } = runtime.value;
 						const act = (root: Root) => followUp(seeing, now, root);
 						await limited(() => scoped(host, act, "seeing to a pull request", ctx));
@@ -184,16 +185,15 @@ async function askAbout(seeing: Seeing, rows: readonly StoredPull[], root: Root)
 		coordinator: rows[0]!.coordinator,
 		turns: seeing.turns,
 	};
-	const kept = await foldersOf(
-		rows.map(({ session }) => session),
-		root,
-	);
+	const ids = rows.map(({ id }) => id);
+	const { items } = await known.work.folders.named.page({ ids }, ids.length, root);
+	const kept = new Map(items.map((folder) => [folder.id, folder]));
 	const folders = new Map<string, StoredFolder>();
 	for (const row of rows) {
-		const folder = kept.get(row.session);
+		const folder = kept.get(row.id);
 		if (folder === undefined) await known.pulls.drop({ id: row.id }, root);
 		// Its thread was moved to another coordinated workspace.
-		else if (folder.coordinator !== known.coordinator) await askSoon(row.session, root);
+		else if (folder.coordinator !== known.coordinator) await askOf(folder, root);
 		else folders.set(row.id, folder);
 	}
 	const threads = await threadsOf(known, [...folders.values()], root);
@@ -241,12 +241,12 @@ async function newsOf(
 	);
 	return open.flatMap(({ row: { id, session }, of: { pull, from } }) => {
 		const { url, number, stands } = pull;
-		const before = told.get(session);
+		const before = told.get(session)?.find((one) => one.id === id);
 		// Which checks failed isn't told here: others may, as many as before.
 		const isSame = before?.looked === stands && before.told.broken.length === 0;
 		if (isSame && before.coordinator === coordinator && before.url === url) return [];
 		const { place, machine } = folders.get(id)!;
-		return [{ coordinator, session, place, machine, host: from.repository.host, url, number, stands }];
+		return [{ id, coordinator, session, place, machine, host: from.repository.host, url, number, stands }];
 	});
 }
 
@@ -273,15 +273,10 @@ async function askedOf(
 		const at = await reached(seeing.keep(), folder.place, folder.machine, root);
 		if (at === undefined) throw new Error("out of reach");
 		const git = gitOn(at, root);
-		const now = await branchAt(git, folder.root, folder.folder);
-		// The one it began on, the one its folder had last, the one it is on.
-		const names = new Set([folder.branch, folder.on, now].filter((name) => name !== ""));
-		const since = await beganAt(git, folder.root, folder.branch);
-		const isOwn = async (name: string, remote: string, head: string) =>
-			head === folder.branch || !(await isTaken(git, folder.root, { name, remote, since }, head));
+		const { now, names, since, isOwn } = await branchesOf(git, folder);
 		// A branch only here, or a remote's.
 		const base = [folder.base, await atRemote(git, folder.root, folder.base)];
-		const heads = (await pushedAs(git, folder.root, [...names])).flatMap(({ name, remote, heads }) =>
+		const heads = (await pushedAs(git, folder.root, names)).flatMap(({ name, remote, heads }) =>
 			heads.filter((head) => !base.includes(head)).map((head) => ({ branch: name, remote, head })),
 		);
 		// The one a pull request was found of, where it was: here the branch may be gone since, as after a merge.
@@ -304,11 +299,25 @@ async function askedOf(
 			return on !== branch && (await isOwn(on, "", on)) && (await goes(on));
 		};
 		return { row, thread, heads: found.flat(), since, goesOn: beyond };
-	} catch {
+	} catch (error) {
 		root.abortSignal?.throwIfAborted();
+		reportError("coordinator: looking at a thread's branch", error, root);
 		await later(known, row, RETRY_MS, "", root);
 		return undefined;
 	}
+}
+
+/**
+ * The branches of a thread's folder: the one it is on `now` (`""`: none), the `names` of that, the one it began on and the
+ * one it had last, `since` when it works there, and which of them, as pushed, is its own (`isOwn`).
+ */
+async function branchesOf(git: Run, { root, folder, branch, on }: StoredFolder) {
+	const now = await branchAt(git, root, folder);
+	const names = [...new Set([branch, on, now])].filter((name) => name !== "");
+	const since = await beganAt(git, root, branch);
+	const isOwn = async (name: string, remote: string, head: string) =>
+		head === branch || !(await isTaken(git, root, { name, remote, since }, head));
+	return { now, names, since, isOwn };
 }
 
 /** Where `remote` of the repository a folder is of is at GitHub, if it is. */
@@ -320,8 +329,7 @@ async function sourceOf(
 ): Promise<Source | undefined> {
 	const repository = await repositoryOfRemote(at, folder.root, remote, root);
 	if (repository === undefined) return undefined;
-	const { host, owner, name } = repository;
-	return { key: [folder.machine, folder.place, host, owner, name].join("\n").toLowerCase(), at, repository };
+	return { key: [folder.machine, folder.place, projectKey(repository)].join("\n"), at, repository };
 }
 
 /** Asks about `branches` of one repository. */
@@ -380,9 +388,9 @@ async function keptOf(
 	const one = open ?? found[0];
 	const next = nextOf(heads.length > 0, one?.pull, row, thread);
 	const { id, next: planned } = row;
-	const { name: head, remote } = one ?? { name: "", remote: "" };
-	const pull = one === undefined ? null : factsOf(one.pull);
-	const isMerged = await known.pulls.answered({ id, asked: planned, pull, head, remote, next }, root);
+	const pull =
+		one === undefined ? null : { ...factsOf(one.pull), commit: one.pull.commit, head: one.name, remote: one.remote };
+	const isMerged = await known.pulls.answered({ id, asked: planned, pull, next }, root);
 	// After that: of what is kept as over nobody is told.
 	if (one !== undefined) await tellReady(known, one.pull, asked, root);
 	return one === undefined ? [] : [{ ...asked, of: one, next, isMerged }];
@@ -416,6 +424,45 @@ function nextOf(atGitHub: boolean, pull: Pull | undefined, row: StoredPull, { to
 	return nextAsk(pull?.state, touchedAt, epochNow(), resolved);
 }
 
+/**
+ * What of thread `session` keeps it from being done with though pull request `id` was merged: another of its pull
+ * requests is open, or what it did in another repository is in none. Else its other ones, all over.
+ */
+async function othersOf(seeing: Seeing, known: Asking, { id, session }: StoredPull, root: Root) {
+	const others = (await allFoldersOf(known.work, session, root)).filter((folder) => folder.id !== id);
+	if (others.length === 0) return [];
+	const pulls = (await pullsOf([session], root)).get(session)?.filter((pull) => pull.id !== id) ?? [];
+	if (pulls.some(({ state }) => !isOver(state))) return "open";
+	const pullOf = (folder: StoredFolder) => pulls.find((one) => one.id === folder.id);
+	const more = await Promise.all(others.map((folder) => hasMore(seeing, folder, pullOf(folder), root)));
+	return more.includes(true) ? "open" : pulls;
+}
+
+/** Whether a folder's own branches have commits that neither where it began nor its `pull` request has; so also where that can't be told. */
+async function hasMore(
+	seeing: Seeing,
+	folder: StoredFolder,
+	{ commit, remote, head }: Pick<StoredPull, "commit" | "remote" | "head"> = { commit: "", remote: "", head: "" },
+	root: Root,
+): Promise<boolean> {
+	const at = await reached(seeing.keep(), folder.place, folder.machine, root);
+	if (at === undefined) return true;
+	const git = gitOn(at, root);
+	const last = { commit, remote, head, base: folder.base };
+	try {
+		// Gone, or not to be read now: its branches only seem to be none.
+		if ((await repositoryOf(git, folder.root)) === undefined) return true;
+		const { names, isOwn } = await branchesOf(git, folder);
+		const more = names.map(async (name) => (await isOwn(name, "", name)) && goesOn(git, folder.root, name, last));
+		return (await Promise.all(more)).includes(true);
+	} catch (error) {
+		root.abortSignal?.throwIfAborted();
+		// Its repository may be gone, which must not keep others from hearing of theirs.
+		reportError("coordinator: a thread's other repository", error, root);
+		return true;
+	}
+}
+
 /** Resolves a thread whose pull request was merged, once it rests: at work, it may have more to come. */
 async function landed(seeing: Seeing, known: Asking, { row, of, next, goesOn }: Landing, root: Root): Promise<void> {
 	const { id, session } = row;
@@ -438,9 +485,14 @@ async function landed(seeing: Seeing, known: Asking, { row, of, next, goesOn }: 
 		if (thread?.asking === true) return true;
 		// Told more after the merge, it has work that is in no pull request yet.
 		if (await goesOn(of)) return true;
+		// The last of them has it looked at again.
+		const others = await othersOf(seeing, known, row, root);
+		if (others === "open") return true;
 		await queue.forget({ thread: session, coordinator }, root);
 		if (thread?.resolved !== true) await marked(known, own, { thread: session, resolved: true }, root);
 		await pulls.settle({ id, url: of.pull.url, asked: next, at: epochNow() }, root);
+		for (const { id, url, state, next } of others)
+			if (state === "merged") await pulls.settle({ id, url, asked: next, at: epochNow() }, root);
 		seeing.bell.ring();
 		seeing.next.ring();
 		return true;

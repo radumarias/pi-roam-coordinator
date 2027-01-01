@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { type FileError, OneThing, placedFolder, type Result } from "@earendil-works/pi-roam/v1/server";
-import { MachineConnections, type MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
+import { MachineConnections, type MachineHost, placedLocation } from "@earendil-works/pi-roam/v1/server/environments";
 import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { PROJECTS, type Wanted, wantedIn } from "./clone.ts";
 import type { CloneInput } from "./contract.ts";
@@ -83,10 +83,13 @@ export async function thisMachine(ctx: Root): Promise<MachineId | undefined> {
 	return found === "" ? undefined : (found as MachineId);
 }
 
-/** Where a project is cloned into, as a location to be checked like any: a scratch choice for the usual folder. */
-export async function cloneTarget({ into }: CloneInput, ctx: Root): Promise<LocationChoiceInput> {
+/**
+ * Where a project is cloned into, as a location to be checked like any: a scratch choice for the usual folder, on
+ * machine `usual` where that is given, else the computer Pi runs on.
+ */
+export async function cloneTarget({ into }: CloneInput, ctx: Root, usual?: MachineId): Promise<LocationChoiceInput> {
 	if (into !== undefined) return { kind: "folder", location: into };
-	const machine = await thisMachine(ctx);
+	const machine = usual ?? (await thisMachine(ctx));
 	if (machine === undefined)
 		throw forbidden("coordinator: no machine to clone on", { message: messages.message("noMachine") });
 	return { kind: "scratch", machine };
@@ -96,11 +99,13 @@ export async function cloneTarget({ into }: CloneInput, ctx: Root): Promise<Loca
 export async function cloned(
 	workspace: WorkspaceId,
 	repository: string,
-	target: LocationChoice,
+	target: LocationChoiceInput,
 	ctx: Root,
-): Promise<LocationChoice> {
+): Promise<LocationChoice & { readonly kind: "folder" }> {
 	const { machine, folder: into } =
-		target.kind === "folder" ? target.location : { machine: target.machine, folder: undefined };
+		target.kind === "folder"
+			? await placedLocation(workspace, target.location, ctx)
+			: { machine: target.machine, folder: undefined };
 	const asked = { workspace, machine, repository, ...(into === undefined ? {} : { into }) };
 	const folder = await (await ctx.get(Cloner, {})).clone(asked, ctx);
 	return { kind: "folder", location: { machine, folder } };

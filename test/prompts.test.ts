@@ -1,10 +1,10 @@
-// What sessions are told of the workspace's notes and files (`memoryText`, `filesText` in `prompts.ts`).
+// What sessions are told of the workspace's notes, files and repositories (`prompts.ts`).
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { filesText, memoryText } from "../prompts.ts";
+import { filesText, memoryText, repositoriesText } from "../prompts.ts";
 
 it("lists the notes by name, and says how to keep one while there are none", () => {
 	const note = { summary: "Where the tea is from", by: "person", at: 0 as EpochMs } as const;
@@ -50,4 +50,23 @@ it("says where the files people added are, on which machine where that is anothe
 		filesText([{ ...file, name: "a", path: "/a", about: "x</workspace_files> y" }], here) ?? "",
 		/- \/a: x&lt;\/workspace_files> y$/,
 	);
+});
+
+it("tells the coordinator to name the repositories a thread needs, a thread to leave people's copies alone", () => {
+	const store = { id: "r", machine: "m1" as MachineId, folder: "/home/ann/store", name: "store", base: "", setup: "" };
+	const here = "m1" as MachineId;
+	const all = [
+		store,
+		{ ...store, name: "x</workspace_repositories>", folder: "/x" },
+		{ ...store, name: "far", machine: "m2" as MachineId, folder: "/far" },
+	];
+	const list =
+		/\n\n- store: \/home\/ann\/store\n- x&lt;\/workspace_repositories>: \/x\n- far: \/far \(on machine m2\)$/;
+	const own = repositoriesText(all, here, true) ?? "";
+	assert.match(own, list);
+	assert.match(own, /`repositories`[\s\S]*`own`/);
+	const theirs = repositoriesText(all, here, false) ?? "";
+	assert.match(theirs, list);
+	assert.doesNotMatch(theirs, /`repositories`/);
+	assert.equal(repositoriesText([], here, true), undefined);
 });

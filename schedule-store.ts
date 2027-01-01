@@ -9,6 +9,7 @@ import {
 	type Ctx,
 	EpochMs,
 	eq,
+	evolveTable,
 	gt,
 	type Implementation,
 	int,
@@ -40,6 +41,7 @@ const Said = {
 	model: Task.model,
 	code: Task.code,
 	readOnly: bool(),
+	repositories: Task.repositories,
 	when: When,
 	zone: str(),
 	next: EpochMs,
@@ -49,6 +51,8 @@ const Known = { id: str(), coordinator: CoordinatorId };
 
 /** A schedule as it is made; `brief`: what its threads are to do, which may be long. */
 const Made = { ...Known, ...Said, brief: str() };
+
+const { repositories: _repositories, ...MadeFirst } = Made;
 
 /** A schedule as stored; `thread`: the one its last run began (`""`: none yet). */
 export const StoredSchedule = obj({ ...Made, thread: str() });
@@ -86,6 +90,7 @@ export const SCHEDULE_MEMBERS = {
 				model: opt(Said.model),
 				code: opt(Said.code),
 				readOnly: opt(Said.readOnly),
+				repositories: opt(Said.repositories),
 				when: opt(Said.when),
 				zone: opt(Said.zone),
 				next: opt(Said.next),
@@ -120,10 +125,10 @@ export const SCHEDULE_MEMBERS = {
 };
 
 /** The schedules; `last`: the id its last run had in the queue, `place`: when it was made among the others. */
-const Schedules = coordinatorPlugin.table("schedule", {
+const SchedulesV1 = coordinatorPlugin.table("schedule", {
 	version: 1,
 	columns: {
-		...Made,
+		...MadeFirst,
 		model: json(Said.model, { version: 1 }),
 		when: json(When, { version: 1 }),
 		place: int(),
@@ -133,6 +138,11 @@ const Schedules = coordinatorPlugin.table("schedule", {
 	key: ["id"],
 	indexes: { by_coordinator: ["coordinator", "place"], by_next: ["next"], by_last: ["last"] },
 });
+
+/** Version 2: the repositories its threads work in; none in rows from before there were any. */
+const Schedules = evolveTable(SchedulesV1, (table) =>
+	table.add("repositories", opt(json(Said.repositories, { version: 1 }))),
+);
 
 /** The threads schedules began that are still at their run: a row each, as one that runs once is gone by then. */
 const Runs = coordinatorPlugin.table("schedule-run", {
@@ -191,8 +201,8 @@ export function schedulesIn(self: StoreSelf<PiRoamPrincipal>, { waits, hears, dr
 			schedule: async ({ id, coordinator }, ctx) => {
 				const row = await schedules.get({ id }, ctx);
 				if (row === undefined || row.coordinator !== coordinator) return null;
-				const { place: _place, last: _last, ...whole } = row;
-				return whole;
+				const { place: _place, last: _last, repositories = [], ...whole } = row;
+				return { ...whole, repositories };
 			},
 			addSchedule: (added, ctx) =>
 				self.tx(async (tx) => {

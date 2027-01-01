@@ -8,7 +8,7 @@ import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Reference } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind, SUGGESTED_MAX } from "../contract.ts";
-import { isNews, newsId, QueueStore, serveQueueStore } from "../queue-store.ts";
+import { isNews, newsId, QueueStore, serveQueueStore, workId } from "../queue-store.ts";
 import { storeHost } from "./store-host.ts";
 
 const COORDINATOR = ids.thing("c1", CoordinatorKind);
@@ -36,7 +36,7 @@ afterEach(async () => {
 
 type Of = { readonly thread?: string; readonly coordinator?: typeof COORDINATOR };
 const add = (id: string, more: Of = {}) => {
-	const task = { title: id, text: `Do ${id}`, line: "", model: null, code: true };
+	const task = { title: id, text: `Do ${id}`, line: "", model: null, code: true, repositories: [] };
 	return store.add({ id, coordinator: COORDINATOR, thread: "", ...task, ...more }, context);
 };
 const rows = async (coordinator = COORDINATOR) => (await store.items.of.page({ coordinator }, 100, context)).items;
@@ -128,7 +128,7 @@ it("keeps why one didn't start until it is put first, and the thread made for it
 it("keeps the news of a thread's pull request apart from its other work, its newest words alone", async () => {
 	const thread = ids.session("t1");
 	const news = (id: string, text: string) => {
-		const task = { title: "", text, line: text, model: null, code: false };
+		const task = { title: "", text, line: text, model: null, code: false, repositories: [] };
 		return store.put({ id, coordinator: COORDINATOR, thread, ...task }, context);
 	};
 	const id = newsId();
@@ -147,7 +147,8 @@ it("keeps the news of a thread's pull request apart from its other work, its new
 
 it("keeps what is suggested in its order, and has it wait last once started, or go, whole and once", async () => {
 	const task = (id: string) => {
-		return { id, title: id, text: `Do ${id}`, line: `Line ${id}`, model: null, code: true, readOnly: id === "b" };
+		const task = { title: id, text: `Do ${id}`, line: `Line ${id}`, model: null, code: true, repositories: [] };
+		return { id, ...task, readOnly: id === "b" };
 	};
 	const suggested = async (coordinator = COORDINATOR) =>
 		(await store.suggested.of.page({ coordinator }, 100, context)).items;
@@ -183,4 +184,21 @@ it("keeps what is suggested in its order, and has it wait last once started, or 
 	assert.equal((await suggested()).length, SUGGESTED_MAX);
 	await store.clear({ coordinator: COORDINATOR }, context);
 	assert.deepEqual([(await suggested()).length, (await suggested(OTHER)).length], [0, 1]);
+});
+
+it("keeps the repositories a thread is to work in, also of what was suggested", async () => {
+	const task = { title: "Both", text: "Do both", line: "", model: null, code: true, repositories: ["own", "shop"] };
+	await store.add({ id: "a", coordinator: COORDINATOR, thread: "", ...task }, context);
+	await store.suggest({ coordinator: COORDINATOR, tasks: [{ id: workId(), ...task, readOnly: false }] }, context);
+	const suggested = (await store.suggested.of.page({ coordinator: COORDINATOR }, 9, context)).items;
+	await store.decide({ coordinator: COORDINATOR, ids: suggested.map(({ id }) => id), to: "start" }, context);
+	await close();
+	await open();
+	assert.deepEqual(
+		(await rows()).map(({ repositories }) => repositories),
+		[
+			["own", "shop"],
+			["own", "shop"],
+		],
+	);
 });

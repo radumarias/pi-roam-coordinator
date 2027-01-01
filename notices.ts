@@ -112,18 +112,19 @@ async function waitedFor(known: Known, own: Own, rows: readonly Waiting[], root:
 		followsOf(sessions, root),
 	]);
 	const isSettled = async ({ event, session, requests, url }: Waiting) => {
-		const [thread, pull, follow] = [threads.get(session), pulls.get(session), follows.get(session)];
-		const isIts = url !== "" && pull?.url === url;
+		const thread = threads.get(session);
+		const pull = url === "" ? undefined : pulls.get(session)?.find((one) => one.url === url);
+		const follow = follows.get(session)?.find((one) => one.url === url);
 		switch (event) {
 			case "asks": {
 				const asked = requests.map((request) => ({ request }));
 				return (await openOf(asked, root)).length === 0;
 			}
 			case "review":
-				return thread?.resolved === true || (isIts && !isReady(pull.state));
+				return thread?.resolved === true || (pull !== undefined && !isReady(pull.state));
 			case "fails":
 				if (thread?.resolved === true) return true;
-				return isIts && (isOver(pull.state) || (follow?.url === url && !follow.isStuck));
+				return pull !== undefined && (isOver(pull.state) || follow?.isStuck === false);
 			case "done":
 				// People want to hear of it, whatever came after.
 				return false;

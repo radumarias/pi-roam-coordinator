@@ -30,11 +30,11 @@ import {
 import { notify } from "./notify.ts";
 import { newsId, QueueStore } from "./queue-store.ts";
 import { giving, type Queueing, toHear } from "./room.ts";
-import { type Known, ownOf, pullsOf, rowsOf, type Standing, settles, standing } from "./standing.ts";
+import { followsOf, type Known, ownOf, pullsOf, rowsOf, type Standing, settles, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { cut } from "./words.ts";
-import type { StoredFolder } from "./work-store.ts";
+import { firstOf, type StoredFolder } from "./work-store.ts";
 import { askSoon, ghOn, reached } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
@@ -54,9 +54,9 @@ const ABOUT_MAX = 1_500;
 /** What following needs of the plugin: the turns, the queue's bell and the machines. */
 type Given = { readonly turns: Turns; readonly next: Bell; readonly keep: () => MachineKeep };
 
-/** An open pull request where something happened, its thread, and where `gh` is asked about it. */
+/** An open pull request where something happened, the folder it is of (`id`), its thread, and where `gh` is asked about it. */
 export type Open = Pick<Found, "url" | "number" | "stands"> &
-	Pick<StoredFolder, "place" | "machine"> & {
+	Pick<StoredFolder, "id" | "place" | "machine"> & {
 		readonly coordinator: CoordinatorId;
 		readonly session: SessionId;
 		readonly host: string;
@@ -69,7 +69,7 @@ export async function followsSet(coordinator: CoordinatorId, root: Root) {
 
 /** Has the thread of `open` hear what is news to it there, unless it can't now (see the file's head). */
 export async function followUp({ turns, next, keep }: Given, open: Open, root: Root): Promise<void> {
-	const { coordinator, session, url, number, stands } = open;
+	const { id: folder, coordinator, session, url, number, stands } = open;
 	const pull = placeOf(open.host, url);
 	if (pull === undefined) return;
 	const queue = await root.get(QueueStore, {});
@@ -82,7 +82,7 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 	const gh = ghOn(at, open.host, root, ASK_SECONDS, {}, SAID_MAX);
 	const ask: Asks = async (argv) => gh(argv, at.home);
 	const follows = await root.get(FollowStore, {});
-	const kept = await follows.one({ session }, root);
+	const kept = await follows.of({ id: folder, session }, root);
 	// Its repository may be called something else now: the comments are the same.
 	const told = kept === null ? FIRST : kept.url === url ? kept.told : { ...FIRST, heard: kept.told.heard };
 	const asked = epochNow();
@@ -105,14 +105,23 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 	await giving(known, async () => {
 		const now = await standing(known, await ownOf(known, root), root);
 		// It may have heard what waited meanwhile, and people may have switched this off.
-		const isAsBefore = (await follows.one({ session }, root))?.waits?.id === waits?.id;
+		const isAsBefore = (await follows.of({ id: folder, session }, root))?.waits?.id === waits?.id;
 		const isGone = isThere && (await queue.text({ id: waits.id }, root)) === "";
 		if (now.working.has(session) || !isAsBefore || !(await followsSet(coordinator, root)).follows) return;
 		if (isStuck && kept?.isStuck !== true) {
 			const news = { session, key: `${url}:${looked.commit}`, text: `#${number}`, url };
 			await notify(coordinator, { event: "fails", ...news }, root);
 		}
-		const row = { coordinator, session, url, isStuck, others: others + after.aside.length, givenAt, doneAt };
+		const row = {
+			id: folder,
+			coordinator,
+			session,
+			url,
+			isStuck,
+			others: others + after.aside.length,
+			givenAt,
+			doneAt,
+		};
 		// What it can't hear now, what waits, and what isn't all known yet is looked at again however it stands then.
 		const again = { ...row, looked: "" };
 		// Taken out as what was old by then.
@@ -150,11 +159,13 @@ export async function isNewsStill(
 ): Promise<boolean> {
 	// Cast: a thread's id, as `standing` gives it.
 	const session = thread as SessionId;
-	const { waits, url } = (await (await root.get(FollowStore, {})).one({ session }, root)) ?? { waits: null, url: "" };
-	const pull = (await pullsOf([session], root)).get(session);
+	const follow = (await followsOf([session], root)).get(session)?.find((one) => one.waits?.id === id);
+	if (follow === undefined) return false;
+	const { waits, url } = follow;
+	const pull = (await pullsOf([session], root)).get(session)?.find((one) => one.id === follow.id);
 	// What it did meanwhile may have mended it: its run's end has that looked at.
 	const isSince = (found.rows.get(session)?.touchedAt ?? NO_TIME) > (waits?.at ?? NO_TIME);
-	const isIts = waits?.id === id && !isSince && pull?.url === url && !isOver(pull.state);
+	const isIts = !isSince && pull?.url === url && !isOver(pull.state);
 	return isIts && mayHear(found, session) && (await followsSet(coordinator, root)).follows;
 }
 
@@ -211,7 +222,7 @@ async function whysOf(ask: Asks, pull: Place, { failed }: News): Promise<Readonl
 
 /** Whether a thread that rests may hear something: not while it asks a person, was stopped by one or is done with. */
 function mayHear({ threads, rows, folders }: Standing, session: SessionId): boolean {
-	const folder = folders.get(session);
+	const folder = firstOf(folders.get(session));
 	// Stopped before it began: what it was to hear waits until it is told more.
 	if (folder !== undefined && folder.texts.length > 0 && !folder.due) return false;
 	const live = threads.find((one) => one.session === session);

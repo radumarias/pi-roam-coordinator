@@ -27,6 +27,7 @@ import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil
 import { giveModel, modelFor } from "./beginning.ts";
 import {
 	type Brief,
+	OWN_REPOSITORY,
 	SCHEDULES_MAX,
 	type Started,
 	SUGGESTED_MAX,
@@ -41,6 +42,7 @@ import { ThreadMessages } from "./own.ts";
 import type { StoredPull } from "./pull-store.ts";
 import type { StoredQueued } from "./queue-store.ts";
 import { ReadOnlyStore } from "./read-only-store.ts";
+import { mustKnow } from "./repository-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, type Waiting, wait, waiting } from "./room.ts";
 import { lookOfSchedule } from "./schedule.ts";
 import {
@@ -60,8 +62,8 @@ import {
 } from "./standing.ts";
 import type { Task } from "./task.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
-import { WorkStore } from "./work-store.ts";
-import { besideOwn, folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
+import { firstOf, WorkStore } from "./work-store.ts";
+import { besideOwn, folderOf, givenUp, mustPrepare, planned, type Working } from "./worktrees.ts";
 
 /** What acting for a Coordinator needs: it, the server's host and who calls. */
 export type Acting = Known &
@@ -133,6 +135,7 @@ export function taskOf({
 	model,
 	code = true,
 	readOnly = false,
+	repositories = [],
 }: Static<ReturnType<typeof obj<typeof Brief>>>) {
 	return {
 		title,
@@ -141,6 +144,7 @@ export function taskOf({
 		model: model ?? null,
 		code: code && !readOnly,
 		readOnly,
+		repositories,
 	};
 }
 
@@ -154,6 +158,7 @@ export function start(
 		acting,
 		async (own, root) => {
 			const task = taskOf(args);
+			await mustKnow(acting, task.repositories, root);
 			const found = await standing(acting, own, root);
 			if (!mayBegin(own, found, await waiting(acting, found, root))) return wait(acting, "", task, found, root);
 			const { thread, folder, branch, shared } = await make(acting, own, task, undefined, root);
@@ -201,8 +206,9 @@ export async function make(
 		model,
 		code,
 		readOnly = false,
+		repositories,
 		needs = false,
-	}: Pick<Waiting, "title" | "model" | "code" | "readOnly"> & {
+	}: Pick<Waiting, "title" | "model" | "code" | "readOnly" | "repositories"> & {
 		/** It is about what is in the folder where the others work. */
 		readonly needs?: boolean;
 	},
@@ -215,9 +221,11 @@ export async function make(
 	readonly shared: boolean;
 }> {
 	const { work, bell } = acting;
-	const plan = code ? await planned(acting, own, title, root) : undefined;
+	const plan = code ? await planned(acting, own, title, repositories, root) : undefined;
 	const on = model ?? (await modelFor(own, root));
-	const { location, shared } = plan ? { ...plan, shared: false } : await besideOwn(acting, own, root, needs);
+	const { location, shared } = plan
+		? { ...plan, shared: false }
+		: await besideOwn(acting, own, root, { repositories, needs });
 	const input = {
 		// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
 		shared: true,
@@ -227,17 +235,16 @@ export async function make(
 	const wanted = { workspace: own.place, name: title, input, by: MAKER };
 	const { workspace } = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, wanted, root).catch(
 		async (error: unknown) => {
-			// Its folder goes at once: tried again, each time would leave one more.
-			if (plan !== undefined) await work.change({ id: plan.id, at: BEFORE_ALL }, root);
+			if (plan !== undefined) await givenUp(work, plan.ids, root);
 			bell.ring();
 			throw error;
 		},
 	);
 	const thread = sessionOf(workspace);
-	const folder = plan?.id ?? "";
+	const folder = plan?.ids[0] ?? "";
 	// Whoever asked may be gone by now: a thread that is there is known.
 	await acting.host().root(async (kept) => {
-		if (folder !== "") await (await kept.get(WorkStore, {})).own({ id: folder, session: thread }, kept);
+		if (plan !== undefined) await (await kept.get(WorkStore, {})).own({ ids: [...plan.ids], session: thread }, kept);
 		if (readOnly) {
 			const { coordinator } = acting;
 			await (await kept.get(ReadOnlyStore, {})).mark({ coordinator, session: thread }, kept);
@@ -502,8 +509,9 @@ export function look(acting: Acting, all: boolean, ctx: Ctx<PiRoamPrincipal>): P
 			]);
 			const looks = threads.map(({ session, name, summary, touchedAt }): ThreadLook => {
 				const row = rows.get(session);
-				const folder = folders.get(session);
-				const pull = pulls.get(session);
+				const all = folders.get(session) ?? [];
+				const folder = firstOf(all);
+				const its = pulls.get(session)?.map((pull) => lookOf(pull, follows.get(session)));
 				const works = folder?.state === "preparing" ? "preparing" : "working";
 				const calledOff = folder !== undefined && folder.texts.length > 0 && !folder.due;
 				const rests = folder?.state === "failed" ? "failed" : calledOff ? "stopped" : stateOf(summary);
@@ -514,7 +522,8 @@ export function look(acting: Acting, all: boolean, ctx: Ctx<PiRoamPrincipal>): P
 					line: row?.line ?? "",
 					...(folder === undefined ? {} : { branch: folder.on }),
 					...(readOnly.has(session) ? { readOnly: true } : {}),
-					...(pull === undefined ? {} : { pull: lookOf(pull, follows.get(session)) }),
+					...(all.length > 1 ? { repositories: all.map(({ called }) => called || OWN_REPOSITORY) } : {}),
+					...(its === undefined ? {} : { pulls: its }),
 					resolved: row?.resolved ?? false,
 					startedBy: row?.started === true ? "coordinator" : "person",
 					lastActivityAt: touchedAt,
@@ -542,8 +551,11 @@ async function schedulesOf({ queue, coordinator }: Acting, root: Ctx<PiRoamPrinc
 	return items.length === 0 ? {} : { schedules: items.map(lookOfSchedule) };
 }
 
-/** A thread's pull request as the agents read it, `followed` what the thread was told of it. */
-function lookOf({ number, url, state }: StoredPull, followed: StoredFollow | undefined): ThreadLook["pull"] {
+/** A thread's pull request as the agents read it, `followed` what the thread was told of its own. */
+function lookOf(
+	{ number, url, state }: StoredPull,
+	followed: readonly StoredFollow[] | undefined,
+): NonNullable<ThreadLook["pulls"]>[number] {
 	return { number, url, state, ...(standsAt({ url, state }, followed).stuck ? { stuck: true } : {}) };
 }
 

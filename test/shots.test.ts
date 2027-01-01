@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
 	epochNow,
+	type FolderPath,
 	MyMarks,
 	NO_TIME,
 	type SessionId,
@@ -70,6 +71,7 @@ import {
 	type Tea,
 	TOOLS,
 	teaAt,
+	thisMachine,
 	type World,
 	worldOf,
 } from "./world.ts";
@@ -620,8 +622,15 @@ describe("the app", () => {
 				const { coordinator } = tea;
 				const [id, asked, number] = [`f${at}`, epochNow(), 12 + at];
 				await store.ask({ id, coordinator, session, at: asked, opened: false }, ctx);
-				const pull = { number, url: `https://github.com/ann/tea/pull/${number}`, title: name, ...states[name] };
-				await store.answered({ id, asked, pull, head: "", remote: "", next: NO_TIME }, ctx);
+				const NOWHERE = { commit: "", head: "", remote: "" };
+				const pull = {
+					number,
+					url: `https://github.com/ann/tea/pull/${number}`,
+					title: name,
+					...states[name],
+					...NOWHERE,
+				};
+				await store.answered({ id, asked, pull, next: NO_TIME }, ctx);
 				await store.later({ id, asked, next: NO_TIME, trouble: "signedOut" }, ctx);
 				if (at === 0) {
 					const told = {
@@ -642,7 +651,7 @@ describe("the app", () => {
 						givenAt: NO_TIME,
 						doneAt: NO_TIME,
 					};
-					await (await ctx.get(FollowStore, {})).keep({ ...stuck, coordinator, session, url: pull.url }, ctx);
+					await (await ctx.get(FollowStore, {})).keep({ ...stuck, id, coordinator, session, url: pull.url }, ctx);
 				}
 			}, context);
 		}
@@ -996,6 +1005,38 @@ describe("the app", () => {
 		await b.click("[data-coordinator-file-add]");
 		await b.click(`[data-coordinator-file-adds="folder"]`);
 		await b.wait(shown("[data-files-use]"));
+	});
+
+	it("lists the repositories threads may work in, and how they work in each", BROWSER, async () => {
+		const world = await opened(PHONE);
+		const [own, store] = [await testRepo(world.t.home), await testRepo(world.t.home, "store")];
+		const tea = await coordinatorAnswering(world, ["Hi."], { folder: own.root });
+		const machine = await thisMachine(world);
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			// Cast: a full path.
+			withTicks(ref, "configure")!.addRepository({ folder: { machine, folder: store.root as FolderPath } }, ctx),
+		);
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.click("[data-coordinator-goal-link]");
+		await b.wait(shown(`[data-coordinator-repository="store"]`));
+		await b.click("[data-coordinator-repository-add]");
+		await b.type("[data-coordinator-repository-clone]", "not a project at all");
+		await b.click("[data-coordinator-repository-save]");
+		await b.wait(`document.querySelector("[role=alert]")?.textContent.includes("owner/repository")`);
+		await shot(b, "95-repository-add");
+		await b.back();
+		await b.click(`[data-coordinator-repository="store"]`);
+		await b.type("[data-coordinator-repository-base]", "develop");
+		await b.type("[data-coordinator-repository-setup]", "npm ci");
+		await b.settled("[data-coordinator-repository-setup]");
+		await shot(b, "96-repository");
+		await b.click("[data-coordinator-repository-save]");
+		await b.wait(`document.querySelector('[data-coordinator-repository="store"]')?.textContent.includes("develop")`);
+		await b.click(`[data-coordinator-repository="store"]`);
+		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-repository-setup]").value`), "npm ci");
+		await b.click("[data-coordinator-repository-drop]");
+		await b.wait(`document.querySelector('[data-coordinator-repository="store"]') === null`);
 	});
 
 	it("shows a Viewer how things stand, and nothing they can't do", BROWSER, async () => {

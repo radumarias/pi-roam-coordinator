@@ -58,7 +58,14 @@ export function nextOf<T extends Pick<StoredQueued, "thread">>(
 }
 
 /** What a thread is to hear, as work that waits. */
-export const toHear = (text: string): Task => ({ title: "", text, line: lineOf(text), model: null, code: false });
+export const toHear = (text: string): Task => ({
+	title: "",
+	text,
+	line: lineOf(text),
+	model: null,
+	code: false,
+	repositories: [],
+});
 
 /** A new thread to be, `readOnly` where it is one that only reads, or what one is to hear. */
 export type Waiting = Task & { readonly readOnly?: boolean };

@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { epochOf } from "@earendil-works/pi-roam/v1";
 import {
+	besideAgainText,
+	besideNoneText,
+	besideText,
 	branchFor,
 	folderText,
 	isDue,
@@ -140,6 +143,18 @@ describe("what a thread is told of its folder", () => {
 		assert.match(text, /npm: no network/);
 		assert.match(setupText({ code: 0, out: "" }), /ran without an error/);
 		assert.match(setupText({ code: -1, out: "" }), /did not finish/);
+	});
+
+	it("names one in another repository beside the first, in fewer words", () => {
+		const shop = { ...row, folder: "/home/ann/x/shop", root: "/home/ann/shop" };
+		const text = besideText(shop, "shop-2", { stale: true, back: false, instead: "" });
+		assert.match(text, /repository shop-2\b/);
+		assert.match(text, /\/home\/ann\/x\/shop\n[\s\S]*\/home\/ann\/shop\b/);
+		assert.match(text, /thread\/green-1[\s\S]*origin\/main[\s\S]*out of date/);
+		assert.doesNotMatch(text, /You are in it already/);
+		assert.match(besideText(shop, "shop-2", { stale: false, back: true, instead: "" }), /made anew/);
+		assert.match(besideAgainText("shop-2", "/x"), /repository shop-2 again:\n\n {4}\/x$/);
+		assert.match(besideNoneText("shop-2", "it is gone."), /repository shop-2 can't be made now: it is gone\. Go/);
 	});
 
 	it("says that it was made anew for a thread that goes on", () => {

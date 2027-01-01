@@ -21,6 +21,7 @@ import { SCHEDULES_MAX, type ScheduleWhole, type SetSchedule, type When } from "
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore, runId, workId } from "./queue-store.ts";
+import { mustKnow } from "./repository-store.ts";
 import { giving } from "./room.ts";
 import { isZone, nextRun, ownZone, runText, tidied, whenText } from "./schedule.ts";
 import type { LastRun, StoredSchedule } from "./schedule-store.ts";
@@ -29,6 +30,7 @@ import { isHome, type Known, ownOf, type Standing, standing } from "./standing.t
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, inWorkspace, taskOf } from "./threads.ts";
 import type { Turns } from "./turns.ts";
+import { firstOf } from "./work-store.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 
@@ -36,7 +38,7 @@ type Root = Ctx<PiRoamPrincipal>;
 type Scheduling = Acting & { readonly due: Bell };
 
 /** A schedule whole, as those see it who may. */
-const wholeOf = ({ id, title, when, zone, next, brief, readOnly }: StoredSchedule): ScheduleWhole => ({
+const wholeOf = ({ id, title, when, zone, next, brief, readOnly, repositories }: StoredSchedule): ScheduleWhole => ({
 	id,
 	title,
 	when,
@@ -44,6 +46,7 @@ const wholeOf = ({ id, title, when, zone, next, brief, readOnly }: StoredSchedul
 	next,
 	brief,
 	readOnly,
+	repositories,
 });
 
 /** Schedule `id` whole; refused where it is gone. */
@@ -66,19 +69,29 @@ export function schedule(
 	const said = { ...rest, ...(when === undefined ? {} : { when: tidied(when) }) };
 	const act = async (_own: unknown, root: Root) => {
 		if (said.zone !== undefined) mustZone(said.zone);
+		if (said.repositories !== undefined) await mustKnow(acting, said.repositories, root);
 		const kept = id === undefined ? await add(said, on, root) : await change(id, said, on, root);
 		due.ring();
 		return wholeOf(kept);
 	};
 	const add = async (
-		{ title, brief, when, zone = ownZone(), model = null, code = true, readOnly = false }: typeof said,
+		{
+			title,
+			brief,
+			when,
+			zone = ownZone(),
+			model = null,
+			code = true,
+			readOnly = false,
+			repositories = [],
+		}: typeof said,
 		on = true,
 		root: Root,
 	) => {
 		if (title === undefined || brief === undefined || when === undefined)
 			throw invalid("args", "coordinator: a new schedule needs a `title`, a `brief` and `when`");
 		const next = nextOf(when, zone);
-		const said = { title, brief, model, code, readOnly, when, zone, next: on ? next : NO_TIME };
+		const said = { title, brief, model, code, readOnly, repositories, when, zone, next: on ? next : NO_TIME };
 		const row = { id: workId(), coordinator, ...said };
 		if (!(await queue.addSchedule(row, root)))
 			throw invalid("args", `coordinator: at most ${SCHEDULES_MAX} schedules: drop one first`, {
@@ -104,8 +117,15 @@ export function schedule(
 }
 
 /** A run of a schedule as it is now, as work that waits. */
-function runOf({ title, brief, model, code, readOnly, when, zone }: StoredSchedule) {
-	const { readOnly: reads, ...task } = taskOf({ title, brief, model: model ?? undefined, code, readOnly });
+function runOf({ title, brief, model, code, readOnly, repositories, when, zone }: StoredSchedule) {
+	const { readOnly: reads, ...task } = taskOf({
+		title,
+		brief,
+		model: model ?? undefined,
+		code,
+		readOnly,
+		repositories,
+	});
 	return { ...task, id: runId(reads), text: runText(brief, when, zone) };
 }
 
@@ -201,7 +221,7 @@ async function runAll(known: Known, due: readonly { readonly id: string }[], roo
 function lastRun(thread: SessionId, { threads, rows, folders, working }: Standing): LastRun {
 	if (working.has(thread)) return "works";
 	if (!threads.some(({ session }) => session === thread)) return "away";
-	const [row, folder] = [rows.get(thread), folders.get(thread)];
+	const [row, folder] = [rows.get(thread), firstOf(folders.get(thread))];
 	const waits = row?.asking === true || folder?.due === true;
 	return waits && row?.resolved !== true ? "works" : "rests";
 }

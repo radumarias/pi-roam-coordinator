@@ -13,6 +13,7 @@ import {
 	inArray,
 	int,
 	json,
+	lastName,
 	method,
 	ne,
 	nul,
@@ -38,7 +39,9 @@ import { FIRST_WORK } from "./work.ts";
  * looked at, `deleted`: it is for good. `texts` is what the thread is still to hear, to be said once it can be where it
  * is `due`, else once there is more; `saying` how much of it is being said (0: none), `sent` how much it heard before, `took` the
  * name of the last it was given to hear, `news` what it is to know of its folder; `why`
- * the reason in state `kept` or `failed`, `at` when the state last changed.
+ * the reason in state `kept` or `failed`, `at` when the state last changed. `repository`: which of the workspace's list it
+ * is of (`repository-store.ts`; `""`: its own), `called` its name there. A thread that works in several has a row of each: the others are `beside`
+ * the first (its id; `""`: it is the first), which alone hears what is said, and are made ready with it.
  */
 export const StoredFolder = obj({
 	id: str(),
@@ -65,8 +68,12 @@ export const StoredFolder = obj({
 	saying: int(),
 	texts: arr(str()),
 	sent: int(),
+	begun: bool(),
 	took: str(),
 	at: EpochMs,
+	beside: str(),
+	repository: str(),
+	called: str(),
 });
 
 /** A thread's folder as stored (see `StoredFolder`). */
@@ -79,6 +86,15 @@ export type StoredFolder = Static<typeof StoredFolder>;
 export function toSay({ texts, saying }: StoredFolder): readonly string[] {
 	return saying === 0 ? texts : texts.slice(0, saying);
 }
+
+/** Whether a thread was at work already: with what the coordinator told it, or with what people did alone (`begun`). */
+export const hasBegun = ({ sent, begun }: Pick<StoredFolder, "sent" | "begun">) => sent > 0 || begun;
+
+/** The one of a thread's folders it works in, which hears for all of them. */
+export const firstOf = (folders: readonly StoredFolder[] = []) => folders.find(({ beside }) => beside === "");
+
+/** What the repository of a folder is called: as its folder, or by its name in the list. */
+export const calledIn = ({ called, root }: Pick<StoredFolder, "called" | "root">) => called || lastName(root);
 
 /** How a Coordinator's threads work on code (see `WorkSettings`); `setupMachine`: where its set-up command may run. */
 const StoredWork = obj({ coordinator: CoordinatorId, base: str(), prefix: str(), setup: str(), setupMachine: str() });
@@ -97,6 +113,7 @@ const FOLDER_CHANGES = {
 	added: opt(bool()),
 	on: opt(str()),
 	news: opt(str()),
+	begun: opt(bool()),
 	due: opt(bool()),
 	saying: opt(int()),
 	coordinator: opt(CoordinatorId),
@@ -110,8 +127,10 @@ export const WorkStore = coordinatorPlugin.local("work", {
 	members: {
 		folders: queries(StoredFolder, {
 			one: One,
-			ofSession: obj({ session: str() }),
-			of: obj({ sessions: arr(str()) }),
+			/** Those of some threads, a thread's first before those beside it. */
+			ofSessions: obj({ sessions: arr(str()) }),
+			/** Those with `ids`. */
+			named: obj({ ids: arr(str()) }),
 			/** What its people see: all but the ones gone. */
 			shown: Of,
 			/** Those there is something to do about: all but the ones gone. */
@@ -119,8 +138,8 @@ export const WorkStore = coordinatorPlugin.local("work", {
 		}),
 		settings: queries(StoredWork, { one: Of }),
 		add: method(StoredFolder, nul()),
-		/** Its session was made. */
-		own: method(obj({ id: str(), session: str() }), nul()),
+		/** Their session was made. */
+		own: method(obj({ ids: arr(str()), session: str() }), nul()),
 		change: method(obj({ id: str(), ...FOLDER_CHANGES }), nul()),
 		/** Changes the state from the one seen, with what goes with it; `false` where it is another by now. */
 		move: method(obj({ id: str(), from: FolderState, to: FolderState, ...FOLDER_CHANGES }), bool()),
@@ -186,7 +205,16 @@ const FoldersV1 = coordinatorPlugin.table("work-folders", {
 });
 
 /** Version 2: the name of what it was given to hear last. */
-const Folders = evolveTable(FoldersV1, (table) => table.add("took", str({ default: "" })));
+const FoldersV2 = evolveTable(FoldersV1, (table) => table.add("took", str({ default: "" })));
+
+/** Version 3: a thread may work in several repositories. */
+const Folders = evolveTable(FoldersV2, (table) =>
+	table
+		.add("begun", bool({ default: false }))
+		.add("beside", str({ default: "" }))
+		.add("repository", str({ default: "" }))
+		.add("called", str({ default: "" })),
+);
 
 const Settings = coordinatorPlugin.table("work-settings", {
 	version: 1,
@@ -211,12 +239,14 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 				{
 					// The key.
 					one: ({ id }: { id: string }) => query(Folders).where((row) => eq(row.id, id)),
-					// Index `by_session`.
-					ofSession: ({ session }: { session: string }) =>
-						query(Folders).where((row) => and(eq(row.session, session), ne(row.session, ""))),
-					// Index `by_session`.
-					of: ({ sessions }: { sessions: string[] }) =>
-						query(Folders).where((row) => inArray(row.session, sessions)),
+					// Index `by_session`; `""` is none yet.
+					ofSessions: ({ sessions }: { sessions: string[] }) =>
+						query(Folders)
+							.where((row) => and(inArray(row.session, sessions), ne(row.session, "")))
+							.orderBy((row) => row.beside)
+							.orderBy((row) => row.id),
+					// The key.
+					named: ({ ids }: { ids: string[] }) => query(Folders).where((row) => inArray(row.id, ids)),
 					// Index `by_coordinator`.
 					shown: ({ coordinator }: { coordinator: CoordinatorId }) =>
 						query(Folders)
@@ -243,9 +273,9 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(folders, row);
 					return null;
 				}, ctx),
-			own: ({ id, session }, ctx) =>
+			own: ({ ids, session }, ctx) =>
 				self.tx(async (tx) => {
-					tx.update(folders, { id }, { session });
+					for (const id of ids) tx.update(folders, { id }, { session });
 					return null;
 				}, ctx),
 			change: ({ id, ...changes }, ctx) =>
@@ -277,6 +307,8 @@ export function serveWorkStore(host: FacetHost<PiRoamPrincipal>): void {
 					const state = !due && row.state === "preparing" ? "ready" : row.state;
 					const news = count === 0 ? row.news : "";
 					tx.update(folders, { id }, { texts, due, news, saying: 0, sent: row.sent + count, state });
+					if (count > 0)
+						tx.updateWhere(folders, (one) => and(eq(one.session, row.session), eq(one.beside, id)), { news: "" });
 					return !due;
 				}, ctx),
 			callOff: ({ id }, ctx) =>

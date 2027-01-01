@@ -8,6 +8,7 @@ import {
 	bool,
 	type Ctx,
 	eq,
+	evolveTable,
 	type FacetHost,
 	gt,
 	int,
@@ -45,6 +46,7 @@ export const StoredQueued = obj({
 	line: Task.line,
 	model: Task.model,
 	code: Task.code,
+	repositories: Task.repositories,
 	sent: bool(),
 	why: str(),
 	told: bool(),
@@ -138,7 +140,7 @@ export const QueueStore = coordinatorPlugin.local("queue", {
 	},
 });
 
-const Queue = coordinatorPlugin.table("queue", {
+const QueueV1 = coordinatorPlugin.table("queue", {
 	version: 1,
 	columns: {
 		id: str(),
@@ -159,10 +161,18 @@ const Queue = coordinatorPlugin.table("queue", {
 	indexes: { by_coordinator: ["coordinator", "place"], by_thread: ["thread"] },
 });
 
-const Suggestions = coordinatorPlugin.table("suggested", {
+/** The repositories a new thread works in; none in rows from before there were any. */
+const Named = opt(json(Task.repositories, { version: 1 }));
+
+/** Version 2: those. */
+const Queue = evolveTable(QueueV1, (table) => table.add("repositories", Named));
+
+const { repositories: _repositories, ...SuggestedFirst } = Suggested;
+
+const SuggestionsV1 = coordinatorPlugin.table("suggested", {
 	version: 1,
 	columns: {
-		...Suggested,
+		...SuggestedFirst,
 		model: json(Task.model, { version: 1 }),
 		coordinator: CoordinatorId,
 		place: int(),
@@ -170,6 +180,9 @@ const Suggestions = coordinatorPlugin.table("suggested", {
 	key: ["id"],
 	indexes: { by_coordinator: ["coordinator", "place"] },
 });
+
+/** Version 2: those (see `Named`). */
+const Suggestions = evolveTable(SuggestionsV1, (table) => table.add("repositories", Named));
 
 /** The columns of `StoredQueued`: all but the text. */
 const LISTED = [
@@ -182,6 +195,7 @@ const LISTED = [
 	"line",
 	"model",
 	"code",
+	"repositories",
 	"sent",
 	"why",
 	"told",
@@ -235,7 +249,7 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 			...schedules.members,
 			items: self.queries(
 				queue,
-				{ map: (row) => row, reads: LISTED },
+				{ map: ({ repositories = [], ...row }) => ({ ...row, repositories }), reads: LISTED },
 				{ of: (args: { coordinator: CoordinatorId }) => inOrder(args) },
 			),
 			waiting: async (_args, ctx) => {
@@ -332,7 +346,11 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const { items } = await tx.page(suggested, suggestedBy({ coordinator }), SUGGESTED_MAX);
 					const chosen = items.filter(({ id }) => ids.includes(id));
-					const tasks = chosen.map(({ place: _place, readOnly: _readOnly, ...task }) => ({ ...task, thread: "" }));
+					const tasks = chosen.map(({ place: _place, readOnly: _readOnly, repositories = [], ...task }) => ({
+						...task,
+						repositories,
+						thread: "",
+					}));
 					if (to === "start") await atEnd(tx, ...tasks);
 					for (const { id } of chosen) tx.delete(suggested, { id });
 					return chosen.length > 0;

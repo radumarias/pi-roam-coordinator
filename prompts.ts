@@ -1,10 +1,11 @@
 // What the agents are told, in English: the coordinator how it works (`coordinatorText`), a thread what it is in the
 // workspace and what its final answer is for (`threadText`), a Private session the workspace's goal alone (`privateText`);
-// what the workspace remembers (`memoryText`) and which files people added to it (`filesText`).
+// what the workspace remembers (`memoryText`) which files people added to it (`filesText`) and which
+// repositories its threads may work in (`repositoriesText`).
 
 import { lastName } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { ADVICE_TASKS, type MemoryHead, type ProjectFile } from "./contract.ts";
+import { ADVICE_TASKS, type MemoryHead, OWN_REPOSITORY, type ProjectFile, type ProjectRepository } from "./contract.ts";
 import { toolName } from "./tool-names.ts";
 
 /** What the texts say of the workspace. */
@@ -182,7 +183,7 @@ const READS = `- This thread only reads: it looks things up and reports, and cha
   another thread does that.`;
 
 /** `text` without the tags that would end the sections of these; all else as it is, as notes are found by name. */
-const tagless = (text: string) => text.replace(/<(?=\s*\/\s*workspace_(?:memory|files))/gi, "&lt;");
+const tagless = (text: string) => text.replace(/<(?=\s*\/\s*workspace_(?:memory|files|repositories))/gi, "&lt;");
 
 /** What the workspace remembers, by name, and how the coordinator and the threads keep it. */
 export function memoryText(notes: readonly MemoryHead[]): string {
@@ -215,6 +216,34 @@ on your task before you begin, and name them in what you hand on. Change one onl
 work on a branch in a folder of your own, change your copy of it there instead.
 
 ${list.join("\n")}`;
+}
+
+/**
+ * The repositories the workspace's threads may work in beside its own folder, as its coordinator or a thread at work on
+ * machine `here` reads it (see `filesText`); nothing without any.
+ */
+export function repositoriesText(
+	repositories: readonly ProjectRepository[],
+	here: MachineId | undefined,
+	isCoordinator: boolean,
+): string | undefined {
+	if (repositories.length === 0) return undefined;
+	const list = repositories
+		.map(({ name, folder, machine }) => {
+			const where = machine === here ? "" : ` (on machine ${machine})`;
+			return `- ${tagless(`${name}: ${folder}${where}`)}`;
+		})
+		.join("\n");
+	const use = isCoordinator
+		? `A thread works in the repository of the workspace's own folder, called \`${OWN_REPOSITORY}\`, and people listed these beside it. When a
+task belongs in one of them, or needs several, give their names as \`repositories\`, the one it mostly works in first,
+\`${OWN_REPOSITORY}\` where it changes that one, too. It gets a folder and a branch in each, and opens a pull request in each it changed. So
+one change across several is one thread; work in each that doesn't depend on the others is a thread each. One thread's
+are all on one machine. The folders below are the people's own copies.`
+		: `People listed these repositories beside this workspace's own folder. The folders below are the people's own copies: read there
+what you need, change nothing in them. Your task says where you work; when it needs a change in one you have no folder in,
+say so in your report.`;
+	return `${use}\n\n${list}`;
 }
 
 /** For a thread among others in a folder with no order of its own: files of one name would replace each other. */

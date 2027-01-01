@@ -56,6 +56,7 @@ import {
 	FIRST_LIMIT,
 	MEMORY_MAX,
 	NOTICES_MAX,
+	REPOSITORIES_MAX,
 	Results,
 	SCHEDULES_MAX,
 	SUGGESTED_MAX,
@@ -82,6 +83,8 @@ import { QueueStore, serveQueueStore } from "./queue-store.ts";
 import { QuietStore, serveQuietStore } from "./quiet-store.ts";
 import { ReadOnlyStore, serveReadOnlyStore } from "./read-only-store.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
+import { addRepository, dropRepository, setRepository } from "./repositories.ts";
+import { RepositoryStore, serveRepositoryStore } from "./repository-store.ts";
 import { QUEUE_MAX, shownQueue } from "./room.ts";
 import { schedule, scheduled, serveSchedules, unschedule } from "./schedules.ts";
 import { type Known, ownOf } from "./standing.ts";
@@ -127,6 +130,7 @@ export default defineFacet((host, self) => {
 	serveNoticeStore(host);
 	serveFileStore(host);
 	serveAdviceStore(host);
+	serveRepositoryStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -170,11 +174,9 @@ export default defineFacet((host, self) => {
 					);
 				const tick = machineTick(caller);
 				if (tick !== undefined) requires.push({ kind: "answer", workspace: parent, thing: machine, caller, tick });
-				location =
-					chosen.kind === "scratch"
-						? chosen
-						: { kind: "folder", location: await placedLocation(parent, chosen.location, ctx) };
-				if (clone !== undefined) location = await cloned(parent, clone.repository, location, ctx);
+				if (clone !== undefined) location = await cloned(parent, clone.repository, chosen, ctx);
+				else if (chosen.kind === "scratch") location = chosen;
+				else location = { kind: "folder", location: await placedLocation(parent, chosen.location, ctx) };
 			}
 			if (location === null && (await thisMachine(ctx)) === undefined)
 				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });
@@ -214,6 +216,7 @@ export default defineFacet((host, self) => {
 			const notices = self.get(NoticeStore, {});
 			const files = self.get(FileStore, {});
 			const advice = self.get(AdviceStore, {});
+			const repositories = self.get(RepositoryStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -325,7 +328,7 @@ export default defineFacet((host, self) => {
 						[theRow(), kept.value, follows, seenSessions()],
 						([own, { rows, moreAfter }, { rows: followed }, sessions]) => {
 							const visible = new Set(sessions.split(" "));
-							const told = new Map(followed.map((row) => [row.session, row]));
+							const told = Map.groupBy(followed, (row) => row.session);
 							const shown = own === null ? [] : rows.filter(({ session }) => visible.has(session));
 							return {
 								rows: shown.map(({ session, number, url, title, state, failed }): ThreadPull => {
@@ -410,6 +413,13 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(files.files.of, { coordinator }, { first: FILES_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
+				repositories: () => {
+					const kept = self.liveQuery(repositories.repositories.of, { coordinator }, { first: REPOSITORIES_MAX });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
+				},
+				addRepository: (args, ctx) => addRepository(acting, workspace, args, ctx),
+				setRepository: (args, ctx) => setRepository(acting, workspace, args, ctx),
+				dropRepository: ({ id }, ctx) => dropRepository(acting, workspace, id, ctx),
 				recall: async ({ name }, ctx) => {
 					await mayRead(ctx);
 					return recall(acting, name, ctx);
@@ -512,6 +522,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(NoticeStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(FileStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(AdviceStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(RepositoryStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

@@ -39,10 +39,10 @@ import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, Coordinato
 import { makeTool } from "./make-tool.ts";
 import { serveOwnChat } from "./own-chat.ts";
 import { heldBack } from "./own-work.ts";
-import { coordinatorText, privateText, threadText } from "./prompts.ts";
+import { coordinatorText, memoryText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
-import { coordinatorTools, noteTool, quietTool } from "./tools.ts";
+import { coordinatorTools, memoryTools, noteTool, quietTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
 import { isMadeFor, needsFolder } from "./work.ts";
 
@@ -143,18 +143,18 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 			return {
 				again,
 				description:
-					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room.",
-				tools: coordinatorTools(held.thing),
-				prompt: [sectionOf(held, objects)],
+					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room. And its notes: read, keep, drop one.",
+				tools: [...coordinatorTools(held.thing), ...memoryTools(held.thing)],
+				prompt: [sectionOf(held, objects), remembered(held, objects)],
 				hooks: [handingOn(objects), ending],
 			};
 		case "thread":
 			return {
 				again,
 				description:
-					"The workspace's coordinator: note in one line where your work stands, or say that a report needs nothing of it.",
-				tools: [noteTool(held.thing), quietTool()],
-				prompt: [sectionOf(held, objects)],
+					"The workspace's coordinator: note in one line where your work stands, or say that a report needs nothing of it. And the workspace's notes: read, keep, drop one.",
+				tools: [noteTool(held.thing), quietTool(), ...memoryTools(held.thing)],
+				prompt: [sectionOf(held, objects), remembered(held, objects)],
 				hooks: [...before, ending],
 			};
 	}
@@ -193,6 +193,19 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 						isBeside: isMadeFor(read.session.value, objects.agent.location.value?.folder),
 					});
 			}
+		},
+	};
+}
+
+/** The main conversation's list of what the workspace remembers: a section of its own, as it changes by itself. */
+function remembered(held: HeldCoordinator, objects: SessionObjects): PromptSection {
+	return {
+		key: "workspace_memory",
+		render: ({ conversationId }) => {
+			const read = withTicks(held.ref, "read");
+			return read === undefined || !isMain(conversationId, objects)
+				? undefined
+				: memoryText(read.memory.value ?? []);
 		},
 	};
 }

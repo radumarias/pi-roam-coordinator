@@ -27,6 +27,9 @@ export function coordinatorCards(self: FacetSelf): void {
 	card("read", "read", "cardAnswers");
 	card("message", "read", "cardAnswers");
 	card("note", "agent", "cardNote", "line");
+	card("recall", "read", "cardRecall", "name");
+	card("remember", "agent", "cardRemember", "name");
+	card("forget", "agent", "cardForget", "name");
 }
 
 /** Argument `name` of `call` as one line, where it is a text. */

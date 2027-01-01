@@ -18,10 +18,11 @@ import {
 import { useState } from "react";
 import styles from "./app.module.css";
 import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, SETUP_MAX, type WorkShown } from "./contract.ts";
+import { InstructionsPart, MemoryPart } from "./memory.tsx";
 import { messages } from "./messages.ts";
 
 /** What the part reads. */
-export const SETTINGS_READ = ["goal", "limit", "work", "gh"] as const;
+export const SETTINGS_READ = ["goal", "limit", "work", "gh", "memory"] as const;
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -31,6 +32,7 @@ const LIMITS = [1, 2, 3, 4, 5, 6, 8, 10, 15, LIMIT_MAX];
 
 /** The Settings part (see the file's head). */
 export function CoordinatorSettings({
+	workspace,
 	held,
 	readOnly,
 }: ThingSettingsProps<typeof CoordinatorKind, typeof SETTINGS_READ>) {
@@ -39,22 +41,34 @@ export function CoordinatorSettings({
 	if (goal === null || limit === null || work === null)
 		return <RowNote data={{ "data-coordinator-settings": "" }}>{t("guestNote")}</RowNote>;
 	const configure = readOnly ? undefined : held.can.configure;
+	const { read } = held.can;
+	const told = (
+		<>
+			{/* `readOnly`: shown at a place below, whose own instructions are others. */}
+			{readOnly ? null : <InstructionsPart workspace={workspace} />}
+			{read === undefined ? null : <MemoryPart configure={configure} notes={held.data.memory} read={read} />}
+		</>
+	);
 	if (configure === undefined)
 		return (
-			<RowList data={{ "data-coordinator-settings": "" }}>
-				<TextRow empty={t("goalNone")} text={goal} whole />
-				<ValueRow label={t("limit")} value={`${limit}`} />
-				<ValueRow label={t("workBase")} value={work.base === "" ? t("workBaseNone") : work.base} />
-				<ValueRow label={t("workPrefix")} value={work.prefix} />
-				<TextRow empty={t("workSetupNone")} text={work.setup} whole />
-				<SwitchRow checked={work.drafts} label={t("workDrafts")} />
-				<SwitchRow checked={work.follows} label={t("workFollows")} />
-				<GhNote gh={gh} />
-			</RowList>
+			<Stack align="stretch" data-coordinator-settings="" gap="medium">
+				<RowList>
+					<TextRow empty={t("goalNone")} text={goal} whole />
+					<ValueRow label={t("limit")} value={`${limit}`} />
+					<ValueRow label={t("workBase")} value={work.base === "" ? t("workBaseNone") : work.base} />
+					<ValueRow label={t("workPrefix")} value={work.prefix} />
+					<TextRow empty={t("workSetupNone")} text={work.setup} whole />
+					<SwitchRow checked={work.drafts} label={t("workDrafts")} />
+					<SwitchRow checked={work.follows} label={t("workFollows")} />
+					<GhNote gh={gh} />
+				</RowList>
+				{told}
+			</Stack>
 		);
 	return (
 		<Stack align="stretch" data-coordinator-settings="" gap="medium">
 			<GoalField configure={configure} goal={goal} />
+			{told}
 			<LimitPick configure={configure} limit={limit} />
 			<WorkFields configure={configure} work={work} />
 			<PullFields configure={configure} gh={gh} work={work} />

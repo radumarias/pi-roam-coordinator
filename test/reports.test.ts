@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
+	epochNow,
 	epochOf,
 	Request,
 	type SessionId,
@@ -308,19 +309,27 @@ describe("a report", () => {
 	});
 
 	it("goes nowhere else when the coordinator's session is moved between two of them", async () => {
-		const model = await modelAnswering(world, ["The note is written."]);
-		const tea = await coordinatorAnswering(world, ["Heard."]);
+		// It works on: the end of its run would have the app deliver what waits, beside what is tried here.
+		const tea = await coordinatorAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
 		const other = await makePlace(world, world.pi, CoordinatedWorkspace.name, "Elsewhere");
 		const move = (from: WorkspaceId, to: WorkspaceId) =>
 			moving(world, from, (at, ctx) => at.moveWorkspace({ workspace: tea.session, to }, ctx));
-		await move(tea.place, other);
+		// Kept as after a run, but with none: at a run's end the app delivers by itself, at a time of its own.
 		for (const name of ["Green tea", "Black tea"]) {
-			const thread = await newSession(world, tea.place, name, { model });
-			await giveTo(thread);
-			await answeredBy(thread);
+			const session = await newSession(world, tea.place, name);
+			const report = {
+				run: 1,
+				at: epochNow(),
+				outcome: "answered",
+				text: "The note is written.",
+				said: "",
+			} as const;
+			await world.t.host.root(async (ctx) => {
+				const store = await ctx.get(CoordinatorStore, {});
+				await store.record({ coordinator: tea.coordinator, session, reports: [report] }, ctx);
+			}, context);
 		}
-		await eventually(async () => (await pending(tea)) === 2, "both reports kept");
-		await move(other, tea.place);
+		assert.equal(await pending(tea), 2);
 		await world.t.host.root(async (ctx) => {
 			const store = await ctx.get(CoordinatorStore, {});
 			// The store as it is, but the session is moved right after the first report went.

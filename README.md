@@ -72,6 +72,13 @@ threads.
   so may the coordinator. What waits for a thread is given once that is done with what it does, also for a person, and
   goes with it when it is stopped by the coordinator or marked resolved. What can't start though there is room stays in
   the list with why, holds up nothing behind it and is tried again, less often each time; the coordinator is told once.
+- **Instructions** are what every session here is told, such as how you want code written and checked. They are Roam's own
+  Instructions at this place; the Coordinator's settings show them, so you needn't look for them. Those of the places
+  above count as well.
+- **Notes** are what the coordinator and the threads remember for each other: a name, a line saying what it tells, and
+  a text. Every session but a Private one gets the list of names and lines and opens a note when it needs it. The coordinator and the
+  threads add, correct and drop notes by themselves; an Editor does under the settings, where everyone here can read
+  them. There are at most 50, so the list stays short. They are no place for secrets: all sessions here read them.
 - **A branch and folder per thread:** where the place's folder is in a git repository, each thread the coordinator starts
   works on a branch of its own, in a folder of its own. See [Threads that change code](#threads-that-change-code).
 - **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own. With a plugin
@@ -157,7 +164,8 @@ someone the chat's session alone was shared with. Their role in the place decide
   session, and what it had to report is reported. A thread the coordinator started still counts for the
   limit while Private; any other Private session doesn't, as being held back by it would tell that it is there.
 - **Sharing one thread** shows someone that thread and the folder it works in, and nothing else of the place. Its agent
-  knows the place's goal, though, and may repeat it: share a thread only with people who may know it.
+  knows the place's goal, though, and reads and changes its notes, also when these people ask it to: share a thread only
+  with people who may know the goal and the notes, and change them.
 - **Threads without a folder of their own** work in the same one, also a Private one: who may see one of them, or the
   chat, may see all files there.
 - The app's list on Home shows every coordinator you can open, wherever it is.

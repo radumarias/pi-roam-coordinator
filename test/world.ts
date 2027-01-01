@@ -198,18 +198,33 @@ function heldAt(workspace: WorkspaceId, thing: CoordinatorId, ctx: Ctx<PiRoamPri
 	return ctx.get(CoordinatorKind.contract, { workspace, thing });
 }
 
+type Held = Awaited<ReturnType<typeof heldAt>>;
+const coordinates = (ref: Held) => withTicks(ref, "coordinate")!;
+const reports = (ref: Held) => withTicks(ref, "report")!;
+
 /** Runs `fn` on the Coordinator of `tea` as the coordinator's agent. */
-export async function coordinatingAs<T>(
+export const coordinatingAs = <T>(
+	world: World,
+	tea: Tea,
+	fn: (ref: ReturnType<typeof coordinates>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
+) => asAgent(world, tea, tea.session, async (ref, ctx) => fn(coordinates(ref), ctx));
+
+/** Runs `fn` on the Coordinator of `tea` as the agent of `session`, such as a thread. */
+export const reportingAs = <T>(
+	world: World,
+	tea: Tea,
+	session: SessionId,
+	fn: (ref: ReturnType<typeof reports>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
+) => asAgent(world, tea, session, async (ref, ctx) => fn(reports(ref), ctx));
+
+async function asAgent<T>(
 	{ t }: World,
-	{ session, coordinator }: Tea,
-	fn: (ref: Awaited<ReturnType<typeof coordinateAt>>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
+	{ coordinator }: Tea,
+	session: SessionId,
+	fn: (ref: Held, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
 ): Promise<T> {
 	const client = await t.client({ kind: "worker", session }, context);
-	return client.root(async (ctx) => fn(await coordinateAt(session, coordinator, ctx), ctx), context);
-}
-
-async function coordinateAt(workspace: SessionId, thing: Tea["coordinator"], ctx: Ctx<PiRoamPrincipal>) {
-	return withTicks(await ctx.get(CoordinatorKind.contract, { workspace, thing }), "coordinate")!;
+	return client.root(async (ctx) => fn(await heldAt(session, coordinator, ctx), ctx), context);
 }
 
 /** Has only `limit` threads of `tea` work at once. */
@@ -340,13 +355,13 @@ function readIn(
 	});
 }
 
-/** What this plugin tells session `session`'s main agent of itself, once that began to work. */
-export function toldIn(world: World, session: SessionId): Promise<string> {
+/** What session `session`'s main agent is told in the prompt's `section`, this plugin's own, once that began to work. */
+export function toldIn(world: World, session: SessionId, section = "coordinator"): Promise<string> {
 	const told = (entries: readonly EntryRecord[]) =>
 		entries
 			.flatMap(({ model = [] }) => model)
-			.map((message) => (message.role === "system" ? message.sections?.coordinator : undefined))
-			.find((section) => section !== undefined) ?? "";
+			.map((message) => (message.role === "system" ? message.sections?.[section] : undefined))
+			.find((text) => text !== undefined) ?? "";
 	return readIn(world, session, told, (text) => text !== "", "what it is told");
 }
 

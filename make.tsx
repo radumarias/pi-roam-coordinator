@@ -17,7 +17,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { firstOffered, ModelPicker, useModelNotice, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { LocationPicker, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import styles from "./app.module.css";
 import { PROJECTS, wantedIn } from "./clone.ts";
 import { CLONE_MAX, type CloneInput, GOAL_MAX } from "./contract.ts";
@@ -47,13 +47,9 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 	const [asked, setAsked] = useState<boolean>();
 	const [picked, setPicked] = useState<ModelChoice>();
 	const models = offered.kind === "ready" ? offered.rows : undefined;
-	// As the server takes it, and sent as shown. Kept between renders: a new object each time would never settle the state.
-	const first = useMemo(
-		() => (nearest.kind === "ready" ? (nearest.defaults?.model ?? firstOffered(models)) : null),
-		[nearest, models],
-	);
-	const model = picked ?? first;
-	const isLoading = offered.kind === "loading" || nearest.kind === "loading";
+	// Until one is picked, what the server takes by itself: none is shown where what is set can't be read.
+	const set = nearest.kind === "ready" ? nearest.defaults : undefined;
+	const model = picked ?? (set === undefined ? null : (set.model ?? firstOffered(models)));
 	const notice = useModelNotice(models, model);
 	const clones = project.trim() !== "";
 	// A project from GitHub is new here; what a folder holds isn't known.
@@ -61,7 +57,6 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 	const name = wantedIn(project)?.repository.name;
 	useMakeState(onState, () => {
 		if (clones && name === undefined) return { kind: "missing", line: t("cloneAddress") };
-		if (isLoading) return { kind: "waiting" };
 		const clone = { repository: project.trim(), ...(into === null ? {} : { into }) };
 		const where = clones ? { clone } : location === undefined ? {} : { location };
 		return {
@@ -71,11 +66,11 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 				...(goal.trim() === "" ? {} : { goal: goal.trim() }),
 				...where,
 				...(explores ? { explore: true } : {}),
-				...(model === null ? {} : { model }),
+				...(picked === undefined ? {} : { model: picked }),
 				...(hidden ? { private: true } : {}),
 			},
 		};
-	}, [goal, project, clones, name, into, location, explores, model, isLoading, hidden, t]);
+	}, [goal, project, clones, name, into, location, explores, picked, hidden, t]);
 	const inherited = nearest.kind === "ready" ? (nearest.defaults?.location ?? null) : null;
 	const nothingSet = nearest.kind === "ready" && location === undefined && inherited === null;
 	// While it is made, also while its project is cloned, nothing changes what was handed over.

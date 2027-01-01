@@ -35,7 +35,7 @@ import {
 	placedLocation,
 } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
-import { modelOfferedCheck, nearestDefaults, SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
+import { nearestDefaults, SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import {
 	type LocationChoiceOrNull,
 	type SessionDefaults,
@@ -43,7 +43,7 @@ import {
 } from "@earendil-works/pi-roam/v1/sessions";
 import { askToExplore, explore, propose, settle } from "./advice.ts";
 import { AdviceStore, serveAdviceStore } from "./advice-store.ts";
-import { modelOffered } from "./beginning.ts";
+import { isOffered, modelOffered } from "./beginning.ts";
 import { Bell } from "./bell.ts";
 import { cloned, cloneTarget, serveCloner, thisMachine } from "./cloning.ts";
 import {
@@ -205,7 +205,7 @@ export default defineFacet((host, self) => {
 				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });
 			// Never none where there is one: nobody chooses it for the coordinator's session, which is made by itself.
 			const model = input.model ?? above.model ?? (await modelOffered(parent, ctx));
-			if (model !== null) requires.push(modelOfferedCheck(parent, model));
+			if (model !== null) requires.push(isOffered(parent, model));
 			// Shared: everyone in the workspace sees its sessions; one person's own can still be made Private.
 			const defaults: SessionDefaults = { model, location, shared: true, opensWith: above.opensWith };
 			return {

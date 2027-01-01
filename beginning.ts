@@ -5,6 +5,7 @@
 
 import {
 	appendedPath,
+	type Context,
 	type Ctx,
 	epochNow,
 	idOf,
@@ -21,10 +22,10 @@ import {
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import type { Location, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import { Gives, NEW_AGENTS } from "@earendil-works/pi-roam/v1/server";
+import { Gives, NEW_AGENTS, type Requirement } from "@earendil-works/pi-roam/v1/server";
 import { machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { listOffers } from "@earendil-works/pi-roam/v1/server/providers";
-import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
+import { modelOfferedCheck, nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { type Own, placed } from "./standing.ts";
 import { WorkStore } from "./work-store.ts";
@@ -46,13 +47,27 @@ export function firstOffered(rows: readonly ProviderRows[]): ModelChoice | null 
 		: { provider: row.provider, model: first.model, thinking: "medium" };
 }
 
-/** The first model new sessions in `place` are offered; `null` with none, or while that isn't known in time. */
+/** What `asked` of the models says; refused where a provider hasn't said in time which it has, which is no answer yet. */
+export async function inTime<T>(asked: Promise<T>, root: Context, ms = OFFERED_MS): Promise<T> {
+	const late = sleep(ms, root).then((): never => {
+		throw invalid("args", "coordinator: which models there are isn't known yet: try again in a minute");
+	});
+	return Promise.race([asked, late]);
+}
+
+/** The first model new sessions in `place` are offered; `null` with none. */
 export async function modelOffered(place: WorkspaceId, root: Root): Promise<ModelChoice | null> {
 	const models = await root.get(SessionModels, { workspace: place, agents: "new" });
 	const listed = until(models.complete, (isComplete) => isComplete, root).then(() =>
 		withTicks(models, "worker")?.list({}, root),
 	);
-	return firstOffered((await Promise.race([listed, sleep(OFFERED_MS, root)])) ?? []);
+	return firstOffered((await inTime(listed, root)) ?? []);
+}
+
+/** That new sessions in `place` are offered `model`, as Roam checks it, but in time. */
+export function isOffered(place: WorkspaceId, model: ModelChoice): Requirement {
+	const asked = modelOfferedCheck(place, model);
+	return asked.kind === "check" ? { ...asked, check: (ctx) => inTime(asked.check(ctx), ctx) } : asked;
 }
 
 /** Session `session`'s agent, and the model and the place its main conversation works with, `null` for none. */
@@ -87,10 +102,7 @@ export async function modelFor(own: Own, root: Root): Promise<ModelChoice | null
 	const offered = async () =>
 		listOffers(await root.get(SessionModels, { workspace: own.place, agents: "new" }), model, root);
 	// It waits for every provider's list, and whatever else is started or told for this.
-	const is = await Promise.race([offered(), sleep(OFFERED_MS, root)]);
-	if (typeof is !== "boolean")
-		throw invalid("args", "coordinator: which models threads may use isn't known yet: try again in a minute");
-	return is ? model : null;
+	return (await inTime(offered(), root)) ? model : null;
 }
 
 /**

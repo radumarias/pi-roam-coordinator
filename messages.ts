@@ -22,6 +22,13 @@ export function runTime(at: EpochMs, zone: string, isElsewhere: boolean): string
 	}
 }
 
+/** A time to come by the reader's clocks, with its day where that isn't today. */
+function soonText(at: EpochMs): string {
+	const day = { weekday: "short", day: "numeric", month: "short" } as const;
+	const isToday = new Date(at).toDateString() === new Date().toDateString();
+	return formatTime(at, { ...(isToday ? {} : day), hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+
 /** What happened in a thread, after its name. */
 const HAPPENED: Readonly<Record<AlertEvent, string>> = {
 	asks: "asks you something",
@@ -130,6 +137,8 @@ export const messages = coordinatorPlugin.messages({
 		toolsHidden: "Disabled here: agents here and below make no coordinators.",
 		toolMake: "Make coordinators",
 		preparingFolder: "Getting its folder ready",
+		goesOnAt: (at: EpochMs) => `Goes on ${soonText(at)}`,
+		ownGoesOnAt: (at: EpochMs) => `The coordinator reached its model's usage limit. It goes on ${soonText(at)}.`,
 		branchFrom: (base: string) => `from ${base}`,
 		folderFailed: (why: string) => `Its folder could not be made: ${why}`,
 		queued: "Queued",
@@ -494,6 +503,9 @@ export const messages = coordinatorPlugin.messages({
 		toolsHidden: "Hier ausgeschaltet: Agenten hier und darunter legen keine Koordinatoren an.",
 		toolMake: "Koordinatoren anlegen",
 		preparingFolder: "Sein Ordner wird vorbereitet",
+		goesOnAt: (at: EpochMs) => `Geht weiter: ${soonText(at)}`,
+		ownGoesOnAt: (at: EpochMs) =>
+			`Der Koordinator hat das Nutzungslimit seines Modells erreicht. Er macht weiter: ${soonText(at)}.`,
 		branchFrom: (base: string) => `von ${base}`,
 		folderFailed: (why: string) => `Sein Ordner ließ sich nicht anlegen: ${why}`,
 		queued: "In der Schlange",

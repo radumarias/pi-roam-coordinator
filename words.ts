@@ -166,6 +166,28 @@ export function missedText({
 	);
 }
 
+/** How a session takes up again what it was stopped in. */
+export const GO_ON_FROM_THERE =
+	"See what is done already, then go on where you were, unless people told you otherwise since.";
+
+/** What a session hears that is tried again after a usage limit. */
+export const LIMIT_GO_ON = `Your last run ended at your model's usage limit, which may have reset by now. ${GO_ON_FROM_THERE}`;
+
+/** What is said of a run that ended at a usage limit and is tried again `at` then, `isKnown` when that resets. */
+export function limitedText({
+	at,
+	isKnown,
+	why,
+}: {
+	readonly at: EpochMs;
+	readonly isKnown: boolean;
+	readonly why: string;
+}): string {
+	const how = isKnown ? "when that resets" : "to see whether that has reset";
+	// The time by itself: the first line stands in the list, where it would be past after the next try.
+	return `It reached its model's usage limit.\n\nIt goes on by itself at ${timeText(at)}, ${how}: nothing is needed.\n\n${why}`;
+}
+
 /** Up to when a thread was seen that just began. */
 export const BEFORE_ALL: EpochMs = epochOf(1);
 

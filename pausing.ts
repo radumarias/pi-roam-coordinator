@@ -23,12 +23,13 @@ import { AtWork } from "./own.ts";
 import { PauseStore } from "./pause-store.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { QueueStore } from "./queue-store.ts";
-import { enqueue, giving, QUEUE_MAX, toHear } from "./room.ts";
+import { enqueue, enqueueFirst, giving, toHear, waitsWith } from "./room.ts";
 import { scoped } from "./scope.ts";
 import { isBusy, isHome, isPaused, type Own, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, calledOff } from "./threads.ts";
 import type { Turns } from "./turns.ts";
+import { GO_ON_FROM_THERE } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
@@ -37,9 +38,7 @@ type Root = Ctx<PiRoamPrincipal>;
 type Pausing = Omit<Acting, "caller">;
 
 /** What a thread that the pause stopped hears once work goes on. */
-const GO_ON =
-	"All work here was paused, which stopped you and your subagents, and goes on now. See what is done already, then go " +
-	"on where you were, unless people told you otherwise since.";
+const GO_ON = `All work here was paused, which stopped you and your subagents, and goes on now. ${GO_ON_FROM_THERE}`;
 
 /** How often a thread is looked at, and stopped if need be, until it is found quiet twice, and how long between. */
 const LOOKS_MAX = 40;
@@ -142,9 +141,7 @@ function stopAll(acting: Pausing, root: Root): Promise<void> {
 			for (const thread of atWork.toReversed()) {
 				// One paused before is to hear it already.
 				if (await isToGoOn(acting, thread, root)) continue;
-				const id = await enqueue(acting, thread, toHear(GO_ON), root);
-				await queue.first({ id, coordinator }, root);
-				waits.set(thread, id);
+				waits.set(thread, await enqueueFirst(acting, thread, GO_ON, root));
 			}
 			return { own, atWork };
 		});
@@ -177,13 +174,8 @@ function stopAll(acting: Pausing, root: Root): Promise<void> {
 }
 
 /** Whether a thread is still to hear that it goes on: not once people took that out, stopped or resolved it. */
-async function isToGoOn({ queue, coordinator }: Pausing, thread: SessionId, root: Root): Promise<boolean> {
-	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
-	// One that was sent, as before a restart, isn't told again.
-	const its = items.filter((one) => one.thread === thread && !one.sent);
-	const texts = await Promise.all(its.map(({ id }) => queue.text({ id }, root)));
-	return texts.some((text) => text.includes(GO_ON));
-}
+const isToGoOn = async (acting: Pausing, thread: SessionId, root: Root): Promise<boolean> =>
+	(await waitsWith(acting, thread, GO_ON, root)) !== undefined;
 
 /**
  * Stops all a thread does, its subagents too, until it is quiet, as the end of one may wake another, or work goes on.

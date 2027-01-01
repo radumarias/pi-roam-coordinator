@@ -78,6 +78,32 @@ export const enqueue = (
 	root: Root,
 ): Promise<string> => queue.add({ id: workId(readOnly), coordinator, thread, ...task }, root);
 
+/** Has `thread` hear `text` before all else that waits, once there is room; gives its id there. */
+export async function enqueueFirst(
+	known: Pick<Known, "queue" | "coordinator">,
+	thread: SessionId,
+	text: string,
+	root: Root,
+): Promise<string> {
+	const id = await enqueue(known, thread, toHear(text), root);
+	await known.queue.first({ id, coordinator: known.coordinator }, root);
+	return id;
+}
+
+/** What still waits for `thread` that has `text` in it: by itself, or with more. */
+export async function waitsWith(
+	{ queue, coordinator }: Pick<Known, "queue" | "coordinator">,
+	thread: SessionId,
+	text: string,
+	root: Root,
+): Promise<{ readonly id: string; readonly text: string } | undefined> {
+	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
+	// One that was sent, as before a restart, isn't told again, unless that failed.
+	const its = items.filter((item) => item.thread === thread && (!item.sent || item.why !== ""));
+	const all = await Promise.all(its.map(async ({ id }) => ({ id, text: await queue.text({ id }, root) })));
+	return all.find((one) => one.text.includes(text));
+}
+
 /** Has `task` wait for room behind what waits already, for a new thread (`""`) or with what waits for `thread`. */
 export async function wait(
 	known: Known,

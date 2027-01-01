@@ -35,6 +35,7 @@
 - **Messages to other projects**: the coordinator can write to another project's, once you have read the message and allow
   it: once, always, or not at all. Roam's own messages between agents no longer go from one project to another.
 - **Usage** in Context: what each thread spent, in tokens and money, and all of them together. Ask the coordinator, too.
+- A thread that reaches its model's **usage limit** goes on by itself once that resets, and so does the coordinator.
 
 ### Fixed
 

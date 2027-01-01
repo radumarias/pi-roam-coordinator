@@ -55,6 +55,7 @@ import {
 	FILES_MAX,
 	FIRST_LIMIT,
 	LETTERS_MAX,
+	LIMITED_MAX,
 	LINKS_MAX,
 	MEMORY_MAX,
 	NOTICES_MAX,
@@ -72,6 +73,8 @@ import { FollowStore, serveFollowStore, standsAt } from "./follow-store.ts";
 import { followsSet } from "./following.ts";
 import { LetterStore, serveLetterStore } from "./letter-store.ts";
 import { decideLetter, dropLink, isElsewhere, serveLetters, write } from "./letters.ts";
+import { LimitStore, serveLimitStore } from "./limit-store.ts";
+import { serveLimits } from "./limits.ts";
 import { forget, recall, remember } from "./memory.ts";
 import { MemoryStore, serveMemoryStore } from "./memory-store.ts";
 import { messages } from "./messages.ts";
@@ -125,6 +128,8 @@ export default defineFacet((host, self) => {
 	const pulls = new Bell();
 	/** Rung when a schedule may be due earlier. */
 	const due = new Bell();
+	/** Rung when a session may be to go on after its usage limit. */
+	const resets = new Bell();
 	serveStore(host);
 	serveCloner(host);
 	serveQueueStore(host);
@@ -141,6 +146,7 @@ export default defineFacet((host, self) => {
 	serveRepositoryStore(host);
 	serveLetterStore(host);
 	serveSpendStore(host);
+	serveLimitStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -154,6 +160,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(NoticeStore, {})).forget({ session }, ctx);
 		await (await ctx.get(AdviceStore, {})).forget({ session }, ctx);
 		await (await ctx.get(SpendStore, {})).forget({ session }, ctx);
+		await (await ctx.get(LimitStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -162,6 +169,7 @@ export default defineFacet((host, self) => {
 	servePauses(host, { turns, bell, next });
 	servePulls(host, { turns, bell, next, pulls });
 	serveSchedules(host, { turns, next, due });
+	serveLimits(host, { turns, next, resets });
 	serveNotices(host, turns);
 	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 
@@ -231,6 +239,7 @@ export default defineFacet((host, self) => {
 			const repositories = self.get(RepositoryStore, {});
 			const letters = self.get(LetterStore, {});
 			const spend = self.get(SpendStore, {});
+			const limits = self.get(LimitStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -261,6 +270,14 @@ export default defineFacet((host, self) => {
 				sessions ??= readSessions();
 				return sessions;
 			};
+			/** Of what is `kept` for sessions, that of those the caller sees. */
+			const seenRows = <R extends { readonly session: SessionId }>(
+				kept: ReturnType<typeof self.liveQuery<R, never>>,
+			) =>
+				self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
+					const visible = new Set(sessions.split(" "));
+					return own === null ? [] : rows.filter(({ session }) => visible.has(session));
+				});
 			/** Refuses a guest of one thread (see `theRow`). */
 			const mayRead = async (ctx: Ctx<PiRoamPrincipal>) => {
 				if ((await until(theRow(), () => true, ctx)) === null)
@@ -382,13 +399,7 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(queue.schedules.of, { coordinator }, { first: SCHEDULES_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
-				notices: () => {
-					const kept = self.liveQuery(notices.notices.of, { coordinator }, { first: NOTICES_MAX });
-					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
-						const visible = new Set(sessions.split(" "));
-						return own === null ? [] : rows.filter(({ session }) => visible.has(session));
-					});
-				},
+				notices: () => seenRows(self.liveQuery(notices.notices.of, { coordinator }, { first: NOTICES_MAX })),
 				alerts: () => {
 					const kept = self.liveQuery(notices.settings.one, { coordinator }, { first: 1 });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? null : shownAlerts(rows[0])));
@@ -435,6 +446,7 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(letters.letters.waiting, { coordinator }, { first: LETTERS_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
+				limits: () => seenRows(self.liveQuery(limits.limits.of, { coordinator }, { first: LIMITED_MAX })),
 				usage: () => {
 					const kept = self.liveQuery(spend.spend.of, { coordinator }, { first: SPENDERS_MAX });
 					const total = self.liveQuery(spend.totals.of, { coordinator }, { first: 1 });
@@ -523,6 +535,7 @@ export default defineFacet((host, self) => {
 						await ended(host(), known, caller.session, run);
 					} finally {
 						next.ring();
+						resets.ring();
 						// Also where the report couldn't be told, or the caller's worker stopped meanwhile.
 						const isAsked = await host().root((root) => askSoon(caller.session, root), BACKGROUND_CONTEXT);
 						if (isAsked) pulls.ring();
@@ -564,6 +577,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(RepositoryStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(LetterStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(SpendStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(LimitStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

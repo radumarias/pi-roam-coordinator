@@ -56,17 +56,17 @@ export async function notify(coordinator: CoordinatorId, news: News, root: Root)
 }
 
 /** What a run is to people beside its outcome: `isMissed`: something before it was; `isDone`: nothing waits for them after it. */
-type Seen = { readonly isMissed: boolean; readonly isDone: boolean };
+type Seen = { readonly isMissed: boolean; readonly isDone: boolean; readonly goesOn: boolean };
 
 /**
- * Has people be told of what a run of `session` came to: its questions that wait for them, a failure, or its answer where
- * that `isDone`. Never fails: what the coordinator hears of it goes on.
+ * Has people be told of what a run of `session` came to: its questions that wait for them, a failure unless it `goesOn` by
+ * itself, or its answer where that `isDone`. Never fails: what the coordinator hears of it goes on.
  */
 export async function notifyRun(
 	coordinator: CoordinatorId,
 	session: SessionId,
 	{ run, outcome, text, asks, news, before }: Run,
-	{ isMissed, isDone }: Seen,
+	{ isMissed, isDone, goesOn }: Seen,
 	root: Root,
 ): Promise<void> {
 	try {
@@ -77,7 +77,7 @@ export async function notifyRun(
 		const told = (event: AlertEvent, text: string) =>
 			notify(coordinator, { event, session, key: `${session}:${run}`, text, requests }, root);
 		if (open.length > 0) await told("asks", open.map((one) => one.text).join("\n"));
-		else if (outcome === "failed" && news) await told("fails", text);
+		else if (outcome === "failed" && news && !goesOn) await told("fails", text);
 		else if (outcome === "answered" && news && isDone) await told("done", text);
 	} catch (error) {
 		reportError("coordinator: telling people of a run", error, root);

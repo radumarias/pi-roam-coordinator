@@ -21,6 +21,7 @@ import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v
 import { AdviceStore } from "./advice-store.ts";
 import type { CoordinatorId } from "./contract.ts";
 import { FollowStore } from "./follow-store.ts";
+import { LimitStore } from "./limit-store.ts";
 import { PauseStore } from "./pause-store.ts";
 import { PullStore } from "./pull-store.ts";
 import { ReadOnlyStore } from "./read-only-store.ts";
@@ -179,6 +180,21 @@ export async function exploredBy(sessions: readonly SessionId[], root: Ctx<PiRoa
 	return bySession(sessions, (some) => explorers.ofSessions.page({ sessions: some }, ROWS, root));
 }
 
+/** Those of `sessions` that go on by themselves after a usage limit, by session. */
+export async function limitsOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
+	const { rows } = await root.get(LimitStore, {});
+	return bySession(sessions, (some) => rows.ofSessions.page({ sessions: some }, ROWS, root));
+}
+
+/** The Coordinator of workspace `place`; `undefined` where it has none. */
+export async function coordinatorAt(
+	{ store }: Pick<Known, "store">,
+	place: WorkspaceId | null,
+	root: Ctx<PiRoamPrincipal>,
+) {
+	return (await store.coordinators.all.page({}, 1_000, root)).items.find((one) => one.place === place);
+}
+
 /** Those of threads `sessions` that only read for `coordinator`, by thread. */
 export async function readOnlyOf(
 	coordinator: CoordinatorId,
@@ -225,15 +241,16 @@ export type Standing = Awaited<ReturnType<typeof standing>>;
  * subagent's too, work just given, or work that waits for its folder. A Private session is no thread; one counts only if
  * the coordinator started it: it knows of that one, and
  * making threads Private mustn't lift the limit. Of any other it would only learn, by being refused, that it is there.
- * And whether all work is paused.
+ * And when those that wait for a usage limit go on (`NO_TIME`: they were told to), and whether all work is paused.
  */
 export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal>) {
 	const live = await sessionsAt(own, root);
 	const sessions = live.map(({ session }) => session);
 	const { coordinator } = known;
-	const [rows, folders, paused] = await Promise.all([
+	const [rows, folders, limited, paused] = await Promise.all([
 		rowsOf(known, sessions, root),
 		foldersOf(sessions, root),
+		limitsOf(sessions, root),
 		isPaused(coordinator, root),
 	]);
 	const since = epochNow() - GIVEN_MS;
@@ -248,5 +265,6 @@ export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal
 		isBusy(one) || (!isResolved(one) && (rows.get(one.session)?.givenAt ?? NO_TIME) > since) || waits(one);
 	const counts = (one: Live) => !one.private || rows.get(one.session)?.started === true;
 	const working = new Set(live.filter((one) => counts(one) && works(one)).map(({ session }) => session));
-	return { threads: live.filter((one) => !one.private), rows, folders, working, isPaused: paused };
+	const goesOn = new Map([...limited].map(([session, { at }]) => [session, at]));
+	return { threads: live.filter((one) => !one.private), rows, folders, working, goesOn, isPaused: paused };
 }

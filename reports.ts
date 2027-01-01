@@ -27,7 +27,9 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
+import { limited, limitsMoved, limitUnknown } from "./limits.ts";
 import { madeIn } from "./made.ts";
+import { authorNamed } from "./maker.ts";
 import { notifyMissed, notifyRun } from "./notify.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
@@ -112,12 +114,10 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 	await keepOwnSession(known, root);
 	const own = await ownOf(known, root);
 	const live = await sessionsAt(own, root);
-	const rows = await rowsOf(
-		known,
-		live.map(({ session }) => session),
-		root,
-	);
+	const sessions = live.map(({ session }) => session);
+	const rows = await rowsOf(known, sessions, root);
 	const { store, coordinator } = known;
+	await limitsMoved(coordinator, sessions, root);
 	for (const one of live) {
 		const row = rows.get(one.session);
 		// Never heard of: its first run makes it known. (`look` lists it.)
@@ -126,7 +126,7 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 		if (isBusy(one)) await refreshed(one, looks, root);
 		else if (unseen(one.touchedAt, row.touchedAt, looks)) await missed(known, one, looks, root);
 	}
-	await markAbsent(known, own, new Set(live.map(({ session }) => session)), root);
+	await markAbsent(known, own, new Set(sessions), root);
 	await deliver(known, root);
 }
 
@@ -183,6 +183,7 @@ async function missed(
 		const line = explored ? EXPLORED : await newestLine(session, root);
 		await notifyMissed(coordinator, session, touchedAt, root);
 		await store.record({ ...seen, line, resolved: false, said: "", reports: [report] }, root);
+		await limitUnknown(session, root);
 		// It may have opened a pull request.
 		await askSoon(session, root);
 	});
@@ -256,14 +257,16 @@ async function markAbsent(
  * It takes no context of its caller's: a worker with nothing left to do stops by itself, which may be while the
  * coordinator's is still starting, and must not take this with it.
  */
-export function ended(host: Root, known: Known, session: SessionId, ran: Run): Promise<null> {
+export function ended(host: Root, known: Known, session: SessionId, ended: Run): Promise<null> {
 	return host.root(async (root) => {
 		// Of an answer in a thread that was asked for a setup only that there is one.
 		const explored = (await exploredBy([session], root)).size > 0;
-		const run = explored && ran.outcome === "answered" ? { ...ran, text: EXPLORED, quiet: true } : ran;
 		const own = await ownOf(known, root);
 		if ((await placed(session, root))?.parent !== own.place) return null;
 		await touched(own.place, root);
+		const isTheirs = ended.outcome === "failed" && (await isLeftToPeople(known, session, ended, root));
+		const { ran, goesOn } = await limited(known, own, session, { run: ended, isTheirs }, root);
+		const run = explored && ran.outcome === "answered" ? { ...ran, text: EXPLORED, quiet: true } : ran;
 		// Its own run's end has what waited for that go.
 		if (session !== own.session) {
 			const { store, coordinator, turns } = known;
@@ -280,17 +283,28 @@ export function ended(host: Root, known: Known, session: SessionId, ran: Run): P
 				const isMissed = news.reports.some(({ outcome }) => outcome === "missed");
 				// What was proposed waits for people, though not for the coordinator.
 				const isDone = (!isQuiet || explored) && !news.asking;
-				await notifyRun(coordinator, session, run, { isMissed, isDone }, root);
+				await notifyRun(coordinator, session, run, { isMissed, isDone, goesOn }, root);
 				await store.record({ coordinator, session, ...news, ...(done ? { resolved: true } : {}) }, root);
 				if (isRun) await queue.endRun({ thread: session }, root);
 			});
-		} else await notifyRun(known.coordinator, session, run, { isMissed: false, isDone: false }, root);
+		} else await notifyRun(known.coordinator, session, run, { isMissed: false, isDone: false, goesOn }, root);
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
 		const goes = async (own: Ctx<PiRoamPrincipal>) =>
 			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own, session);
 		void scoped(host, goes, "delivering reports", BACKGROUND_CONTEXT);
 		return null;
 	}, BACKGROUND_CONTEXT);
+}
+
+/** Whether a thread waits for people's answer after `run`, or they are done with it. */
+async function isLeftToPeople(
+	{ store, coordinator }: Known,
+	session: SessionId,
+	{ asks }: Run,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<boolean> {
+	const row = await wholeOf(store, { coordinator, session }, root);
+	return row?.resolved === true || (await openOf([...(row?.questions ?? []), ...asks], root)).length > 0;
 }
 
 /**
@@ -425,14 +439,6 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>, ran?: Se
 			after = page.next;
 		} while (after !== undefined);
 	});
-}
-
-/**
- * The plugin as who speaks, under the name its card shows: a report's thread, else the coordinator. Roam keeps a
- * plugin's messages through a Stop, unlike another session's, which it drops on the way.
- */
-export function authorNamed(name: string) {
-	return { kind: "plugin", plugin: coordinatorPlugin.name, name } as const;
 }
 
 /**

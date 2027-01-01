@@ -32,6 +32,7 @@ import {
 	coordinatorAnswering,
 	eventually,
 	foldersOf,
+	limitedUntil,
 	limitTo,
 	modelAnswering,
 	moving,
@@ -610,6 +611,19 @@ describe("a thread's pull request", () => {
 		await writeFile(join(world.t.home, "on"), "");
 		await saidIn(world, thread, (text) => text.includes("More."), "its answer");
 		await eventually(async () => (await note())?.resolved === true, "resolved");
+	});
+
+	it("merged, leaves its thread open while that waits for its usage limit", async () => {
+		const one = await oneThread([WRITE], ["Opened.", "More."]);
+		const { tea, thread, folder } = one;
+		await seen(one, pullNode("open"), "open");
+		await limitedUntil(world, tea, thread, epochOf(Date.now() + 3_600_000));
+		ghAnswers({ [folder.branch]: [pullNode("merged")] });
+		await dueNow(folder.branch);
+		await stateOf(tea, "merged");
+		await new Promise((done) => setTimeout(done, 1_000));
+		const [note] = await notesOf(world, world.owner, tea, () => true, "the notes");
+		assert.equal(note!.resolved, false);
 	});
 
 	it("goes with its thread to another coordinated workspace", async () => {

@@ -601,6 +601,11 @@ a.goal:hover {
 	padding-block-end: 0;
 }
 
+.goesOn {
+	margin: 0;
+	padding-inline: var(--semantic-dimension-space-padding-small);
+}
+
 .advised {
 	margin: 0;
 	overflow-wrap: anywhere;

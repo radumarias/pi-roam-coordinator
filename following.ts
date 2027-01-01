@@ -27,6 +27,7 @@ import {
 	placeOf,
 	type Remark,
 } from "./github-details.ts";
+import { LimitStore } from "./limit-store.ts";
 import { notify } from "./notify.ts";
 import { newsId, QueueStore } from "./queue-store.ts";
 import { giving, type Queueing, toHear } from "./room.ts";
@@ -75,7 +76,8 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 	const queue = await root.get(QueueStore, {});
 	const known: Known & Queueing = { store: await root.get(CoordinatorStore, {}), queue, coordinator, turns, next };
 	const rests = async () => !(await standing(known, await ownOf(known, root), root)).working.has(session);
-	// Its run's end has this asked.
+	// Its run's end has this asked, also of one that goes on after a usage limit.
+	if ((await (await root.get(LimitStore, {})).of({ session }, root)) !== null) return;
 	if (!(await settles(rests, root))) return;
 	const at = await reached(keep(), open.place, open.machine, root);
 	if (at === undefined) return;

@@ -396,7 +396,7 @@ async function keptOf(
 	return one === undefined ? [] : [{ ...asked, of: one, next, isMerged }];
 }
 
-/** Has people be told that a pull request is ready for review, once per commit and not while its thread is at work. */
+/** Has people be told that a pull request is ready for review, once per commit and not while its thread is at work or goes on by itself. */
 async function tellReady(known: Known, pull: Found, { row, thread }: Asked, root: Root): Promise<void> {
 	const { url, number, title, state, commit } = pull;
 	const { coordinator } = known;
@@ -406,8 +406,8 @@ async function tellReady(known: Known, pull: Found, { row, thread }: Asked, root
 	const seen = { at: epochNow(), changedAt: epochOf(Date.parse(pull.updatedAt)) };
 	if (!(await notices.ready({ coordinator, session, url, commit, ...seen }, root))) return;
 	// As it is now: GitHub may have taken a while.
-	const { working, rows } = await standing(known, await ownOf(known, root), root);
-	if (working.has(session) || rows.get(session)?.resolved === true) return;
+	const { working, goesOn, rows } = await standing(known, await ownOf(known, root), root);
+	if (working.has(session) || goesOn.has(session) || rows.get(session)?.resolved === true) return;
 	const news = { event: "review", session, key: `${url}:${commit}`, text: `#${number} ${title}`, url } as const;
 	if (await notify(coordinator, news, root)) await notices.toldReady({ coordinator, url, commit }, root);
 }
@@ -476,7 +476,9 @@ async function landed(seeing: Seeing, known: Asking, { row, of, next, goesOn }: 
 		// Also with work that waits for its folder or for room, or was just sent; news of what is over is none.
 		const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
 		if (items.some((item) => item.thread === session && !isNews(item.id))) return true;
-		const { working, rows, threads } = await standing(known, own, root);
+		const { working, rows, threads, goesOn: goOn } = await standing(known, own, root);
+		// Or that goes on after a usage limit: that run's end asks again.
+		if (goOn.has(session)) return true;
 		const thread = rows.get(session);
 		const touchedAt = threads.find((one) => one.session === session)?.touchedAt ?? NO_TIME;
 		// Its last run is still to be heard of, which would open it again.

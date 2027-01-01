@@ -217,11 +217,11 @@ async function runAll(known: Known, due: readonly { readonly id: string }[], roo
 	return any;
 }
 
-/** How the thread of a schedule's last run is: one that asks people something, or that hasn't heard its work yet, its folder made or not, is at it. */
-function lastRun(thread: SessionId, { threads, rows, folders, working }: Standing): LastRun {
+/** How the thread of a schedule's last run is: one that asks people something, that goes on after a usage limit, or that hasn't heard its work yet, its folder made or not, is at it. */
+function lastRun(thread: SessionId, { threads, rows, folders, working, goesOn }: Standing): LastRun {
 	if (working.has(thread)) return "works";
 	if (!threads.some(({ session }) => session === thread)) return "away";
 	const [row, folder] = [rows.get(thread), firstOf(folders.get(thread))];
-	const waits = row?.asking === true || folder?.due === true;
+	const waits = row?.asking === true || folder?.due === true || goesOn.has(thread);
 	return waits && row?.resolved !== true ? "works" : "rests";
 }

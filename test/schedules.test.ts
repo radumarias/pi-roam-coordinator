@@ -14,6 +14,7 @@ import {
 	coordinatingAs,
 	coordinatorAnswering,
 	eventually,
+	limitedUntil,
 	modelAnswering,
 	moving,
 	notesOf,
@@ -120,6 +121,19 @@ describe("a schedule", () => {
 		await isDue(tea, id);
 		await eventually(async () => (await threadsOf(tea)).length === 2, "another thread");
 		await saidIn(world, tea.session, (text) => text.split("Heard.").length === 3, "its report, too");
+	});
+
+	it("begins no thread beside one that goes on after its usage limit", async () => {
+		const model = await modelAnswering(world, ["Began.", "Fresh."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const { id } = await set(tea, { title: "Leaves", brief: "Look", model, when: DAILY });
+		await isDue(tea, id);
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "its report");
+		const { thread } = (await threadsOf(tea))[0]!;
+		await limitedUntil(world, tea, thread, epochOf(Date.now() + 3_600_000));
+		await isDue(tea, id);
+		assert.deepEqual(await queueOf(world, world.owner, tea, () => true, "it"), []);
+		assert.equal((await threadsOf(tea)).length, 1);
 	});
 
 	it("begins no thread beside one that asks people something", async () => {

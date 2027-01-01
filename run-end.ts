@@ -41,7 +41,8 @@ export async function runEnded(
 	const asks = [...read.asks, ...unrecorded(entries, read.asks, asked)];
 	const before = await lastSaidBefore(first, back);
 	const quiet = text !== "" && saidNothingNeeded(entries);
-	return { ...read, asks, ...outcomeOf(end, text), run: last, endedAt, before, quiet };
+	const calls = entries.flatMap(callsIn).length;
+	return { ...read, asks, ...outcomeOf(end, text), run: last, endedAt, before, quiet, calls };
 }
 
 /** The tool that says that nothing is needed of the coordinator. */

@@ -39,6 +39,7 @@ import {
 } from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
 import { LetterStore } from "./letter-store.ts";
+import { LimitStore } from "./limit-store.ts";
 import { MAKER } from "./maker.ts";
 import { messages } from "./messages.ts";
 import { ThreadMessages } from "./own.ts";
@@ -391,13 +392,21 @@ async function unqueue(
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<boolean> {
 	const { queue, coordinator } = acting;
-	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
-	const theirs = items.filter((item) => item.thread === thread);
-	if (theirs.length === 0) return false;
+	const limits = await root.get(LimitStore, {});
+	const waits = async () => {
+		const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
+		return items.filter((item) => item.thread === thread);
+	};
+	// Nothing to be in turn for.
+	if ((await waits()).length === 0 && (await limits.of({ session: thread }, root)) === null) return false;
 	return giving(acting, async () => {
+		// Nor does it go on by itself after a usage limit.
+		const isOff = await limits.forget({ session: thread }, root);
+		const theirs = await waits();
+		if (theirs.length === 0) return isOff;
 		const isOut = await queue.forget({ thread, coordinator }, root);
 		if (forGood) for (const item of theirs) await left(item, root);
-		return isOut;
+		return isOut || isOff;
 	});
 }
 
@@ -520,6 +529,8 @@ export function look(
 			]);
 			const looks = threads.map(({ session, name, summary, touchedAt }): ThreadLook => {
 				const row = rows.get(session);
+				// Told already, it is in the queue.
+				const goesOnAt = found.goesOn.get(session) ?? NO_TIME;
 				const all = folders.get(session) ?? [];
 				const folder = firstOf(all);
 				const cost = spent?.by.get(session);
@@ -533,6 +544,7 @@ export function look(
 					state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
 					line: row?.line ?? "",
 					...(folder === undefined ? {} : { branch: folder.on }),
+					...(goesOnAt === NO_TIME ? {} : { goesOnAt }),
 					...(readOnly.has(session) ? { readOnly: true } : {}),
 					...(all.length > 1 ? { repositories: all.map(({ called }) => called || OWN_REPOSITORY) } : {}),
 					...(its === undefined ? {} : { pulls: its }),

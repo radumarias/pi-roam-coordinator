@@ -3,7 +3,7 @@
 // and when it was last active. What a thread asks the reader shows under its row, answered there without opening it.
 
 import { Collapsible, EmptyState, IconButton } from "@earendil-works/elanor-react";
-import type { RequestView, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { NO_TIME, type RequestView, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	type Access,
 	ExpandLessIcon,
@@ -21,7 +21,7 @@ import { reasonOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { Fragment, useEffect, useRef } from "react";
 import { AdviceList } from "./advice-list.tsx";
 import styles from "./app.module.css";
-import type { Advice, CoordinatorKind, Letter, QueuedWork, Suggestion, ThreadFolder } from "./contract.ts";
+import type { Advice, CoordinatorKind, Letter, Limited, QueuedWork, Suggestion, ThreadFolder } from "./contract.ts";
 import { KeptFolders } from "./folders.tsx";
 import { GROUPS, type Group, type Thread } from "./groups.ts";
 import { HoldState } from "./hold-state.tsx";
@@ -45,6 +45,8 @@ export function Overview({
 	suggested,
 	advice,
 	letters,
+	limits,
+	own,
 	workspace,
 	resolve,
 	configure,
@@ -60,6 +62,9 @@ export function Overview({
 	readonly advice: readonly Advice[];
 	/** What it would write to other projects: shown above all, too. */
 	readonly letters: readonly Letter[];
+	/** What waits for a usage limit: that the coordinator's own session, `own`, does shows above all. */
+	readonly limits: readonly Limited[];
+	readonly own: SessionId | null;
 	readonly workspace: WorkspaceId;
 	/** What a reader who may resolve does it with. */
 	readonly resolve: Resolve | undefined;
@@ -69,9 +74,15 @@ export function Overview({
 	const { t } = useMessages(messages);
 	if (threads.kind !== "ready") return <HoldState hold={threads} />;
 	const nothing = threads.count + queue.length + suggested.length + advice.length + letters.length === 0;
+	const goesOnAt = limits.find(({ session }) => session === own)?.at ?? NO_TIME;
 	const isEmpty = nothing && !folders.some(({ state }) => state === "kept");
 	return (
 		<div className={styles.groups} data-coordinator-overview="">
+			{goesOnAt === NO_TIME ? null : (
+				<p className={styles.goesOn} data-coordinator-own-goes-on="">
+					{t("ownGoesOnAt", goesOnAt)}
+				</p>
+			)}
 			{/* Also without any: the sheet of one just settled is still open. */}
 			<LetterList configure={configure} letters={letters} workspace={workspace} />
 			<AdviceList advice={advice} configure={configure} />
@@ -180,6 +191,7 @@ function Row({
 	const stopped = thread.status.summary?.run === "stopped";
 	// A question someone else is to answer: the reader's own stands under the row.
 	const waits = thread.asking && thread.requests.length === 0;
+	const { goesOnAt = NO_TIME } = thread;
 	const state = thread.preparing ? "preparing" : waits ? "waitsForAnswer" : stopped ? "stopped" : undefined;
 	return (
 		<div className={styles.thread} data-coordinator-thread-row={thread.session}>
@@ -206,13 +218,14 @@ function Row({
 							</span>
 						) : null}
 					</span>
-					{state !== undefined || thread.readOnly || thread.line !== "" ? (
+					{state !== undefined || goesOnAt !== NO_TIME || thread.readOnly || thread.line !== "" ? (
 						<span className={styles.line}>
 							{state === undefined ? null : (
 								<span data-coordinator-state={state}>
 									{t(state === "preparing" ? "preparingFolder" : state)}
 								</span>
 							)}
+							{goesOnAt === NO_TIME ? null : <span data-coordinator-goes-on="">{t("goesOnAt", goesOnAt)}</span>}
 							{thread.readOnly ? <span data-coordinator-only-reads="">{t("onlyReads")}</span> : null}
 							{thread.line === "" ? null : <span>{thread.line}</span>}
 						</span>

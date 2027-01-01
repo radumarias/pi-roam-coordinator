@@ -46,9 +46,11 @@ export function explore(acting: Acting, opened: WorkspaceId, ctx: Root): Promise
 				const waits = await waiting(acting, found, root);
 				const sessions = found.threads.map(({ session }) => session);
 				const asked = await exploredBy(sessions, root);
-				// Paused, its word to go on waits.
+				// Paused, its word to go on waits; and after a usage limit it goes on by itself.
 				const isAtIt = (session: SessionId) =>
-					found.working.has(session) || waits.some(({ thread }) => thread === session);
+					found.working.has(session) ||
+					found.goesOn.has(session) ||
+					waits.some(({ thread }) => thread === session);
 				if (
 					waits.some(({ id, thread }) => thread === "" && explores(id)) ||
 					sessions.some((session) => asked.has(session) && isAtIt(session))

@@ -22,16 +22,17 @@ import type { Bell } from "./bell.ts";
 import type { CoordinatorId } from "./contract.ts";
 import { heard } from "./follow-store.ts";
 import { isNewsStill } from "./following.ts";
+import { LimitStore } from "./limit-store.ts";
+import { authorNamed } from "./maker.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { explores, isNews, onlyReads, QueueStore, type StoredQueued } from "./queue-store.ts";
-import { authorNamed } from "./reports.ts";
 import { giving, hasRoom, nextOf, QUEUE_MAX, waiting } from "./room.ts";
 import { Beside, scoped } from "./scope.ts";
 import { isHome, type Own, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, give, handOver, inWorkspace, make } from "./threads.ts";
 import type { Turns } from "./turns.ts";
-import { type Held, heldText } from "./words.ts";
+import { type Held, heldText, LIMIT_GO_ON } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
 import { repositoriesFor } from "./worktrees.ts";
 
@@ -216,6 +217,9 @@ async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root)
 	if (title === "") {
 		await queue.sending({ id }, root);
 		const text = await queue.text({ id }, root);
+		// With more to it than to go on after a usage limit it is no try but work, which is heard of.
+		if (text !== LIMIT_GO_ON && text.includes(LIMIT_GO_ON))
+			await (await root.get(LimitStore, {})).forget({ session: thread as SessionId }, root);
 		return give(acting, own, thread as SessionId, text, requestId, false, root);
 	}
 	const made =
@@ -265,11 +269,15 @@ export function arrange(
 	const { queue, coordinator, next } = acting;
 	const act = async (_own: Own, root: Root) => {
 		const item = { id, coordinator };
-		const { items } = isNews(id) ? await queue.items.of.page({ coordinator }, QUEUE_MAX, root) : { items: [] };
+		const text = to === "out" ? await queue.text({ id }, root) : "";
+		const { items } = to === "out" ? await queue.items.of.page({ coordinator }, QUEUE_MAX, root) : { items: [] };
 		const isThere = await (to === "first" ? queue.first(item, root) : queue.remove(item, root));
 		if (!isThere) throw invalid("args", `coordinator: nothing with the id ${id} waits: it started, or was taken out`);
-		const news = to === "out" ? items.find((one) => one.id === id) : undefined;
-		if (news !== undefined) await heard(news, root);
+		const taken = items.find((one) => one.id === id);
+		if (taken !== undefined && isNews(id)) await heard(taken, root);
+		// Nor does it go on after its usage limit, which was to be said there.
+		if (taken !== undefined && text.includes(LIMIT_GO_ON))
+			await (await root.get(LimitStore, {})).forget({ session: taken.thread as SessionId }, root);
 		next.ring();
 		return null;
 	};

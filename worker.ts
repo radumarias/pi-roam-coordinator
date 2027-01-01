@@ -37,11 +37,12 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
+import { serveOwnChat } from "./own-chat.ts";
 import { heldBack } from "./own-work.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
-import { coordinatorTools, noteTool } from "./tools.ts";
+import { coordinatorTools, noteTool, quietTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
 import { isMadeFor, needsFolder } from "./work.ts";
 
@@ -65,6 +66,7 @@ export default defineFacet((host, self) => {
 	/** The calls that asked a person something, by their ids: the history cuts long ones, and may have them late. */
 	const questions = new Map<string, AskCall>();
 	serveThreadMessages(host, (call) => questions.get(call)?.args);
+	serveOwnChat(host);
 	const asked = hook(ToolTask, {
 		beforeTool: (call) => {
 			if (call.name !== ASK) return undefined;
@@ -149,8 +151,9 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 		case "thread":
 			return {
 				again,
-				description: "The workspace's coordinator: note in one line where your work stands.",
-				tools: [noteTool(held.thing)],
+				description:
+					"The workspace's coordinator: note in one line where your work stands, or say that a report needs nothing of it.",
+				tools: [noteTool(held.thing), quietTool()],
 				prompt: [sectionOf(held, objects)],
 				hooks: [...before, ending],
 			};

@@ -58,6 +58,10 @@ threads.
 - **Reports:** when a thread's run ends, the coordinator reads its answer and checks it against what was asked. The chat
   shows a line with links to the thread and to what it made. A thread that only answered you in itself reports nothing,
   but the next report says what people wrote and answered there.
+  A thread may say that its report needs nothing (all is done as asked, nothing is open). The chat shows it, marked
+  **Needs nothing**, and the coordinator reads it with whatever it does next instead of answering it alone: that would
+  cost a turn of its model. Such a report leaves no unread mark on the chat, only on its
+  thread. A failure, or what people said in the thread, always wakes the coordinator.
   A report comes once per run and waits while it can't be told: the coordinator's session is archived or elsewhere, or
   the thread is Private.
 - **The limit:** how many threads work at once (4 at first) is kept by the server. Every working thread counts, one with

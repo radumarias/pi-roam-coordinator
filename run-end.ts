@@ -4,8 +4,9 @@
 
 import { type Context, type EpochMs, epochNow, NO_TIME } from "@earendil-works/pi-roam/v1";
 import type { EntryId, EntryRecord, GenerationHooks } from "@earendil-works/pi-roam/v1/worker";
-import { questionOf, readRun, type Source, saidAt } from "./history.ts";
+import { isInput, questionOf, readRun, type Source, saidAt } from "./history.ts";
 import type { Question, Run } from "./run.ts";
+import { toolName } from "./tool-names.ts";
 
 type OnRunEnd = GenerationHooks["onRunEnd"];
 type End = Parameters<OnRunEnd>[0];
@@ -39,7 +40,37 @@ export async function runEnded(
 	const { text, ...read } = await readRun(entries, { back, whole: (call) => asked.get(call)?.args });
 	const asks = [...read.asks, ...unrecorded(entries, read.asks, asked)];
 	const before = await lastSaidBefore(first, back);
-	return { ...read, asks, ...outcomeOf(end, text), run: last, endedAt, before };
+	const quiet = text !== "" && saidNothingNeeded(entries);
+	return { ...read, asks, ...outcomeOf(end, text), run: last, endedAt, before, quiet };
+}
+
+/** The tool that says that nothing is needed of the coordinator. */
+const QUIET = toolName("quiet");
+
+/**
+ * Whether the last thing the run of `entries` called was `quiet`, by itself: beside another call its thread didn't know
+ * yet what comes of that. Not where the call failed, the thread was told more since or its last words were cut off.
+ */
+function saidNothingNeeded(entries: readonly EntryRecord[]): boolean {
+	const at = entries.findLastIndex((entry) => callsIn(entry).length > 0);
+	if (at < 0) return false;
+	const [call, ...others] = callsIn(entries[at]!);
+	if (others.length > 0) return false;
+	const since = entries.slice(at);
+	const result = since.map(({ model }) => model?.[0]).find((message) => message?.role === "toolResult");
+	if (result === undefined || result.isError) return false;
+	const names = call!.name === QUIET ? [QUIET] : callsOf(result.details);
+	if (names.length !== 1 || names[0] !== QUIET) return false;
+	return !since.some((entry) => {
+		const message = entry.model?.[0];
+		return isInput(entry) || (message?.role === "assistant" && message.stopReason === "length");
+	});
+}
+
+/** The names of what a script called, from its result's `details`: also what was refused before it began. */
+function callsOf(details: unknown): readonly unknown[] {
+	const calls = (details as { readonly calls?: { readonly name: unknown }[] } | undefined)?.calls;
+	return Array.isArray(calls) ? calls.map(({ name }) => name) : [];
 }
 
 /** How it ended, with its answer or what failed. */
@@ -55,7 +86,7 @@ function unrecorded(
 	recorded: readonly Question[],
 	asked: ReadonlyMap<string, AskCall>,
 ): Question[] {
-	const calls = new Set(entries.flatMap(callsIn));
+	const calls = new Set(entries.flatMap(callsIn).map(({ id }) => id));
 	return [...asked].flatMap(([call, { args, request }]): Question[] => {
 		// A script's calls are named after its own.
 		if (request === undefined || !calls.has(call.split("/")[0]!)) return [];
@@ -64,10 +95,10 @@ function unrecorded(
 }
 
 /** The calls the agent made in `entry`. */
-function callsIn({ model }: EntryRecord): readonly string[] {
+function callsIn({ model }: EntryRecord) {
 	const message = model?.[0];
 	if (message?.role !== "assistant") return [];
-	return message.content.flatMap((part) => (part.type === "toolCall" ? [part.id] : []));
+	return message.content.flatMap((part) => (part.type === "toolCall" ? [part] : []));
 }
 
 async function entriesOf(first: EntryId, last: EntryId, api: Api, context: Context): Promise<EntryRecord[]> {

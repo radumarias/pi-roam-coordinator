@@ -1,7 +1,8 @@
 // What a thread's worker answers the server (`ThreadMessages`): what was said in the thread, read off the session's own
-// history when the coordinator asks to read it.
+// history when the coordinator asks to read it. And what the coordinator's own worker takes from the server (`OwnChat`).
 
-import { method, obj, Session, SessionId } from "@earendil-works/pi-roam/v1";
+import { method, obj, oneOf, Session, SessionId, str, unknown } from "@earendil-works/pi-roam/v1";
+import { InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { EntryText, MessagesFrom, TextFrom, ThreadWords } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 
@@ -16,5 +17,29 @@ export const ThreadMessages = coordinatorPlugin.remote("thread-messages", {
 		since: method(obj(MessagesFrom), ThreadWords),
 		/** One message whole. */
 		text: method(obj(TextFrom), EntryText),
+	},
+});
+
+/** The coordinator's own chat, served on its session's worker for the server alone. */
+export const OwnChat = coordinatorPlugin.remote("own-chat", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	methods: {
+		/**
+		 * Places an input there like `SessionControl.send`, but starts no run: the agent reads it with its next turn, of the
+		 * run under way too. Nothing is placed while an earlier input of the same thread waits for that run's end
+		 * (`waits`), or the chat was stopped with one still there, which would start (`stopped`).
+		 */
+		place: method(
+			obj({
+				text: str(),
+				author: InputAuthor,
+				entry: obj({ kind: str(), data: unknown() }),
+				requestId: str(),
+			}),
+			oneOf("placed", "waits", "stopped"),
+		),
 	},
 });

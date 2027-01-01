@@ -28,8 +28,10 @@ import { RequestOutcomeOf, ServerRuntime } from "@earendil-works/pi-roam/v1/serv
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
+import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { QuietStore } from "./quiet-store.ts";
 import type { Question, Run, Said } from "./run.ts";
 import { scoped } from "./scope.ts";
 import { isBusy, isHome, type Known, type Live, type Own, ownOf, placed, rowsOf, sessionsAt } from "./standing.ts";
@@ -44,6 +46,9 @@ type Root = Pick<Host<PiRoamPrincipal>, "root">;
 /** How often the sweep looks. */
 const SWEEP_MS = 60_000;
 
+/** `Looks.arrivesMs` of its sweeps. */
+const ARRIVES_MS = 30_000;
+
 /** Sweeps at the plugin's start and once a minute from then on. */
 export function serveReports(host: FacetHost<PiRoamPrincipal>, turns: Turns): void {
 	contribute(host, coordinatorPlugin.id("reports"), (self) => {
@@ -51,6 +56,7 @@ export function serveReports(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 		const looks: Looks = {
 			workers: async () => (await runtime.value.runner(BACKGROUND_CONTEXT))?.state() ?? {},
 			started: new Map(),
+			arrivesMs: ARRIVES_MS,
 		};
 		self.onLive(async (ctx) => {
 			for (;;) {
@@ -102,7 +108,7 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 		if (row === undefined) continue;
 		if (!row.here) await store.setThread({ coordinator, session: one.session, here: true }, root);
 		if (isBusy(one)) await refreshed(one, looks, root);
-		else if (unseen(one.touchedAt, row.touchedAt)) await missed(known, one, root);
+		else if (unseen(one.touchedAt, row.touchedAt, looks)) await missed(known, one, looks, root);
 	}
 	await markAbsent(known, own, new Set(live.map(({ session }) => session)), root);
 	await deliver(known, root);
@@ -113,6 +119,8 @@ export type Looks = {
 	readonly workers: () => Promise<Readonly<Record<SessionId, unknown>>>;
 	/** Each with when it last said something: started once for that, not at every sweep. */
 	readonly started: Map<SessionId, EpochMs>;
+	/** How long a run's end may take to get here before it counts as missed. */
+	readonly arrivesMs: number;
 };
 
 /**
@@ -130,23 +138,25 @@ async function refreshed({ session, touchedAt }: Live, looks: Looks, root: Ctx<P
 	}
 }
 
-/** How long a run's end may take to get here before the sweep counts it as missed. */
-const ARRIVES_MS = 30_000;
-
 /** How far back a thread of before is worth a word. */
 const LONG_PAST_MS = 7 * 24 * 3_600_000;
 
 /** Whether something was said at `touchedAt` that wasn't seen, when all was up to `seen`. */
-function unseen(touchedAt: EpochMs, seen: EpochMs): boolean {
-	return touchedAt > seen && touchedAt < epochNow() - ARRIVES_MS;
+function unseen(touchedAt: EpochMs, seen: EpochMs, { arrivesMs }: Looks): boolean {
+	return touchedAt > seen && touchedAt < epochNow() - arrivesMs;
 }
 
 /** Records that thread `live` did something unseen. */
-async function missed({ store, coordinator, turns }: Known, live: Live, root: Ctx<PiRoamPrincipal>): Promise<void> {
+async function missed(
+	{ store, coordinator, turns }: Known,
+	live: Live,
+	looks: Looks,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<void> {
 	const { session, touchedAt } = live;
 	await turns.in(`thread:${coordinator}:${session}`, async () => {
 		const row = await wholeOf(store, { coordinator, session }, root);
-		if (row === undefined || !unseen(touchedAt, row.touchedAt)) return;
+		if (row === undefined || !unseen(touchedAt, row.touchedAt, looks)) return;
 		const asking = await anyOpen(row.questions, root);
 		const seen = { coordinator, session, touchedAt, asking, givenAt: NO_TIME };
 		// A row of a version that didn't note what it saw: whether something was missed isn't known, so it is said once,
@@ -214,7 +224,7 @@ async function markAbsent(
 /**
  * Run `run` of session `session` ended: what is worth a report is kept, then what waits goes out, which nobody waits for:
  * the coordinator's worker may have to start first, and the thread's would stop before it told of its next run. Nothing
- * for a session elsewhere; one of the coordinator's own only says that something happened.
+ * for a session elsewhere; one of the coordinator's own only says that something happened, and that it does nothing now.
  *
  * It takes no context of its caller's: a worker with nothing left to do stops by itself, which may be while the
  * coordinator's is still starting, and must not take this with it.
@@ -224,19 +234,31 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 		const own = await ownOf(known, root);
 		if ((await placed(session, root))?.parent !== own.place) return null;
 		await touched(own.place, root);
-		if (session === own.session) return null;
-		const { store, coordinator, turns } = known;
-		await turns.in(`thread:${coordinator}:${session}`, async () => {
-			const row = await wholeOf(store, { coordinator, session }, root);
-			await store.record({ coordinator, session, ...(await told(run, row, root)) }, root);
-		});
+		// Its own run's end has what waited for that go.
+		if (session !== own.session) {
+			const { store, coordinator, turns } = known;
+			await turns.in(`thread:${coordinator}:${session}`, async () => {
+				const row = await wholeOf(store, { coordinator, session }, root);
+				const news = await told(run, row, root);
+				// First: it would be told loudly otherwise if this stopped in between.
+				if (needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === ""))
+					await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
+				await store.record({ coordinator, session, ...news }, root);
+			});
+		}
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
 		const goes = async (own: Ctx<PiRoamPrincipal>) =>
-			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own);
+			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own, session);
 		void scoped(host, goes, "delivering reports", BACKGROUND_CONTEXT);
 		return null;
 	}, BACKGROUND_CONTEXT);
 }
+
+/**
+ * Whether nothing is needed of the coordinator: a failure is for it, whatever the thread said before (as is what people
+ * said there).
+ */
+const needsNothing = ({ quiet, outcome }: Run) => quiet === true && outcome === "answered";
 
 /** The most questions kept of a thread until their end is seen. */
 const QUESTIONS_KEPT = 20;
@@ -317,22 +339,54 @@ async function lineSaid(one: Said, questions: readonly Question[], ctx: Ctx<PiRo
 }
 
 /**
- * Delivers the reports kept, each thread's in order. Before each one it
+ * The chats that were stopped with something still waiting there: what needs nothing isn't tried again before their next
+ * run ended, as trying starts their workers.
+ */
+const stopped = new Set<SessionId>();
+
+/**
+ * Delivers the reports kept, after a run of session `ran` if one ended, each thread's in order. Before each one it
  * looks where both are now: the coordinator's session, which gets nothing outside its workspace, and the thread, of
  * which nothing is told while it is Private, archived or elsewhere. What can't go now stays for a later sweep.
  */
-export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void> {
+export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>, ran?: SessionId): Promise<void> {
 	const { store, coordinator, turns } = known;
 	await turns.in(`deliver:${coordinator}`, async () => {
+		if (ran !== undefined) stopped.delete(ran);
+		const quiet = await root.get(QuietStore, {});
+		const held = new Map<SessionId, readonly StoredReport[]>();
 		let after: string | undefined;
 		do {
 			const from = after === undefined ? {} : { after };
 			const page = await store.reports.ofCoordinator.page({ coordinator }, 20, root, from);
 			for (const report of page.items) {
-				if (!(await isHome(await ownOf(known, root), root))) return;
-				if (!(await send(known, report, root))) continue;
-				const { session, run } = report;
-				await store.delivered({ coordinator, session, run }, root);
+				const own = await ownOf(known, root);
+				if (!(await isHome(own, root))) return;
+				const { session, run, outcome } = report;
+				const isQuiet = outcome === "answered" && (await quiet.is({ coordinator, session, run }, root));
+				const waiting = [...(held.get(session) ?? []), report];
+				// What needs nothing may have to wait, but not when something follows that does.
+				if (isQuiet && (waiting.length > 1 || stopped.has(own.session))) {
+					held.set(session, waiting);
+					continue;
+				}
+				for (const one of waiting) {
+					const row = { coordinator, session, run: one.run };
+					// It may have been placed before, without this having noted it.
+					let went = (isQuiet || one !== report) && (await send(known, one, true, root));
+					if (!went && !isQuiet) {
+						// First: told this way, it is never tried the quiet way again, where it would be placed twice.
+						if (one !== report) await quiet.drop(row, root);
+						went = await send(known, one, false, root);
+					}
+					if (!went) {
+						if (isQuiet) held.set(session, waiting);
+						break;
+					}
+					await store.delivered(row, root);
+					if (isQuiet || one !== report) await quiet.drop(row, root);
+				}
+				if (!isQuiet) held.delete(session);
 			}
 			after = page.next;
 		} while (after !== undefined);
@@ -358,8 +412,11 @@ async function deliverable(known: Known, session: SessionId, root: Ctx<PiRoamPri
 	return { chat: own.session, name: at.name };
 }
 
-/** Puts a thread's report before the coordinator, once per run; `false` while it can't go (see `deliverable`). */
-async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+/**
+ * Puts a thread's report before the coordinator, once per run, a `quiet` one without waking it;
+ * `false` while it can't go (see `deliverable`, `OwnChat`).
+ */
+async function send(known: Known, report: StoredReport, quiet: boolean, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
 	const { session, run, outcome, text, said } = report;
 	// Before anything is started for it.
 	const before = await deliverable(known, session, root);
@@ -370,15 +427,17 @@ async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipa
 	await control.answer({}, root);
 	const now = await deliverable(known, session, root);
 	if (now?.chat !== before.chat) return false;
-	await control.send(
-		{
-			text: reportText({ thread: session, name: now.name, outcome, text, said, made }),
-			entry: { kind: ReportEntry.kind, data: { thread: session, outcome, text, made } },
-			author: authorNamed(now.name),
-			requestId: `coordinator:report:${session}:${run}`,
-			whenBusy: "followUp",
-		},
-		root,
-	);
+	const input = {
+		text: reportText({ thread: session, name: now.name, outcome, text, said, made, quiet }),
+		entry: { kind: ReportEntry.kind, data: { thread: session, outcome, text, made, quiet } },
+		author: authorNamed(now.name),
+		requestId: `coordinator:report:${session}:${run}`,
+	};
+	if (quiet) {
+		const how = await (await root.get(OwnChat, { session: now.chat })).place(input, root);
+		if (how === "stopped") stopped.add(now.chat);
+		return how === "placed";
+	}
+	await control.send({ ...input, whenBusy: "followUp" }, root);
 	return true;
 }

@@ -26,6 +26,7 @@ import { commit, git, type TestRepo, testRepo } from "./repo.ts";
 import {
 	as,
 	coordinating,
+	coordinatingAs,
 	coordinatorAnswering,
 	eventually,
 	folderIt,
@@ -522,14 +523,25 @@ describe("a thread's folder once it is archived", () => {
 	});
 
 	it("is made again where someone deleted it by hand", async () => {
-		const { thread, folder } = await oneThread(
+		const { tea, thread, folder } = await oneThread(
 			[`echo green > green.md && ${COMMIT} green`],
-			[bash("cat green.md"), bash("cat green.md"), "Read."],
+			[
+				bash("cat green.md"),
+				bash("cat green.md"),
+				"Read.",
+				script(`try { await tools.bash({ command: "cat green.md" }); } catch {}\nreturn await ${TOOLS}quiet({});`),
+				"No idea what it says.",
+			],
 		);
 		await rm(folder.folder, { recursive: true });
 		await say(world, thread, "Read it again");
 		const said = await saidIn(world, thread, (text) => text.includes("Read."), "it");
 		assert.match(said, /made anew on your branch[\s\S]*toolResult: green/);
+		// A command that was refused wasn't run: the coordinator hears of it, whatever the thread says beside it.
+		await rm(folder.folder, { recursive: true });
+		await coordinatingAs(world, tea, (ref, ctx) => ref.tell({ thread, message: "Read it once more" }, ctx));
+		const heard = await saidIn(world, tea.session, (text) => text.includes("No idea what it says."), "the report");
+		assert.doesNotMatch(heard, /this needs nothing of you/);
 	});
 
 	it("stays listed with what is in it where its repository was made anew", async () => {

@@ -9,6 +9,7 @@ import {
 	type FacetHost,
 	invalid,
 	type PiRoamPrincipal,
+	type Self,
 	until,
 } from "@earendil-works/pi-roam/v1";
 import { conversationId } from "@earendil-works/pi-roam/v1/harness";
@@ -34,15 +35,8 @@ export function serveThreadMessages(host: FacetHost<PiRoamPrincipal>, whole: Sou
 	host.serve(
 		ThreadMessages,
 		(_params, _principal, _admitted, self) => {
-			const harness = self.registry(SessionHarness);
-			const settings = self.registry(SessionSettings);
-			const main = async (ctx: Context): Promise<Conversation> => {
-				const open = (await until(harness, (value) => value !== undefined, ctx))!;
-				const known = await until(settings, (value) => value !== undefined, ctx);
-				const found = known?.known ? await open.durable.conversation(conversationId(known.main), ctx) : undefined;
-				if (found === undefined) throw invalid("args", "coordinator: no main conversation here");
-				return found;
-			};
+			const find = mainIn(self);
+			const main = async (ctx: Context) => (await find(ctx)).main;
 			return {
 				since: async ({ after }, ctx) => messagesAfter(await main(ctx), after ?? 0, whole, ctx),
 				text: async ({ entry, from = 0 }, ctx) => {
@@ -54,12 +48,29 @@ export function serveThreadMessages(host: FacetHost<PiRoamPrincipal>, whole: Sou
 				},
 			};
 		},
-		{ admit: (_params, principal) => constant(principal.kind === "server" ? SERVER : NOT_SERVER) },
+		{ admit: serverOnly },
 	);
 }
 
 const SERVER: Admission<Record<string, never>> = allow({});
-const NOT_SERVER: Admission<never> = deny("coordinator: a thread's messages are read by the server only");
+const NOT_SERVER: Admission<never> = deny("coordinator: a session's conversation is the server's only");
+
+/** Lets the server in alone, which decided whom it acts for. */
+export const serverOnly = (_params: unknown, principal: PiRoamPrincipal) =>
+	constant(principal.kind === "server" ? SERVER : NOT_SERVER);
+
+/** Finds the session's main conversation and the harness it is in, once a worker that just started has them. */
+export function mainIn(self: Pick<Self<PiRoamPrincipal>, "registry">) {
+	const harness = self.registry(SessionHarness);
+	const settings = self.registry(SessionSettings);
+	return async (ctx: Context) => {
+		const open = (await until(harness, (value) => value !== undefined, ctx))!;
+		const known = await until(settings, (value) => value !== undefined, ctx);
+		const main = known?.known ? await open.durable.conversation(conversationId(known.main), ctx) : undefined;
+		if (main === undefined) throw invalid("args", "coordinator: no main conversation here");
+		return { open, main };
+	};
+}
 
 /** What was said in `conversation` after entry `after`, in one answer's bounds. */
 async function messagesAfter(

@@ -61,6 +61,7 @@ import { PullStore, servePullStore } from "./pull-store.ts";
 import { servePulls } from "./pulls.ts";
 import { arrange, serveQueue } from "./queue.ts";
 import { QueueStore, serveQueueStore } from "./queue-store.ts";
+import { QuietStore, serveQuietStore } from "./quiet-store.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
 import { QUEUE_MAX, shownQueue } from "./room.ts";
 import { type Known, ownOf } from "./standing.ts";
@@ -96,6 +97,7 @@ export default defineFacet((host, self) => {
 	serveWorkStore(host);
 	servePullStore(host);
 	serveFollowStore(host);
+	serveQuietStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -104,6 +106,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(QueueStore, {})).forget({ thread: session }, ctx);
 		await (await ctx.get(PullStore, {})).forget({ session }, ctx);
 		await (await ctx.get(FollowStore, {})).forget({ session }, ctx);
+		await (await ctx.get(QuietStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -361,6 +364,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(QueueStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(PullStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(FollowStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(QuietStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

@@ -21,6 +21,7 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace, CoordinatorKind, FIRST_LIMIT } from "../contract.ts";
+import { QuietStore } from "../quiet-store.ts";
 import { deliver, type Looks, sweep } from "../reports.ts";
 import { ownOf, sessionsAt } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
@@ -78,20 +79,17 @@ async function threadNamed(tea: Tea, name: string): Promise<SessionId> {
 	return sessions.get(name)!;
 }
 
-/** A sweep half a minute from now: what was said by now counts as told or missed. */
-async function agedSweep(): Promise<void> {
-	const now = Date.now;
-	Date.now = () => now() + 31_000;
-	try {
-		await sweeping();
-	} finally {
-		Date.now = now;
-	}
+/**
+ * A sweep to which what was said by now counts as told or missed. The clock stays as it is: Roam takes one that jumps
+ * for a worker that fell silent, and closes its link.
+ */
+function agedSweep(): Promise<void> {
+	return sweeping({ ...freshLooks(), arrivesMs: -1_000 });
 }
 
 /** What a plugin's first sweep has. */
 function freshLooks(): Looks {
-	return { workers: () => world.t.workers(context), started: new Map() };
+	return { workers: () => world.t.workers(context), started: new Map(), arrivesMs: 30_000 };
 }
 
 /** One sweep, as each minute has one. */
@@ -143,6 +141,11 @@ function giveTo(thread: SessionId): Promise<void> {
 	}, context);
 }
 
+/** How many reports wait to be delivered. */
+async function pending(tea: Tea): Promise<number> {
+	return (await waiting(tea)).length;
+}
+
 /**
  * Waits until the report on the run in which `thread` answered `text` went to the coordinator: before it is kept, none
  * waits either.
@@ -155,11 +158,11 @@ async function handedOver(tea: Tea, thread: SessionId, text: string): Promise<vo
 	}, "the report handed over");
 }
 
-/** How many reports wait to be delivered. */
-function pending({ coordinator }: Tea): Promise<number> {
+/** The reports that wait for the coordinator's session. */
+function waiting({ coordinator }: Tea) {
 	return world.t.host.root(async (ctx) => {
 		const { reports } = await ctx.get(CoordinatorStore, {});
-		return (await reports.ofCoordinator.page({ coordinator }, 100, ctx)).items.length;
+		return (await reports.ofCoordinator.page({ coordinator }, 100, ctx)).items;
 	}, context);
 }
 
@@ -403,6 +406,161 @@ describe("a report", () => {
 		const entry = Number(/__message with `entry: (\d+)`/.exec(heard)?.[1]);
 		const { text } = await coordinatingAs(world, tea, (ref, ctx) => ref.message({ thread, entry }, ctx));
 		assert.equal(text, long.slice(0, 50_000));
+	});
+});
+
+describe("a report that needs nothing", () => {
+	/** A thread that says before `answers` that nothing is needed of the coordinator. */
+	const quietly = (...answers: readonly string[]) =>
+		modelAnswering(world, [script(`return await ${TOOLS}quiet({});`), ...answers]);
+
+	it("stands in the chat at once, and is read with what a person writes next", async () => {
+		const threads = await quietly("The note is written.", "One more line.");
+		const tea = await coordinatorAnswering(world, ["Heard.", "Both heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
+		await tellAs(tea, thread, "Write the note");
+		const chat = await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the report");
+		assert.match(chat, /Thread "Green tea" [^\n]*finished a run\.\n\nThe note is written\./);
+		assert.match(chat, /needs nothing of you/);
+		await eventually(async () => (await pending(tea)) === 0, "it delivered");
+		await sweeping();
+		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "the chat"), /assistant:/);
+		// The mark holds for the one run alone.
+		await tellAs(tea, thread, "Add a line");
+		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the next report");
+		assert.equal(await reportsHeard(tea), 2);
+		await say(world, tea.session, "And?");
+		await saidIn(world, tea.session, (text) => text.includes("assistant: Both heard."), "an answer");
+	});
+
+	it("is read by the coordinator at work with what it does next, in order", async () => {
+		const threads = await modelAnswering(world, [
+			script(`return await ${TOOLS}quiet({});`),
+			"The note is written.",
+			script(`return await ${TOOLS}quiet({});`),
+			"A title, too.",
+			"One more line.",
+		]);
+		const wait = callAnswer("bash", { command: "sleep 8" });
+		const slow = await modelAnswering(world, [wait, "Slept."]);
+		const waits = `return await tools.pi__subagents__tools__spawn({ name: 'helper', task: 'Help', model: ${JSON.stringify(slow)}, wait: true });`;
+		const tea = await coordinatorAnswering(world, [script(waits), "Worked.", "Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
+		await say(world, tea.session, "Work a while");
+		await saidIn(world, tea.session, (text) => text.includes("spawn"), "the coordinator at work");
+		await tellAs(tea, thread, "Write the note");
+		await answeredBy(thread);
+		await tellAs(tea, thread, "Give it a title");
+		await saidIn(world, thread, (text) => text.includes("assistant: A title, too."), "its second answer");
+		const chat = await saidIn(world, tea.session, (text) => text.includes("assistant: Worked."), "both reports");
+		const at = ["The note is written.", "A title, too.", "assistant: Worked."].map((text) => chat.indexOf(text));
+		assert.deepEqual(
+			at,
+			at.toSorted((a, b) => a - b),
+		);
+		assert.doesNotMatch(chat, /assistant: Heard\./);
+		await tellAs(tea, thread, "Add a line");
+		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the next report");
+	});
+
+	it("keeps its place between the thread's other reports, and is there once", async () => {
+		const quiet = script(`return await ${TOOLS}quiet({});`);
+		const answers = [quiet, "The note is written.", "One more line.", quiet, "A title, too."];
+		const threads = await modelAnswering(world, answers);
+		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
+		const waits = `return await tools.pi__subagents__tools__spawn({ name: 'helper', task: 'Help', model: ${JSON.stringify(slow)}, wait: true });`;
+		const tea = await coordinatorAnswering(world, [script(waits), "Heard.", "Heard more."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
+		await say(world, tea.session, "Work a while");
+		await saidIn(world, tea.session, (text) => text.includes("spawn"), "the coordinator at work");
+		await tellAs(tea, thread, "Write the note");
+		await answeredBy(thread);
+		await tellAs(tea, thread, "Add a line");
+		await saidIn(world, thread, (text) => text.includes("assistant: One more line."), "its second answer");
+		await tellAs(tea, thread, "Give it a title");
+		await saidIn(world, thread, (text) => text.includes("assistant: A title, too."), "its third answer");
+		// Not before the one that waits for the coordinator to be done.
+		await eventually(async () => (await waiting(tea)).map(({ text }) => text).join() === "A title, too.", "the last");
+		const [last] = await waiting(tea);
+		await steering(world, world.owner, tea.session, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
+		await say(world, tea.session, "Go on");
+		const chat = await saidIn(world, tea.session, (text) => text.includes("A title, too."), "all read");
+		const at = ["The note is written.", "One more line.", "A title, too."].map((text) => chat.indexOf(text));
+		assert.ok(at[0]! > 0);
+		assert.deepEqual(
+			at,
+			at.toSorted((a, b) => a - b),
+		);
+		// The server may stop before it noted that one went: tried again, it isn't there twice.
+		await eventually(async () => (await pending(tea)) === 0, "all handed over");
+		await world.t.host.root(async (ctx) => {
+			const { coordinator } = tea;
+			const { run, at, outcome, text, said } = last!;
+			await (await ctx.get(QuietStore, {})).mark({ coordinator, session: thread, run }, ctx);
+			const store = await ctx.get(CoordinatorStore, {});
+			await store.record({ coordinator, session: thread, reports: [{ run, at, outcome, text, said }] }, ctx);
+		}, context);
+		await sweeping();
+		await eventually(async () => (await pending(tea)) === 0, "it handed over again");
+		assert.equal((await saidIn(world, tea.session, () => true, "the chat")).split("A title, too.").length, 2);
+	});
+
+	it("doesn't undo a Stop of the coordinator, whatever waits for that", async () => {
+		const loud = await modelAnswering(world, ["The price list is done."]);
+		const threads = await quietly("The note is written.");
+		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
+		const waits = `return await tools.pi__subagents__tools__spawn({ name: 'helper', task: 'Help', model: ${JSON.stringify(slow)}, wait: true });`;
+		const tea = await coordinatorAnswering(world, [script(waits), "Heard."]);
+		const [first, second] = [
+			await newSession(world, tea.place, "Prices", { model: loud }),
+			await newSession(world, tea.place, "Green tea", { model: threads }),
+		];
+		await say(world, tea.session, "Work a while");
+		await saidIn(world, tea.session, (text) => text.includes("spawn"), "the coordinator at work");
+		await tellAs(tea, first, "Compare the prices");
+		await saidIn(world, first, (text) => text.includes("assistant: The price list is done."), "its answer");
+		await handedOver(tea, first, "The price list is done.");
+		await steering(world, world.owner, tea.session, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
+		await tellAs(tea, second, "Write the note");
+		await answeredBy(second);
+		await sweeping();
+		await sleep(2_000, context);
+		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "the chat"), /assistant: Heard\./);
+		await say(world, tea.session, "Go on");
+		await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the report after that");
+	});
+
+	it("wakes the coordinator with what a person said there", async () => {
+		const threads = await modelAnswering(world, [
+			"Metric it is.",
+			script(`return await ${TOOLS}quiet({});`),
+			"The note is written.",
+		]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
+		await say(world, thread, "Metric units in all the notes");
+		await saidIn(world, thread, (text) => text.includes("Metric it is."), "its answer");
+		await tellAs(tea, thread, "Write the note");
+		const heard = await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the report");
+		assert.match(heard, /Metric units in all the notes/);
+	});
+
+	it("waits for a coordinator's session that was archived, and still starts nothing", async () => {
+		const threads = await quietly("The note is written.");
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
+		const archive = (archived: boolean) =>
+			moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: tea.session, archived }, ctx));
+		await archive(true);
+		await giveTo(thread);
+		await answeredBy(thread);
+		await sweeping();
+		await archive(false);
+		await sweeping();
+		await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the report");
+		await sweeping();
+		assert.equal(await reportsHeard(tea), 1);
+		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "the chat"), /assistant:/);
 	});
 });
 

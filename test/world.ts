@@ -141,6 +141,7 @@ export async function coordinatorAnswering(
 		readonly location?: LocationChoiceInput;
 		readonly clone?: CloneInput;
 		readonly explore?: boolean;
+		readonly model?: ModelChoice;
 		/** Where its threads work, on the server's own machine. */
 		readonly folder?: string;
 	} = {},

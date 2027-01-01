@@ -31,6 +31,7 @@ import {
 	type Browser,
 	callAnswer,
 	DESKTOP,
+	ids,
 	owner as machineOwner,
 	type OpenedPage,
 	openPage,
@@ -290,6 +291,40 @@ describe("the app", () => {
 		await b.wait(shown("[data-coordinator-request]"));
 		await b.settled("[data-coordinator-request]");
 		await shot(b, "25-desktop-dark");
+	});
+
+	it("makes a coordinator with the model its form shows, or another one picked there", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		// Offered, but none is set for new sessions: this is where a coordinator had none.
+		const first = await modelAnswering(world, ["Hi."]);
+		const b = page.browser;
+		const picker = "[data-coordinator-make] [data-providers-model-trigger]";
+		const makeOne = async (pick?: ModelChoice) => {
+			await page.open("/");
+			await b.click(TILE);
+			await b.click("[data-coordinator-make-new]");
+			await b.wait(shown(`${picker}:not([disabled])`));
+			if (pick !== undefined) {
+				await b.click(picker);
+				await b.click(`[data-providers-group="${pick.provider}"] [data-providers-model="${pick.model}"]`);
+			}
+			await b.settled("[data-coordinator-make]");
+			await shot(b, pick === undefined ? "80-make-model" : "81-make-model-picked");
+			await b.click("[data-things-make-go]");
+			await b.wait(shown("[data-coordinator-screen] [data-composer]"));
+			const place = (await b.evaluate<string>("location.pathname")).split("/").at(-1)!;
+			const tea = await teaAt(world, ids.workspace(place));
+			const { model } = await world.t.host.root((ctx) => nearestDefaults(tea.place, ctx), context);
+			const own = await steering(world, world.owner, tea.session, async ({ agent }) => agent.model.value);
+			assert.deepEqual(own, model);
+			return model?.provider;
+		};
+		assert.equal(await makeOne(), first.provider);
+		// Set for new sessions: the form begins with it, and a pick goes before it.
+		const second = await modelAnswering(world, ["Hi."]);
+		await startOn(world, second);
+		assert.equal(await makeOne(), second.provider);
+		assert.equal(await makeOne(first), first.provider);
 	});
 
 	it("keeps instructions and notes in the settings", BROWSER, async () => {

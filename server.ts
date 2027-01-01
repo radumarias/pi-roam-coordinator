@@ -35,7 +35,7 @@ import {
 	placedLocation,
 } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
-import { nearestDefaults, SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
+import { modelOfferedCheck, nearestDefaults, SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import {
 	type LocationChoiceOrNull,
 	type SessionDefaults,
@@ -202,8 +202,15 @@ export default defineFacet((host, self) => {
 			}
 			if (location === null && (await thisMachine(ctx)) === undefined)
 				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });
+			// Said before anything is made: its coordinator's session would be refused it.
+			if (input.model !== undefined) requires.push(modelOfferedCheck(parent, input.model));
 			// Shared: everyone in the workspace sees its sessions; one person's own can still be made Private.
-			const defaults: SessionDefaults = { model: above.model, location, shared: true, opensWith: above.opensWith };
+			const defaults: SessionDefaults = {
+				model: input.model ?? above.model,
+				location,
+				shared: true,
+				opensWith: above.opensWith,
+			};
 			return {
 				private: input.private ?? false,
 				opensWith: { kind: "app", app: CoordinatorApp },

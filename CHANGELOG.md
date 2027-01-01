@@ -20,6 +20,8 @@
   list and reads one when it needs it. The place's **Instructions** can be written there, too.
 - **Pause all** stops the threads at work and holds the queue until **Resume**, which has them go on.
 - **The coordinator's model** and **New threads' model** in the settings.
+- **Model** in the New coordinator form, chosen before anything is made: the coordinator and its threads begin with it.
+  Before, one made in a Pi with no model set for new sessions couldn't answer until someone chose one under its chat.
 - **Suggested** threads: asked to propose first, the coordinator lists what it would start, and you start one, start all
   or dismiss them.
 - Threads that only read: those that look something up, check or plan can't change files, until you let them.

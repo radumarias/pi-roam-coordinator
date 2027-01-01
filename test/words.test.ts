@@ -12,6 +12,7 @@ import {
 	keepEnds,
 	lineOf,
 	mustBeSeen,
+	pastText,
 	reportText,
 	saidText,
 	settledLine,
@@ -65,6 +66,23 @@ describe("a report", () => {
 			text,
 			/^Thread "Tea" \(s1\) finished a run\.\n\nDone\.\n\n\(It says that this needs nothing of you: /,
 		);
+	});
+
+	it("doesn't say so of its thread where only people had it work", () => {
+		const text = reportText({ ...TEA, outcome: "answered", text: "Done.", said: "- [1] Hi", made: [], quiet: true });
+		assert.doesNotMatch(text, /It says/);
+		assert.match(text, /\n\n\(You were not woken for this[^\n]*$/);
+	});
+
+	it("of what a thread did before says that nothing is to be done, not that its thread said so", () => {
+		const text = reportText({ ...TEA, outcome: "joined", text: "Before.", said: "", made: [], quiet: true });
+		assert.match(
+			text,
+			/^Thread "Tea" \(s1\) is new here\.\n\nBefore\.\n\n\(It was said to that thread, never to you[^\n]*__read/,
+		);
+		assert.match(text, /\n\n\(You were not woken for this[^\n]*$/);
+		const woken = reportText({ ...TEA, outcome: "joined", text: "Before.", said: "", made: [] });
+		assert.match(woken, /never to you[^\n]*$/);
 	});
 
 	it("names what people can open from it", () => {
@@ -168,4 +186,25 @@ it("lets people's own scripts and emoji by, not what they can't see", () => {
 		"\u{1f3f4}\u{e0067}",
 	])
 		assert.throws(() => mustBeSeen(text), /can't see/, JSON.stringify(text));
+});
+
+describe("what was done in a thread before", () => {
+	const said = (entry: number, by: string, text: string) => ({ entry, by, text, cut: false });
+
+	it("quotes what it began with, what people wrote since and its newest answer", () => {
+		const text = pastText({
+			began: said(1, "person Mario", "Compare\nthe shops"),
+			asked: [said(4, "person Mario", "Add prices"), { ...said(8, "person Ana", "And"), cut: true }],
+			answer: said(9, "the thread", "Prices are in."),
+		});
+		assert.match(text, /\[1\] person Mario:\n\n> Compare\n> the shops\n/);
+		assert.match(text, /- \[4\] person Mario: Add prices\n- \[8\] person Ana: And \(only its start\)\n/);
+		assert.match(text, /\[9\]:\n\n> Prices are in\.$/);
+	});
+
+	it("leaves out what there is nothing of, and says so where nothing can be read", () => {
+		const text = pastText({ began: said(1, "person Mario", "Hi"), asked: [], answer: null });
+		assert.doesNotMatch(text, /answer|since/);
+		assert.match(pastText(undefined), /can't be read now\.$/);
+	});
 });

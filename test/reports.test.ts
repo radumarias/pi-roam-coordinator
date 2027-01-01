@@ -91,7 +91,8 @@ function agedSweep(): Promise<void> {
 
 /** What a plugin's first sweep has. */
 function freshLooks(): Looks {
-	return { workers: () => world.t.workers(context), started: new Map(), arrivesMs: 30_000 };
+	const workers = () => world.t.workers(context);
+	return { workers, started: new Map(), unread: new Map(), arrivesMs: 30_000, longPastMs: 1e9 };
 }
 
 /** One sweep, as each minute has one. */
@@ -776,6 +777,28 @@ describe("what happened unseen", () => {
 				["the thread", "Unseen."],
 			],
 		);
+	});
+
+	it("is told of a session whose worker died as it worked, before anything else is known of it", async () => {
+		const model = await modelAnswering(world, ["First.", ...WORKING]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const session = await newSession(world, world.pi, "Green tea", { model });
+		await say(world, session, "Hello");
+		await saidIn(world, session, (text) => text.includes("assistant: First."), "its answer");
+		await say(world, session, "Wait");
+		await saidIn(world, session, (text) => text.includes("sleep 3"), "it at work");
+		const worker = (await world.t.workers(context))[session];
+		assert.ok(worker !== undefined && "pid" in worker);
+		process.kill(worker.pid, "SIGKILL");
+		await eventually(async () => {
+			const now = (await world.t.workers(context))[session];
+			return now === undefined || now.status === "failed";
+		}, "the worker gone");
+		await moving(world, world.pi, (at, ctx) => at.moveWorkspace({ workspace: session, to: tea.place }, ctx));
+		await eventually(async () => {
+			await agedSweep();
+			return (await saidIn(world, tea.session, () => true, "the chat")).includes("> First.");
+		}, "the first report");
 	});
 
 	it("is told of a thread that worked elsewhere and came back", async () => {

@@ -107,8 +107,24 @@ export async function sessionsAt(
 	});
 }
 
+/** What `session` does by now, and when something was last said there; `undefined` where it isn't in reach any more. */
+export async function activityOf(session: SessionId, root: Ctx<PiRoamPrincipal>) {
+	try {
+		const { activity } = await root.get(Workspace, { workspace: session });
+		if (activity === undefined) return undefined;
+		const now = await activity.watch(root);
+		const { touchedAt, summary } = now.value;
+		await now.stop();
+		// Cast: as in `sessionsAt`.
+		return { touchedAt, summary: summary as SessionSummary | null };
+	} catch (error) {
+		if (isChordError(error, "forbidden")) return undefined;
+		throw error;
+	}
+}
+
 /** Whether a session does something now, its main agent or a subagent. */
-export function isBusy({ summary }: Live): boolean {
+export function isBusy({ summary }: Pick<Live, "summary">): boolean {
 	return summary !== null && (summary.run === "busy" || summary.busy > 0);
 }
 

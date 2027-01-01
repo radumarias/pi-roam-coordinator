@@ -99,6 +99,9 @@ const StoredReport = obj({
 /** A report not delivered yet (see `StoredReport`). */
 export type StoredReport = Static<typeof StoredReport>;
 
+/** A report about to be kept: whose it is stands beside it. */
+export type NewReport = Omit<StoredReport, "coordinator" | "session">;
+
 /** What a thread's row may change to. */
 const THREAD_CHANGES = {
 	line: opt(str()),

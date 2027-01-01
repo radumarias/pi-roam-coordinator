@@ -62,6 +62,8 @@ import {
 } from "../contract.ts";
 import { LimitStore } from "../limit-store.ts";
 import { coordinatorPlugin } from "../plugin.ts";
+import { sweep } from "../reports.ts";
+import { Turns } from "../turns.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -517,4 +519,13 @@ export async function eventually(test: () => Promise<boolean>, what: string): Pr
 		if (Date.now() > end) throw new Error(`waited for ${what}`);
 		await sleep(50, context);
 	}
+}
+
+/**
+ * One sweep, to which what a run said counts as told or missed after `arrivesMs`: at once by default. `longPastMs`: how
+ * far back a thread of before is worth a word.
+ */
+export function swept({ t }: World, arrivesMs = -1_000, longPastMs = 1e9): Promise<void> {
+	const looks = { workers: () => t.workers(context), started: new Map(), unread: new Map(), arrivesMs, longPastMs };
+	return t.host.root((ctx) => sweep(t.host, new Turns(), looks, ctx), context);
 }

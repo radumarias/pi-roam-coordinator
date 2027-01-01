@@ -15,14 +15,13 @@ import {
 import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import type { Conversation, EntryId } from "@earendil-works/pi-roam/v1/worker";
 import { SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
-import type { ThreadWords } from "./contract.ts";
-import { type Source, spokenIn, wholeOf } from "./history.ts";
+import type { ThreadMessage, ThreadWords } from "./contract.ts";
+import { type Source, wholeOf } from "./history.ts";
 import { ThreadMessages } from "./own.ts";
-import { cut } from "./words.ts";
+import { type History, messageIn, readPast } from "./past.ts";
 
-/** How many messages one answer holds at most, and how much of each. */
+/** How many messages one answer holds at most. */
 const MESSAGES_MAX = 50;
-const MESSAGE_PART = 4_000;
 
 /** How many characters of one message a read of it whole holds. */
 const TEXT_PART = 50_000;
@@ -46,6 +45,7 @@ export function serveThreadMessages(host: FacetHost<PiRoamPrincipal>, whole: Sou
 					const part = text.slice(from, from + TEXT_PART);
 					return { text: part, more: Math.max(0, text.length - from - part.length) };
 				},
+				past: async ({ until }, ctx) => readPast(historyOf(await main(ctx), whole, ctx), until),
 			};
 		},
 		{ admit: serverOnly },
@@ -72,6 +72,15 @@ export function mainIn(self: Pick<Self<PiRoamPrincipal>, "registry">) {
 	};
 }
 
+/** The history of `conversation`; `whole` as `Source` has it. */
+function historyOf(conversation: Conversation, whole: Source["whole"], ctx: Context): History {
+	return {
+		from: (first, limit) => entriesFrom(conversation, first, limit, ctx),
+		back: (last, limit) => entriesOf(conversation, { maxEntryId: last as EntryId }, limit, ctx),
+		whole,
+	};
+}
+
 /** What was said in `conversation` after entry `after`, in one answer's bounds. */
 async function messagesAfter(
 	conversation: Conversation,
@@ -79,16 +88,15 @@ async function messagesAfter(
 	whole: Source["whole"],
 	ctx: Context,
 ): Promise<ThreadWords> {
-	const back: Source["back"] = (last, limit) => entriesOf(conversation, { maxEntryId: last as EntryId }, limit, ctx);
-	const messages: ThreadWords["messages"][number][] = [];
+	const history = historyOf(conversation, whole, ctx);
+	const messages: ThreadMessage[] = [];
 	for (let from = after + 1; ; ) {
-		const entries = await entriesFrom(conversation, from, PAGE, ctx);
+		const entries = await history.from(from, PAGE);
 		for (const entry of entries) {
-			const spoken = await spokenIn(entry, { back, whole });
-			if (spoken === undefined) continue;
+			const message = await messageIn(entry, history);
+			if (message === null) continue;
 			if (messages.length === MESSAGES_MAX) return { messages, more: true };
-			const text = cut(spoken.text, MESSAGE_PART);
-			messages.push({ entry: entry.id, by: spoken.by, text, cut: text !== spoken.text });
+			messages.push(message);
 		}
 		if (entries.length < PAGE) return { messages, more: false };
 		from = entries.at(-1)!.id + 1;

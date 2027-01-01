@@ -38,6 +38,7 @@ import {
 	type Told,
 } from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
+import { hasWorked, keepFirst } from "./joined.ts";
 import { LetterStore } from "./letter-store.ts";
 import { LimitStore } from "./limit-store.ts";
 import { MAKER } from "./maker.ts";
@@ -341,8 +342,9 @@ export async function give(
 	const folder = await folderOf(work, thread, root);
 	if (folder?.took === requestId) return;
 	await giveModel(own, thread, root);
+	const from = await seenFrom(acting, own, thread, true, root);
 	if (folder !== undefined && mustPrepare(folder)) {
-		const row = { resolved: false, line: lineOf(message), ...(await seenFrom(acting, own, thread, root)) };
+		const row = { resolved: false, line: lineOf(message), ...from };
 		await store.setThread({ coordinator, session: thread, ...row }, root);
 		await work.say({ id: folder.id, text: message, name: requestId, coordinator, place: own.place }, root);
 		bell.ring();
@@ -352,10 +354,7 @@ export async function give(
 	// Again after both waits: neither may have left meanwhile.
 	await stillHere(acting, thread, root);
 	const row = { resolved: false, givenAt: epochNow(), line: lineOf(message) };
-	await store.setThread(
-		{ coordinator, session: thread, ...row, ...(await seenFrom(acting, own, thread, root)) },
-		root,
-	);
+	await store.setThread({ coordinator, session: thread, ...row, ...from }, root);
 	try {
 		await send(own, control, message, requestId, steer, root);
 	} catch (error) {
@@ -366,12 +365,17 @@ export async function give(
 }
 
 /**
- * From when on a thread is followed that gets its first work or mark: what it did before isn't the coordinator's, but
- * should anything after be missed, that is noticed. Nothing for one followed already.
+ * From when on a thread is followed that gets its first work (`isWork`) or mark; nothing for one followed already. What
+ * it did before isn't the coordinator's, though it hears of that with the first work. Should anything after be missed,
+ * that is noticed. With work, both are seen to by that first report, or by the end of the run under way.
  */
-async function seenFrom(known: Known, own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>) {
+async function seenFrom(known: Known, own: Own, thread: SessionId, isWork: boolean, root: Ctx<PiRoamPrincipal>) {
 	if (await isFollowed(known, thread, root)) return {};
 	const live = (await sessionsAt(own, root)).find(({ session }) => session === thread);
+	if (isWork && live !== undefined && hasWorked(live)) {
+		await keepFirst(known, live, root);
+		return {};
+	}
 	return { touchedAt: live?.touchedAt ?? BEFORE_ALL };
 }
 
@@ -664,7 +668,7 @@ export async function marked(
 	{ thread, resolved }: { readonly thread: SessionId; readonly resolved: boolean },
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<null> {
-	const seen = await seenFrom(known, own, thread, root);
+	const seen = await seenFrom(known, own, thread, false, root);
 	return known.store.setThread({ coordinator: known.coordinator, session: thread, resolved, ...seen }, root);
 }
 

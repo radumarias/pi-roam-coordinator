@@ -690,6 +690,27 @@ describe("the app", () => {
 		await shot(b, "57-pull-settings");
 	});
 
+	it("says that a session moved in is new, and unfolds what was done in it", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const model = await modelAnswering(world, ["The three prices are in the table."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const session = await newSession(world, world.pi, "Shop prices", { model });
+		await say(world, session, "Compare the shop prices");
+		await saidIn(world, session, (text) => text.includes("The three prices"), "its answer");
+		await moving(world, world.pi, (at, ctx) => at.moveWorkspace({ workspace: session, to: tea.place }, ctx));
+		// Its next run's end has it told now, not in a minute.
+		await say(world, session, "Thanks");
+		await saidIn(world, tea.session, (text) => text.includes("is new here"), "the first report");
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.wait(shown("[data-coordinator-report]"));
+		assert.match(await b.text("[data-coordinator-report]"), /New here/);
+		await b.click("[data-coordinator-report] button");
+		await b.wait(`document.querySelector("[data-coordinator-report]").textContent.includes("The three prices")`);
+		await b.settled("[data-coordinator-report]");
+		await shot(b, "99-new-here");
+	});
+
 	it("marks a report that needs nothing, which the coordinator didn't answer", BROWSER, async () => {
 		const world = await opened(DESKTOP);
 		const model = await modelAnswering(world, [

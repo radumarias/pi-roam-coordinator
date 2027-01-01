@@ -283,6 +283,28 @@ export const messages = coordinatorPlugin.messages({
 		modelThreads: "New threads' model",
 		modelThreadsUse:
 			"What threads begin with, unless their task names another; a smaller one costs less. With no model they take the coordinator's.",
+		files: "Files",
+		filesNone: "Name files and folders here that the threads should know of.",
+		fileAdd: "Add files",
+		fileAddUse:
+			"Every thread is told where they are, one you share alone, too. Whoever may read this workspace sees their names.",
+		filePick: "A file on the computer",
+		fileFolder: "A folder on the computer",
+		fileUpload: "Upload from this device",
+		fileUploading: "Uploading… Keep this open.",
+		fileNotAdded: (failed: string) => `Not added, the others are:\n${failed}`,
+		fileMachine: "Computer",
+		fileEdit: (name: string) => `Change ${name}`,
+		fileAbout: "What it is for",
+		fileAboutHint: "In one line. The threads read it, too.",
+		fileDrop: "Take it off the list",
+		fileDropHint: "The file itself stays where it is.",
+		fileGone: "Someone took this file off the list meanwhile.",
+		fileChanged: "Someone else said what this is for meanwhile. Copy what you wrote, then open it again.",
+		fileName: "A name with a line break in it can't be told to the threads.",
+		filesFull: (most: number) =>
+			`There are ${most} files and folders, the most there may be. Add their folder instead.`,
+		made: "Made here",
 		memory: "Notes",
 		memoryUse:
 			"What the coordinator and the threads remember for each other. Every session here gets the list and opens a note when it needs it.",
@@ -558,6 +580,29 @@ export const messages = coordinatorPlugin.messages({
 		modelThreads: "Modell neuer Threads",
 		modelThreadsUse:
 			"Womit Threads beginnen, wenn ihre Aufgabe kein anderes nennt; ein kleineres kostet weniger. Ohne Modell nehmen sie das des Koordinators.",
+		files: "Dateien",
+		filesNone: "Nenne hier Dateien und Ordner, die die Threads kennen sollen.",
+		fileAdd: "Dateien hinzufügen",
+		fileAddUse:
+			"Jeder Thread erfährt, wo sie sind, auch einer, den du allein teilst. Wer diesen Arbeitsbereich lesen darf, sieht ihre Namen.",
+		filePick: "Eine Datei auf dem Computer",
+		fileFolder: "Ein Ordner auf dem Computer",
+		fileUpload: "Von diesem Gerät hochladen",
+		fileUploading: "Wird hochgeladen … Lass das hier offen.",
+		fileNotAdded: (failed: string) => `Nicht hinzugefügt, die anderen schon:\n${failed}`,
+		fileMachine: "Computer",
+		fileEdit: (name: string) => `${name} ändern`,
+		fileAbout: "Wofür sie ist",
+		fileAboutHint: "In einer Zeile. Auch die Threads lesen sie.",
+		fileDrop: "Von der Liste nehmen",
+		fileDropHint: "Die Datei selbst bleibt, wo sie ist.",
+		fileGone: "Jemand hat diese Datei inzwischen von der Liste genommen.",
+		fileChanged:
+			"Jemand anderes hat inzwischen gesagt, wofür das ist. Kopiere, was du geschrieben hast, und öffne es neu.",
+		fileName: "Ein Name mit einem Zeilenumbruch lässt sich den Threads nicht sagen.",
+		filesFull: (most: number) =>
+			`Es gibt ${most} Dateien und Ordner, mehr geht nicht. Füge stattdessen ihren Ordner hinzu.`,
+		made: "Hier entstanden",
 		memory: "Notizen",
 		memoryUse:
 			"Was sich der Koordinator und die Threads füreinander merken. Jede Sitzung hier bekommt die Liste und öffnet eine Notiz, wenn sie sie braucht.",

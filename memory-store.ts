@@ -21,6 +21,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { CoordinatorId, MEMORY_MAX, MemoryBy, MemoryHead, MemoryInput, MemoryNote } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { inOneLine } from "./words.ts";
 
 const Of = obj({ coordinator: CoordinatorId });
 const One = obj({ coordinator: CoordinatorId, name: str() });
@@ -72,10 +73,7 @@ const Notes = coordinatorPlugin.table("memory", {
 });
 
 /** What a name is found by: how it is spaced or which letters are capitals makes no other note of it. */
-const keyOf = (name: string) => nameOf(name).normalize("NFKC").toLowerCase();
-
-/** A name, or a summary, in one line. */
-export const nameOf = (name: string) => name.trim().replace(/\s+/g, " ");
+const keyOf = (name: string) => inOneLine(name).normalize("NFKC").toLowerCase();
 
 /** Who kept a note. Cast: written by `keep` alone, whose schema checked it. */
 const byOf = (by: string) => by as MemoryHead["by"];
@@ -114,7 +112,7 @@ export function serveMemoryStore(host: FacetHost<PiRoamPrincipal>): void {
 			),
 			keep: ({ coordinator, name, summary, text, by, version }, ctx) =>
 				self.tx(async (tx) => {
-					const said = { name: nameOf(name), summary: nameOf(summary), text: text.trim() };
+					const said = { name: inOneLine(name), summary: inOneLine(summary), text: text.trim() };
 					if (Object.values(said).includes("")) return "blank";
 					const key = keyOf(name);
 					const before = await tx.get(notes, { coordinator, key });

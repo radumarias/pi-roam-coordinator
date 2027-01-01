@@ -30,6 +30,8 @@ import {
 	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
+import { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { FilePath } from "@earendil-works/pi-roam/v1/files";
 import { Location, LocationInput, ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { WidgetKind } from "@earendil-works/pi-roam/v1/html-widgets";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
@@ -455,6 +457,48 @@ export const MemoryNote = obj({ ...Head, text: str(), version: str() });
 /** A note whole (see `MemoryNote`). */
 export type MemoryNote = Static<typeof MemoryNote>;
 
+/** The most files and folders a workspace names: every session reads where they are. */
+export const FILES_MAX = 50;
+
+/** The longest a file's name may be, and what is said of it. */
+export const FILE_LONGEST = { name: 255, about: 160 };
+
+/** What is known of a file or folder: where it is on which machine, what people call it and what it is for (`""`: not said). */
+export const FileFacts = {
+	id: str(),
+	machine: MachineId,
+	path: str(),
+	kind: oneOf("file", "folder"),
+	name: str(),
+	about: str(),
+};
+
+/** A file or folder people added for all sessions here (see `FileFacts`). */
+export const ProjectFile = obj(FileFacts);
+
+/** A file or folder people added (see `ProjectFile`). */
+export type ProjectFile = Static<typeof ProjectFile>;
+
+/** A file or folder to add: `name` where it isn't to be called as it is named there. */
+export const AddFile = obj({
+	machine: MachineId,
+	path: FilePath,
+	name: opt(str({ min: 1, max: FILE_LONGEST.name })),
+});
+
+/** A file or folder to add (see `AddFile`). */
+export type AddFile = Static<typeof AddFile>;
+
+/** What a file is for, in a line, in place of what it `was` said to be for: as it was read. */
+export const DescribeFile = obj({
+	id: str(),
+	was: str({ max: FILE_LONGEST.about }),
+	about: str({ max: FILE_LONGEST.about }),
+});
+
+/** What a file is for (see `DescribeFile`). */
+export type DescribeFile = Static<typeof DescribeFile>;
+
 /** Where queued work goes: before all others, or out. */
 export const Arrange = { id: str(), to: oneOf("first", "out") };
 
@@ -509,6 +553,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		paused: bool(),
 		/** What the workspace remembers, by name. */
 		memory: arr(MemoryHead),
+		/** The files and folders people added, by when they did. */
+		files: arr(ProjectFile),
 		/** How threads work on code. */
 		work: union([WorkShown, nul()]),
 		/** The threads' own folders: those of threads the caller sees, and of ones archived since. */
@@ -557,6 +603,12 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		remember: method(MemoryChange, nul()),
 		/** Drops a note, unless someone changed it since it was read. */
 		forget: method(MemoryRead, nul()),
+		/** Names a file or folder to all sessions here; one that is named already stays as it is. */
+		addFile: method(AddFile, nul()),
+		/** Says what a file is for. */
+		describeFile: method(DescribeFile, nul()),
+		/** Names a file to nobody any more; it stays where it is. */
+		dropFile: method(obj({ id: str() }), nul()),
 		/** Marks a thread resolved, or opens it again. */
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
 		/** Puts queued work before all others, or takes it out. */
@@ -624,6 +676,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"paused",
 				"memory",
 				"recall",
+				"files",
 			],
 			atLeast: viewer,
 		},
@@ -670,6 +723,9 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"unschedule",
 				"setAlerts",
 				"testAlert",
+				"addFile",
+				"describeFile",
+				"dropFile",
 			],
 			atLeast: { people: editor, agents: admin },
 		},

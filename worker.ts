@@ -40,7 +40,7 @@ import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, Coordinato
 import { makeTool } from "./make-tool.ts";
 import { serveOwnChat } from "./own-chat.ts";
 import { heldBack, onlyReads } from "./own-work.ts";
-import { coordinatorText, memoryText, privateText, threadText } from "./prompts.ts";
+import { coordinatorText, filesText, memoryText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, memoryTools, noteTool, quietTool } from "./tools.ts";
@@ -147,14 +147,14 @@ function partOf(
 			return { again };
 		case "private":
 			// Its runs too: the coordinator hears of them once the session is shared again.
-			return { again, prompt: [sectionOf(held, objects)], hooks: [asked, ...before, ending] };
+			return { again, prompt: [sectionOf(held, objects), added(held, objects)], hooks: [asked, ...before, ending] };
 		case "coordinator":
 			return {
 				again,
 				description:
 					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room, suggest some for people to start, set a schedule for one. And its notes: read, keep, drop one.",
 				tools: [...coordinatorTools(held.thing), ...memoryTools(held.thing)],
-				prompt: [sectionOf(held, objects), remembered(held, objects)],
+				prompt: [sectionOf(held, objects), added(held, objects), remembered(held, objects)],
 				hooks: [asked, handingOn(objects), ending],
 			};
 		case "thread":
@@ -163,7 +163,7 @@ function partOf(
 				description:
 					"The workspace's coordinator: note in one line where your work stands, or say that a report needs nothing of it. And the workspace's notes: read, keep, drop one.",
 				tools: [noteTool(held.thing), quietTool(), ...memoryTools(held.thing)],
-				prompt: [sectionOf(held, objects), remembered(held, objects)],
+				prompt: [sectionOf(held, objects), added(held, objects), remembered(held, objects)],
 				hooks: [asked, ...before, ending],
 			};
 	}
@@ -208,17 +208,43 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 }
 
 /** The main conversation's list of what the workspace remembers: a section of its own, as it changes by itself. */
-function remembered(held: HeldCoordinator, objects: SessionObjects): PromptSection {
+const remembered = (held: HeldCoordinator, objects: SessionObjects) =>
+	listed("workspace_memory", held, objects, async (read, _main, ctx) =>
+		memoryText(await until(read.memory, () => true, ctx)),
+	);
+
+/** The main conversation's list of the files people added, a section of its own like that. */
+const added = (held: HeldCoordinator, objects: SessionObjects) =>
+	listed("workspace_files", held, objects, async (read, main, ctx) =>
+		filesText(await until(read.files, () => true, ctx), (await workedIn(main, objects, ctx))?.machine),
+	);
+
+/**
+ * A section `key` of the main conversation alone, with what `text` makes of the Coordinator (right after a start it may
+ * not be known yet, and is waited for).
+ */
+function listed(
+	key: string,
+	held: HeldCoordinator,
+	objects: SessionObjects,
+	text: (
+		read: NonNullable<ReturnType<typeof readOf>>,
+		main: ConversationKey,
+		ctx: Ctx<PiRoamPrincipal>,
+	) => Promise<string | undefined>,
+): PromptSection {
 	return {
-		key: "workspace_memory",
-		render: ({ conversationId }) => {
-			const read = withTicks(held.ref, "read");
-			return read === undefined || !isMain(conversationId, objects)
-				? undefined
-				: memoryText(read.memory.value ?? []);
+		key,
+		render: ({ conversationId }, context) => {
+			const read = readOf(held);
+			if (read === undefined || !isMain(conversationId, objects)) return undefined;
+			return chord(async (ctx) => text(read, conversationKey(conversationId), ctx), context);
 		},
 	};
 }
+
+/** The Coordinator as Read gives it. */
+const readOf = ({ ref }: HeldCoordinator) => withTicks(ref, "read");
 
 /** What is known of the folder, by conversation: a subagent may go on after the main one's run. */
 type Ready = Map<string, Promise<string>>;

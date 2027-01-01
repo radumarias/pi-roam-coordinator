@@ -6,6 +6,9 @@ import { LINE_MAX, type Made, type Outcome } from "./contract.ts";
 import type { Question, Said } from "./run.ts";
 import { toolName } from "./tool-names.ts";
 
+/** `text`, such as a name or what something is for, in one line. */
+export const inOneLine = (text: string) => text.trim().replace(/\s+/g, " ");
+
 /**
  * The line a thread shows of `text`: its first line with words, without Markdown's marks, cut at `LINE_MAX`. One that
  * only announces the next ("The line is:") takes it along, so it never stops where the news begins.

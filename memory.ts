@@ -7,11 +7,12 @@
 
 import { type Ctx, forbidden, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { MEMORY_MAX, type MemoryChange, type MemoryNote, type MemoryRead } from "./contract.ts";
-import { type Kept, MemoryStore, nameOf } from "./memory-store.ts";
+import { type Kept, MemoryStore } from "./memory-store.ts";
 import { messages } from "./messages.ts";
 import { ownOf, placed } from "./standing.ts";
 import type { Acting } from "./threads.ts";
 import { toolName } from "./tool-names.ts";
+import { inOneLine } from "./words.ts";
 
 /** Note `name` whole. */
 export function recall(acting: Acting, name: string, ctx: Ctx<PiRoamPrincipal>): Promise<MemoryNote> {
@@ -61,14 +62,14 @@ async function keeper(acting: Acting, root: Ctx<PiRoamPrincipal>): Promise<Memor
 }
 
 const none = (name: string) =>
-	invalid("args", `coordinator: there is no note named "${nameOf(name)}"`, {
+	invalid("args", `coordinator: there is no note named "${inOneLine(name)}"`, {
 		message: messages.message("memoryGone"),
 	});
 
 const changed = (name: string) =>
 	invalid(
 		"args",
-		`coordinator: note "${nameOf(name)}" was changed meanwhile: ${toolName("recall")} it and give its \`version\``,
+		`coordinator: note "${inOneLine(name)}" was changed meanwhile: ${toolName("recall")} it and give its \`version\``,
 		{ message: messages.message("memoryChanged") },
 	);
 
@@ -80,7 +81,7 @@ function refused(why: Exclude<Kept, "kept">, name: string) {
 		case "there":
 			return invalid(
 				"args",
-				`coordinator: there is a note named "${nameOf(name)}" already: to change it, ${toolName("recall")} it and give its \`version\` back with the whole new text`,
+				`coordinator: there is a note named "${inOneLine(name)}" already: to change it, ${toolName("recall")} it and give its \`version\` back with the whole new text`,
 				{ message: messages.message("memoryThere") },
 			);
 		case "changed":
@@ -88,7 +89,7 @@ function refused(why: Exclude<Kept, "kept">, name: string) {
 		case "gone":
 			return invalid(
 				"args",
-				`coordinator: note "${nameOf(name)}" was dropped meanwhile: keep it without \`version\` if it still holds`,
+				`coordinator: note "${inOneLine(name)}" was dropped meanwhile: keep it without \`version\` if it still holds`,
 				{ message: messages.message("memoryDropped") },
 			);
 		case "full":

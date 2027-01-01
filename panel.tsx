@@ -25,14 +25,16 @@ import { type ReactNode, useMemo } from "react";
 import styles from "./app.module.css";
 import { ContextTab } from "./context.tsx";
 import type { CoordinatorKind } from "./contract.ts";
+import { useFiles } from "./files-part.tsx";
 import { Branch } from "./folders.tsx";
 import { isAnyAtWork } from "./groups.ts";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
+import { OpenedFile } from "./opened-file.tsx";
 import { Overview } from "./overview.tsx";
 import { PauseBar } from "./pause-bar.tsx";
 import { ReadOnlyBar } from "./read-only-bar.tsx";
-import { type AppRoute, appRoute, CHAT, type Route, type Shown } from "./route.ts";
+import { type AppRoute, appRoute, CHAT, type FileRoute, nameAt, type Route, type Shown } from "./route.ts";
 import { ClosedThread } from "./slots.ts";
 import { type ThreadActs, ThreadHead } from "./thread-head.tsx";
 import type { ThreadsHeld } from "./threads-held.ts";
@@ -65,7 +67,7 @@ export type PanelProps = {
 /** The panel (see the file's head). */
 export function Panel(props: PanelProps) {
 	const { t } = useMessages(messages);
-	const { workspace, shown, route } = props;
+	const { workspace, held, shown, route } = props;
 	const links = useLinks();
 	switch (shown.kind) {
 		case "chat":
@@ -83,6 +85,17 @@ export function Panel(props: PanelProps) {
 					</div>
 				</Opened>
 			);
+		case "file":
+		case "folder": {
+			const { session } = held.data;
+			return (
+				<Opened name={<FileName spot={shown.spot} workspace={workspace} />} to={CONTEXT} workspace={workspace}>
+					{session === null ? null : (
+						<OpenedFile route={route} session={session} shown={shown} workspace={workspace} />
+					)}
+				</Opened>
+			);
+		}
 		case "thread":
 			return <OpenedThread {...props} session={shown.session} />;
 		case "target":
@@ -112,7 +125,7 @@ function Lists({ workspace, held, threads, shown }: PanelProps) {
 	const isIdle = threads.kind !== "ready" || (threads.count === 0 && queue.rows.length === 0);
 	const atWork = threads.kind === "ready" && isAnyAtWork(threads.groups);
 	const list = context ? (
-		<ContextTab workspace={workspace} />
+		<ContextTab held={held} workspace={workspace} />
 	) : (
 		<>
 			{isIdle && !paused ? null : <PauseBar atWork={atWork} configure={held.can.configure} paused={paused} />}
@@ -199,6 +212,12 @@ export function PanelTabs({
 }
 
 const NEW: AppRoute = { kind: "new" };
+
+/** What the file or folder at `spot` is called here. */
+function FileName({ workspace, spot }: { readonly workspace: WorkspaceId; readonly spot: FileRoute["spot"] }) {
+	const files = useFiles(workspace);
+	return nameAt(files.kind === "ready" ? files.held.data.files : [], spot);
+}
 
 /** What one of the lists opened, under its bar: back to the list `to`, and its name. */
 function Opened({

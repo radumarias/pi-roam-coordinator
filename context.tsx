@@ -1,4 +1,4 @@
-// The Context tab: the documents, widgets and boards made in the workspace and its threads, the newest first, each a
+// The Context tab: the files people added (`files-part.tsx`), and the documents, widgets and boards made in the workspace and its threads, the newest first, each a
 // link opening it in the panel, and Add for someone who may make one.
 
 import { Button, EmptyState } from "@earendil-works/elanor-react";
@@ -19,12 +19,24 @@ import {
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import styles from "./app.module.css";
 import { Results } from "./contract.ts";
+import { FilesPart } from "./files-part.tsx";
 import { HoldState } from "./hold-state.tsx";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
+import type { CoordinatorHeld } from "./panel.tsx";
 
-/** What was made in `workspace` and its threads (see the file's head). */
-export function ContextTab({ workspace }: { readonly workspace: WorkspaceId }) {
+/** The files people added and what was made in `workspace` and its threads (see the file's head). */
+export function ContextTab({ workspace, held }: { readonly workspace: WorkspaceId; readonly held: CoordinatorHeld }) {
+	return (
+		<div className={styles.groups} data-coordinator-context="">
+			<FilesPart configure={held.can.configure} session={held.data.session} workspace={workspace} />
+			<MadePart workspace={workspace} />
+		</div>
+	);
+}
+
+/** What was made there, the newest first, and Add. */
+function MadePart({ workspace }: { readonly workspace: WorkspaceId }) {
 	const { t } = useMessages(messages);
 	const results = useSelection(Results, { workspace });
 	const names = useTargetNames({
@@ -33,7 +45,7 @@ export function ContextTab({ workspace }: { readonly workspace: WorkspaceId }) {
 	const action = useAction();
 	if (results.kind !== "ready") return <HoldState hold={results} />;
 	return (
-		<div className={styles.groups} data-coordinator-context="">
+		<>
 			{results.rows.length === 0 ? (
 				<EmptyState.Root>
 					<EmptyState.Body>
@@ -45,6 +57,7 @@ export function ContextTab({ workspace }: { readonly workspace: WorkspaceId }) {
 				</EmptyState.Root>
 			) : (
 				<div className={styles.group}>
+					<h3 className={styles.heading}>{t("made")}</h3>
 					{results.rows.map((row) => (
 						<ResultRow
 							from={row.parent === workspace ? undefined : names.workspaces.get(row.parent)?.name}
@@ -65,7 +78,7 @@ export function ContextTab({ workspace }: { readonly workspace: WorkspaceId }) {
 			) : null}
 			<ErrorLine text={action.error} />
 			<Add workspace={workspace} />
-		</div>
+		</>
 	);
 }
 

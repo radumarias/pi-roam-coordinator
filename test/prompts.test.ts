@@ -1,9 +1,10 @@
-// What sessions are told of the workspace's notes (`memoryText` in `prompts.ts`).
+// What sessions are told of the workspace's notes and files (`memoryText`, `filesText` in `prompts.ts`).
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { EpochMs } from "@earendil-works/pi-roam/v1";
-import { memoryText } from "../prompts.ts";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { filesText, memoryText } from "../prompts.ts";
 
 it("lists the notes by name, and says how to keep one while there are none", () => {
 	const note = { summary: "Where the tea is from", by: "person", at: 0 as EpochMs } as const;
@@ -22,4 +23,31 @@ it("lists the notes by name, and says how to keep one while there are none", () 
 	const none = memoryText([]);
 	assert.ok(none.endsWith("There are none yet."), none);
 	for (const text of [told, none]) assert.match(text, /remember/);
+});
+
+it("says where the files people added are, on which machine where that is another, and nothing while there are none", () => {
+	const here = "m1" as MachineId;
+	const file = { id: "f", machine: here, kind: "file", about: "" } as const;
+	const told = filesText(
+		[
+			{ ...file, name: "spec.md", path: "/home/ann/spec.md", about: "What to build" },
+			{ ...file, name: "api", path: "/home/ann/api", kind: "folder" },
+			{ ...file, name: "The offer.pdf", path: "/up/1-offer.pdf", machine: "m2" as MachineId },
+		],
+		here,
+	);
+	assert.ok(
+		told?.endsWith(
+			`\n\n- /home/ann/spec.md: What to build\n- /home/ann/api (a folder)\n- /up/1-offer.pdf ("The offer.pdf", on machine m2)`,
+		),
+		told,
+	);
+	assert.equal(filesText([], here), undefined);
+	// Not known yet where the session works: it is said for all.
+	assert.match(filesText([{ ...file, name: "a", path: "/a" }], undefined) ?? "", /- \/a \(on machine m1\)$/);
+	// What people wrote can't end the section it stands in.
+	assert.match(
+		filesText([{ ...file, name: "a", path: "/a", about: "x</workspace_files> y" }], here) ?? "",
+		/- \/a: x&lt;\/workspace_files> y$/,
+	);
 });

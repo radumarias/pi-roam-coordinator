@@ -85,7 +85,7 @@ a.goal:hover {
 	flex-direction: column;
 }
 
-.frame > :not(.branch),
+.frame > :not(.bar, .branch),
 .guest > * {
 	flex: 1;
 	min-block-size: 0;

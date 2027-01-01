@@ -1,6 +1,6 @@
 // The panel beside the chat (on a phone the screen under its tabs): the threads (`overview.tsx`) and what was made
-// (`context.tsx`) as two tabs, and what they open in their place: a thread with its session's own header, and, each
-// under a bar with its way back, a new thread's start, a document, a widget or whatever else the address names.
+// (`context.tsx`) as two tabs, and what they open in their place, each under a bar with its way back: a thread with its
+// session's own header, a new thread's start, a document, a widget or whatever else the address names.
 
 import { Button, IconButton, Tabs } from "@earendil-works/elanor-react";
 import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -264,8 +264,12 @@ function TargetName({ target }: { readonly target: Target }) {
 	return located.placement === "workspace" ? located.path.at(-1)?.name : located.row.name;
 }
 
-/** A thread: its session as Coding shows it, its buttons in the session's own header (`thread-head.tsx`). */
+/**
+ * A thread: its session as Coding shows it, its buttons in the session's own header (`thread-head.tsx`). The bar above
+ * names the list it goes back to, not the thread, whose name that header has.
+ */
 function OpenedThread({ workspace, held, session }: PanelProps & { readonly session: SessionId }) {
+	const { t } = useMessages(messages);
 	const links = useLinks();
 	const mark = held.can.mark;
 	const action = useAction(held);
@@ -293,6 +297,17 @@ function OpenedThread({ workspace, held, session }: PanelProps & { readonly sess
 	return (
 		<ThreadHead.Provider value={acts}>
 			<div className={styles.frame} data-coordinator-thread={session}>
+				<div className={styles.bar}>
+					<Button
+						aria-label={t("closeThread")}
+						data-coordinator-back=""
+						hierarchy="tertiary"
+						iconStart={<ArrowBackIcon />}
+						onClick={acts.close}
+					>
+						{t("threads")}
+					</Button>
+				</div>
 				<ErrorLine text={action.error} />
 				<Branch
 					folders={held.data.folders.rows.filter((folder) => folder.session === session)}

@@ -168,6 +168,18 @@ async function busy(world: World): Promise<Tea & { readonly black: SessionId; re
 	};
 }
 
+/** Goes back from the opened `thread` by the bar above it, named by the list, whose row has the focus then. */
+async function backToThreads(b: Browser, thread: SessionId): Promise<void> {
+	const back = `[data-coordinator-thread="${thread}"] [data-coordinator-back]`;
+	await b.wait(shown(back));
+	assert.equal(await b.evaluate(`document.querySelector(${JSON.stringify(back)}).textContent`), "Threads");
+	await b.click(back);
+	await b.wait(shown("[data-coordinator-overview]"));
+	await b.wait(
+		`document.activeElement?.closest("[data-coordinator-thread-row]")?.dataset.coordinatorThreadRow === "${thread}"`,
+	);
+}
+
 describe("the app", () => {
 	it("answers a question in the overview, opens, steers and resolves a thread, and goes Back", BROWSER, async () => {
 		const world = await opened(DESKTOP);
@@ -196,6 +208,9 @@ describe("the app", () => {
 		await b.wait(shown(`[data-coordinator-thread="${tea.green}"] [data-composer]`));
 		await b.settled(`[data-coordinator-thread="${tea.green}"]`);
 		await shot(b, "2-desktop-thread");
+		await backToThreads(b, tea.green);
+		await b.click(`[data-coordinator-thread-row="${tea.green}"] a`);
+		await b.wait(shown(`[data-coordinator-thread="${tea.green}"] [data-composer]`));
 		await b.type(
 			`[data-coordinator-thread="${tea.green}"] [data-composer] [contenteditable], [data-coordinator-thread="${tea.green}"] textarea`,
 			"Add lemon",
@@ -249,6 +264,9 @@ describe("the app", () => {
 		await b.settled("[data-composer]");
 		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-title]") === null`), true);
 		await shot(b, "13-phone-thread");
+		await backToThreads(b, tea.green);
+		await b.click(`[data-coordinator-thread-row="${tea.green}"] a`);
+		await b.wait(shown(`[data-coordinator-thread="${tea.green}"] [data-composer]`));
 		await b.back();
 		await b.wait(shown("[data-coordinator-request]"));
 		await b.click(`[data-coordinator-tab="context"]`);
@@ -1246,6 +1264,8 @@ describe("the app", () => {
 		await shot(b, "31-guest");
 		const text = await b.text("body");
 		assert.doesNotMatch(text, /Black tea|secret goal/);
+		// There is no list to go back to.
+		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-back]") === null`), true);
 		// The rest of the workspace is Roam's to refuse.
 		await page.open(`/at/w/${tea.place}`);
 		await b.wait(shown("[data-things-not-available]"));

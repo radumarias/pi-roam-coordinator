@@ -608,32 +608,31 @@ describe("a coordinated workspace", () => {
 		});
 	});
 
-	it("is made by an agent asked to, where it may make places", async () => {
-		const make = `return await ${MAKE}({ workspace: ${JSON.stringify(world.pi)}, name: 'Tea', goal: 'Good tea' });`;
-		await startOn(world, await modelAnswering(world, [script(make), "Made."]));
-		const session = await newSession(world, world.pi, "Setup");
-		await as(world, world.owner, async (ctx) => {
-			const pi = withTicks(await ctx.get(Workspace, { workspace: world.pi }), "share")!;
-			await pi.setRole({ party: { kind: "agent", session }, role: "editor" }, ctx);
-		});
-		await say(world, session, "Set up a coordinator for tea");
-		await saidIn(world, session, (text) => text.includes("Made."), "the answer");
-		assert.deepEqual(await listedFor(world, world.owner), ["Root/Tea"]);
-	});
-
-	it("is made by an agent with the model a person asked for", async () => {
+	it("is made by an agent asked to, where it may make places, and has a model at once", async () => {
 		const asked = await modelAnswering(world, ["Hi."]);
-		const input = `{ workspace: ${JSON.stringify(world.pi)}, name: 'Tea', model: ${JSON.stringify(asked)} }`;
-		await startOn(world, await modelAnswering(world, [script(`return await ${MAKE}(${input});`), "Made."]));
-		const session = await newSession(world, world.pi, "Setup");
+		const input = { workspace: world.pi, goal: "Good tea" };
+		const makes = [{ name: "Tea" }, { name: "Black", model: asked }].map(
+			(more) => `await ${MAKE}(${JSON.stringify({ ...input, ...more })})`,
+		);
+		const maker = await modelAnswering(world, [script(`return [${makes.join(", ")}];`), "Made."]);
+		const session = await newSession(world, world.pi, "Setup", { model: maker });
 		await as(world, world.owner, async (ctx) => {
 			const pi = withTicks(await ctx.get(Workspace, { workspace: world.pi }), "share")!;
 			await pi.setRole({ party: { kind: "agent", session }, role: "editor" }, ctx);
 		});
-		await say(world, session, "Set up a coordinator for tea on that model");
+		await say(world, session, "Set up a coordinator for tea, and on that model one for black tea");
 		const said = await saidIn(world, session, (text) => text.includes("Made."), "the answer");
-		const tea = await teaAt(world, ids.workspace(/"workspace":\s*"([^"]+)"/.exec(said)![1]!));
-		assert.deepEqual(await steering(world, world.owner, tea.session, async ({ agent }) => agent.model.value), asked);
+		assert.deepEqual([...(await listedFor(world, world.owner))].sort(), ["Root/Black", "Root/Tea"]);
+		const places = [...said.matchAll(/"workspace":\s*"([^"]+)"/g)].map(([, id]) => id!).slice(-2);
+		const [tea, black] = await Promise.all(
+			places.map(async (place) => {
+				const made = await teaAt(world, ids.workspace(place));
+				return steering(world, world.owner, made.session, async ({ agent }) => agent.model.value);
+			}),
+		);
+		assert.deepEqual(black, asked);
+		// None is set for new sessions: the first one offered, as Roam begins with it.
+		assert.equal(tea?.thinking, "medium");
 	});
 
 	it("is not made by agents where the tool for it is switched off", async () => {

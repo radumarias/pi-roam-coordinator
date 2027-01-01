@@ -33,8 +33,8 @@ export function makeTool(here: () => SessionObjects["here"] | undefined) {
 			"starts a thread for each piece of work. `goal` what the work is for, in the person's words; `location` where " +
 			'its sessions work: `{ kind: "folder", location: { machine, folder } }`, or `{ kind: "scratch", machine }`, a ' +
 			"new folder for each (the nearest session defaults' when left out); `model` what it and its threads begin with, " +
-			"only when a person asked for one (ids from pi__providers__model_provider__models; the nearest session defaults' " +
-			"when left out); `private: true` hides it from people " +
+			"only when a person asked for one (ids from pi__providers__model_provider__models; when left out the nearest " +
+			"session defaults', else the first one offered); `private: true` hides it from people " +
 			`above. Answers \`{ workspace }\`. ${MAKER_NOTE}`,
 		parameters: obj({
 			workspace: WorkspaceId,

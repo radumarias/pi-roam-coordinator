@@ -1,6 +1,7 @@
-// What a thread begins with where its workspace has nothing set for new sessions: the coordinator's own. Without a model
-// Roam ends each run of it at once. Without a folder each session gets an empty one of its own, so what a thread made
-// was not where people, the coordinator or the next thread look for it.
+// What a coordinator begins with where no model is set for new sessions: the first one offered. And what a thread begins
+// with where its workspace has nothing set for them: the coordinator's own. Without a model Roam ends each run of it at
+// once. Without a folder each session gets an empty one of its own, so what a thread made was not where people, the
+// coordinator or the next thread look for it.
 
 import {
 	appendedPath,
@@ -14,11 +15,12 @@ import {
 	sleep,
 	ThingsList,
 	until,
+	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import type { Location, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { Gives, NEW_AGENTS } from "@earendil-works/pi-roam/v1/server";
 import { machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { listOffers } from "@earendil-works/pi-roam/v1/server/providers";
@@ -34,6 +36,24 @@ const KNOWN_MS = 2_000;
 const OFFERED_MS = 10_000;
 
 type Root = Ctx<PiRoamPrincipal>;
+
+/** The first model the nearest provider with any offers (they come nearest last), as Roam's own forms begin with it. */
+export function firstOffered(rows: readonly ProviderRows[]): ModelChoice | null {
+	const row = rows.findLast(({ models }) => models.length > 0);
+	const first = row?.models[0];
+	return row === undefined || first === undefined
+		? null
+		: { provider: row.provider, model: first.model, thinking: "medium" };
+}
+
+/** The first model new sessions in `place` are offered; `null` with none, or while that isn't known in time. */
+export async function modelOffered(place: WorkspaceId, root: Root): Promise<ModelChoice | null> {
+	const models = await root.get(SessionModels, { workspace: place, agents: "new" });
+	const listed = until(models.complete, (isComplete) => isComplete, root).then(() =>
+		withTicks(models, "worker")?.list({}, root),
+	);
+	return firstOffered((await Promise.race([listed, sleep(OFFERED_MS, root)])) ?? []);
+}
 
 /** Session `session`'s agent, and the model and the place its main conversation works with, `null` for none. */
 async function agentOf(session: SessionId, root: Root) {

@@ -15,14 +15,14 @@ import {
 	useMessages,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
-import { ModelPicker, useModelNotice, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
+import { firstOffered, ModelPicker, useModelNotice, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { LocationPicker, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useMemo, useState } from "react";
 import styles from "./app.module.css";
 import { PROJECTS, wantedIn } from "./clone.ts";
 import { CLONE_MAX, type CloneInput, GOAL_MAX } from "./contract.ts";
-import { firstModel } from "./first-model.ts";
 import { messages } from "./messages.ts";
+import { whyNone } from "./models.tsx";
 
 /** A new coordinated workspace's make input, as the form gives it. */
 export type CoordinatorInput = {
@@ -47,17 +47,14 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 	const [asked, setAsked] = useState<boolean>();
 	const [picked, setPicked] = useState<ModelChoice>();
 	const models = offered.kind === "ready" ? offered.rows : undefined;
-	// Shown before it is made, and what is shown is what is sent. Where what is set can't be read, the server takes that.
-	// The same one while nothing changes: the state below is told anew for another.
+	// As the server takes it, and sent as shown. Kept between renders: a new object each time would never settle the state.
 	const first = useMemo(
-		() =>
-			models === undefined || nearest.kind !== "ready" ? null : firstModel(models, nearest.defaults?.model ?? null),
-		[models, nearest],
+		() => (nearest.kind === "ready" ? (nearest.defaults?.model ?? firstOffered(models)) : null),
+		[nearest, models],
 	);
 	const model = picked ?? first;
-	const isLoading = picked === undefined && (offered.kind === "loading" || nearest.kind === "loading");
+	const isLoading = offered.kind === "loading" || nearest.kind === "loading";
 	const notice = useModelNotice(models, model);
-	const missing = offered.kind === "failed" ? offered.error : offered.kind === "unavailable" ? offered.why : notice;
 	const clones = project.trim() !== "";
 	// A project from GitHub is new here; what a folder holds isn't known.
 	const explores = asked ?? clones;
@@ -141,7 +138,7 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 				/>
 				<PrivateChoice checked={hidden} onChange={setHidden} />
 			</RowList>
-			<ErrorLine text={missing} />
+			<ErrorLine text={whyNone(offered) ?? notice} />
 		</div>
 	);
 }

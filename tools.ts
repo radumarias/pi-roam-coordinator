@@ -1,4 +1,4 @@
-// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, resolve), a thread's
+// The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, suggest, decide, resolve), a thread's
 // (note, quiet) and both's for what the workspace remembers (recall, remember, forget). Each is only in the main conversation and opens the Coordinator for its call as the agents; the server decides
 // who may do what. Those that hand work out (start, tell) are offered to the model itself, as the tools that read and
 // write files are: what it had to look up first was passed over for those. The rest is behind code mode in the
@@ -13,6 +13,7 @@ import {
 	Brief,
 	type CoordinatorId,
 	CoordinatorKind,
+	Decide,
 	EntryText,
 	Line,
 	MemoryChange,
@@ -21,6 +22,9 @@ import {
 	MemoryRead,
 	MessagesFrom,
 	Started,
+	SUGGESTED_MAX,
+	Suggest,
+	Suggested,
 	TextFrom,
 	Threads,
 	ThreadWords,
@@ -94,6 +98,8 @@ export function coordinatorTools(coordinator: CoordinatorId): readonly HarnessTo
 		stop(coordinator),
 		resolve(coordinator),
 		queue(coordinator),
+		suggest(coordinator),
+		decide(coordinator),
 	];
 }
 
@@ -104,7 +110,7 @@ function start(coordinator: CoordinatorId) {
 			"Starts a thread: a session of its own in this workspace that works on `brief`, beside the others. `title` a " +
 			"short name people recognize the work by; `brief` what to do, what it needs to know and what the result should " +
 			"be (it sees none of this conversation); `words` the person's own words, unchanged, only when all of what they wrote is this one thread's; leave it out when you split a message; `model` only " +
-			"when a person asked for one (ids from pi__providers__model_provider__models). Its report comes to you by " +
+			"when a person asked for one (ids from pi__providers__model_provider__models); `readOnly: true` for one that only looks something up, checks or plans: it can't change files. Its report comes to you by " +
 			"itself when its run ends, or, when it says that it needs nothing of you, with whatever wakes you next: so say in `brief` when you go on with its result. While as many threads work as the workspace allows, it waits in the queue and starts by itself: then the answer is `{ queued: { id, before } }`, `before` how much goes first, and `paused: true` in it when people paused all work. Else `{ thread, branch, shared }`: `branch` its own where it gets one, `shared` where it works in one folder with others.",
 		parameters: obj(Brief),
 		structuredOutputSchema: Started,
@@ -139,8 +145,8 @@ function reading(coordinator: CoordinatorId): readonly HarnessTool[] {
 			name: toolName("look"),
 			description:
 				"The workspace's threads as they stand, the last active first: `state` preparing (its folder is being made ready), working, asking (it waits for a person's answer), idle, failed or stopped, " +
-				"`line` where each says it stands, `branch` its own git branch, `resolved`, who started it (people start threads too); and `limit`, how " +
-				"many may work at once, with `working`, how many do; `queue` what waits for room, the next one first, `why` what keeps one from starting. Sessions people made Private are not among them.",
+				"`line` where each says it stands, `branch` its own git branch, `readOnly` one that changes no files, `resolved`, who started it (people start threads too); and `limit`, how " +
+				"many may work at once, with `working`, how many do; `queue` what waits for room, the next one first, `why` what keeps one from starting; `suggested` what you suggested and nobody decided on yet. Sessions people made Private are not among them.",
 			parameters: obj({}),
 			structuredOutputSchema: Threads,
 			scope: "main",
@@ -235,6 +241,37 @@ function queue(coordinator: CoordinatorId) {
 		scope: "main",
 		execute: async (args, _api, context) => {
 			await chord(async (ctx) => (await coordinating(coordinator, ctx)).arrange(args, ctx), context);
+			return answered({});
+		},
+	});
+}
+
+function suggest(coordinator: CoordinatorId) {
+	return defineTool({
+		name: toolName("suggest"),
+		description:
+			"Suggests threads instead of starting them: they stand in the list beside this conversation, where people start or " +
+			`dismiss each. \`threads\`: each as ${toolName("start")} takes it, with its whole \`brief\`, in the order you would ` +
+			`do them, at most ${SUGGESTED_MAX} at once. Answers \`{ suggested: [{ id, title }] }\`.`,
+		parameters: Suggest,
+		structuredOutputSchema: Suggested,
+		scope: "main",
+		execute: async (args, _api, context) =>
+			answered(await chord(async (ctx) => (await coordinating(coordinator, ctx)).suggest(args, ctx), context)),
+	});
+}
+
+function decide(coordinator: CoordinatorId) {
+	return defineTool({
+		name: toolName("decide"),
+		description:
+			`Starts or dismisses what you suggested, only when a person says so: \`ids\` from ${toolName("suggest")}'s answer or ` +
+			`${toolName("look")}, \`to\` "start" or "dismiss". They start by themselves, in order, once there is room. Answers \`{}\`.`,
+		parameters: obj(Decide),
+		structuredOutputSchema: obj({}),
+		scope: "main",
+		execute: async (args, _api, context) => {
+			await chord(async (ctx) => (await coordinating(coordinator, ctx)).decide(args, ctx), context);
 			return answered({});
 		},
 	});

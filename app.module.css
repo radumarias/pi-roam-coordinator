@@ -472,6 +472,7 @@ a.goal:hover {
 	flex: none;
 	display: flex;
 	flex-wrap: wrap;
+	align-items: baseline;
 	gap: var(--semantic-dimension-space-gap-small);
 	margin: 0;
 	padding: var(--semantic-dimension-space-padding-x-small) var(--edge);

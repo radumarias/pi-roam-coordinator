@@ -42,6 +42,7 @@ function grouped(
 	const groups = groupThreads(rows, {
 		notes: new Map(notes),
 		requests: new Map(of(asking).map((session) => [session, ["a request"]])),
+		readOnly: new Set(),
 		folders: new Map(rows.flatMap(({ name, session }) => (folders[name] ? [[session, folders[name]]] : []))),
 		pulls: new Map(
 			rows.flatMap(({ name, session }) => {
@@ -193,6 +194,7 @@ describe("the overview's groups", () => {
 				threads.map(({ session }) => [session, { session, line: "I asked", resolved: false, asking: true }]),
 			),
 			requests: new Map(),
+			readOnly: new Set(),
 			folders: new Map(),
 			pulls: new Map(),
 			markOf,

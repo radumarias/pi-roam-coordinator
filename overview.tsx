@@ -20,7 +20,7 @@ import {
 import { reasonOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { Fragment, useEffect, useRef } from "react";
 import styles from "./app.module.css";
-import type { CoordinatorKind, QueuedWork, ThreadFolder } from "./contract.ts";
+import type { CoordinatorKind, QueuedWork, Suggestion, ThreadFolder } from "./contract.ts";
 import { KeptFolders } from "./folders.tsx";
 import { GROUPS, type Group, type Thread } from "./groups.ts";
 import { HoldState } from "./hold-state.tsx";
@@ -29,6 +29,7 @@ import { PullLink } from "./pull-link.tsx";
 import { QueueList } from "./queue-list.tsx";
 import { ClosedThread, ResolvedOpen } from "./slots.ts";
 import { StatusMark } from "./status-mark.tsx";
+import { SuggestList } from "./suggest-list.tsx";
 import type { ThreadsHeld } from "./threads-held.ts";
 
 /** The Coordinator as someone who marks threads resolved holds it. */
@@ -39,6 +40,7 @@ export function Overview({
 	threads,
 	folders,
 	queue,
+	suggested,
 	workspace,
 	resolve,
 }: {
@@ -47,13 +49,16 @@ export function Overview({
 	readonly folders: readonly ThreadFolder[];
 	/** What waits for room: shown under the threads at work. */
 	readonly queue: readonly QueuedWork[];
+	/** What the coordinator suggests: shown above the threads. */
+	readonly suggested: readonly Suggestion[];
 	readonly workspace: WorkspaceId;
 	/** What a reader who may resolve does it with. */
 	readonly resolve: Resolve | undefined;
 }) {
 	const { t } = useMessages(messages);
 	if (threads.kind !== "ready") return <HoldState hold={threads} />;
-	if (threads.count === 0 && queue.length === 0 && !folders.some(({ state }) => state === "kept"))
+	const nothing = threads.count === 0 && queue.length === 0 && suggested.length === 0;
+	if (nothing && !folders.some(({ state }) => state === "kept"))
 		return (
 			<EmptyState.Root data-coordinator-no-threads="">
 				<EmptyState.Body>
@@ -66,6 +71,7 @@ export function Overview({
 		);
 	return (
 		<div className={styles.groups} data-coordinator-overview="">
+			<SuggestList decide={resolve} suggested={suggested} />
 			{GROUPS.map((group) => {
 				const rows = threads.groups.get(group)!;
 				const list = rows.map((thread) => (
@@ -186,13 +192,14 @@ function Row({
 							</span>
 						) : null}
 					</span>
-					{state !== undefined || thread.line !== "" ? (
+					{state !== undefined || thread.readOnly || thread.line !== "" ? (
 						<span className={styles.line}>
 							{state === undefined ? null : (
 								<span data-coordinator-state={state}>
 									{t(state === "preparing" ? "preparingFolder" : state)}
 								</span>
 							)}
+							{thread.readOnly ? <span data-coordinator-only-reads="">{t("onlyReads")}</span> : null}
 							{thread.line === "" ? null : <span>{thread.line}</span>}
 						</span>
 					) : null}

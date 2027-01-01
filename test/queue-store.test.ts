@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Reference } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { CoordinatorKind } from "../contract.ts";
+import { CoordinatorKind, SUGGESTED_MAX } from "../contract.ts";
 import { isNews, newsId, QueueStore, serveQueueStore } from "../queue-store.ts";
 import { storeHost } from "./store-host.ts";
 
@@ -143,4 +143,44 @@ it("keeps the news of a thread's pull request apart from its other work, its new
 	await store.sending({ id }, context);
 	assert.equal(await news(id, "Three failed"), false);
 	assert.equal(await store.text({ id }, context), "Two failed");
+});
+
+it("keeps what is suggested in its order, and has it wait last once started, or go, whole and once", async () => {
+	const task = (id: string) => {
+		return { id, title: id, text: `Do ${id}`, line: `Line ${id}`, model: null, code: true, readOnly: id === "b" };
+	};
+	const suggested = async (coordinator = COORDINATOR) =>
+		(await store.suggested.of.page({ coordinator }, 100, context)).items;
+	const suggest = (coordinator: typeof COORDINATOR, ...ids: string[]) =>
+		store.suggest({ coordinator, tasks: ids.map(task) }, context);
+	const decide = (to: "start" | "dismiss", ...ids: string[]) =>
+		store.decide({ coordinator: COORDINATOR, ids, to }, context);
+	await add("waits");
+	assert.equal(await suggest(COORDINATOR, "b", "a"), true);
+	assert.equal(await suggest(COORDINATOR, "c", "d"), true);
+	assert.equal(await suggest(OTHER, "x"), true);
+	await close();
+	await open();
+	assert.deepEqual(
+		(await suggested()).map(({ id, line, readOnly }) => [id, line, readOnly]),
+		[
+			["b", "Line b", true],
+			["a", "Line a", false],
+			["c", "Line c", false],
+			["d", "Line d", false],
+		],
+	);
+	// In their own order; another's, or one that is gone, is left out.
+	assert.equal(await decide("start", "a", "x", "b", "gone"), true);
+	assert.equal(await decide("start", "a", "b"), false);
+	assert.equal(await decide("dismiss", "c"), true);
+	assert.equal(await decide("dismiss", "c"), false);
+	assert.deepEqual([await items(), (await suggested()).map(({ id }) => id)], [["waits", "b", "a"], ["d"]]);
+	assert.equal(await store.text({ id: "a" }, context), "Do a");
+	const many = Array.from({ length: SUGGESTED_MAX }, (_one, at) => `many ${at}`);
+	assert.equal(await suggest(COORDINATOR, ...many), false);
+	assert.equal(await suggest(COORDINATOR, ...many.slice(1)), true);
+	assert.equal((await suggested()).length, SUGGESTED_MAX);
+	await store.clear({ coordinator: COORDINATOR }, context);
+	assert.deepEqual([(await suggested()).length, (await suggested(OTHER)).length], [0, 1]);
 });

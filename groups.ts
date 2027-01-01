@@ -30,6 +30,8 @@ export type Thread<R = unknown> = ThreadRow & {
 	readonly requests: readonly R[];
 	/** Its own folder is being made ready: it hears its task after that. */
 	readonly preparing: boolean;
+	/** It changes no files. */
+	readonly readOnly: boolean;
 	/** The pull request of its branch. */
 	readonly pull: ThreadPull | undefined;
 };
@@ -53,6 +55,8 @@ export function groupThreads<R>(
 		/** How the threads' own folders stand. */
 		readonly folders: ReadonlyMap<string, FolderState>;
 		readonly pulls: ReadonlyMap<string, ThreadPull>;
+		/** The threads that only read. */
+		readonly readOnly: ReadonlySet<SessionId>;
 		readonly markOf: (row: RowStatus) => SessionStatus;
 		/** The reader's read mark on a row; `undefined`: never opened. */
 		readonly readAt: (row: RowStatus) => number | undefined;
@@ -77,6 +81,7 @@ export function groupThreads<R>(
 			asking: note?.asking === true && !resumed,
 			requests: facts.requests.get(row.session) ?? NONE,
 			preparing,
+			readOnly: facts.readOnly.has(row.session),
 			pull: facts.pulls.get(row.session),
 		};
 		groups.get(groupOf(thread, facts.now))!.push(thread);

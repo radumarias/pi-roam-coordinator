@@ -22,6 +22,8 @@ export function coordinatorCards(self: FacetSelf): void {
 	card("stop", "agent", "cardStop");
 	card("resolve", "agent", "cardResolve");
 	card("queue", "agent", "cardQueue");
+	card("suggest", "agent", "cardSuggest");
+	card("decide", "agent", "cardDecide");
 	card("look", "read", "cardLook");
 	card("answers", "read", "cardAnswers");
 	card("read", "read", "cardAnswers");

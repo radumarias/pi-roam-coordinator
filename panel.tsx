@@ -31,13 +31,24 @@ import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
 import { Overview } from "./overview.tsx";
 import { PauseBar } from "./pause-bar.tsx";
+import { ReadOnlyBar } from "./read-only-bar.tsx";
 import { type AppRoute, appRoute, CHAT, type Route, type Shown } from "./route.ts";
 import { ClosedThread } from "./slots.ts";
 import { type ThreadActs, ThreadHead } from "./thread-head.tsx";
 import type { ThreadsHeld } from "./threads-held.ts";
 
 /** What the app reads of the Coordinator. */
-export const COORDINATOR_READ = ["goal", "session", "threads", "folders", "pulls", "queue", "paused"] as const;
+export const COORDINATOR_READ = [
+	"goal",
+	"session",
+	"threads",
+	"folders",
+	"pulls",
+	"queue",
+	"suggested",
+	"readOnly",
+	"paused",
+] as const;
 
 /** The Coordinator as the app holds it. */
 export type CoordinatorHeld = Held<typeof CoordinatorKind.contract, typeof COORDINATOR_READ>;
@@ -108,6 +119,7 @@ function Lists({ workspace, held, threads, shown }: PanelProps) {
 			<Overview
 				folders={held.data.folders.rows}
 				queue={queue.rows}
+				suggested={held.data.suggested}
 				resolve={held.can.mark}
 				threads={threads}
 				workspace={workspace}
@@ -259,6 +271,7 @@ function OpenedThread({ workspace, held, session }: PanelProps & { readonly sess
 					folder={held.data.folders.rows.find((folder) => folder.session === session)}
 					pull={held.data.pulls.rows.find((pull) => pull.session === session)}
 				/>
+				{held.data.readOnly.includes(session) ? <ReadOnlyBar mark={mark} thread={session} /> : null}
 				<SessionFrame session={session} />
 			</div>
 		</ThreadHead.Provider>

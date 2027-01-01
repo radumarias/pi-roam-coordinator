@@ -39,7 +39,7 @@ import { serveAtWork } from "./at-work.ts";
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
 import { serveOwnChat } from "./own-chat.ts";
-import { heldBack } from "./own-work.ts";
+import { heldBack, onlyReads } from "./own-work.ts";
 import { coordinatorText, memoryText, privateText, threadText } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
@@ -106,7 +106,7 @@ export default defineFacet((host, self) => {
 			: partOf(
 					held,
 					objects,
-					[asked, readying(held, objects, folder)],
+					[asked, writing(held), readying(held, objects, folder)],
 					ending(held, objects, questions, turns, folder),
 				);
 	});
@@ -145,7 +145,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, before: Hook[], 
 			return {
 				again,
 				description:
-					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room. And its notes: read, keep, drop one.",
+					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve, change what waits for room, suggest some for people to start. And its notes: read, keep, drop one.",
 				tools: [...coordinatorTools(held.thing), ...memoryTools(held.thing)],
 				prompt: [sectionOf(held, objects), remembered(held, objects)],
 				hooks: [handingOn(objects), ending],
@@ -186,13 +186,14 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 				case "none":
 					return undefined;
 				case "private":
-					return privateText({ goal });
+					return privateText({ goal, readOnly: isReading(held) });
 				case "coordinator":
 					return coordinatorText({ goal });
 				case "thread":
 					return threadText({
 						goal,
 						isBeside: isMadeFor(read.session.value, objects.agent.location.value?.folder),
+						readOnly: isReading(held),
 					});
 			}
 		},
@@ -244,6 +245,23 @@ function readying(held: HeldCoordinator, objects: SessionObjects, folder: Ready)
 		},
 	});
 }
+
+/** Refuses the tools that change files in a thread that only reads, to its subagents too. */
+function writing(held: HeldCoordinator): Hook {
+	return hook(ToolTask, {
+		beforeTool: async ({ name }, _api, context) => {
+			const why = onlyReads(name);
+			const read = withTicks(held.ref, "read");
+			if (why === undefined || read === undefined) return undefined;
+			// Right after a start it may not be known yet.
+			const reads = await chord((ctx) => until(read.onlyReads, () => true, ctx), context);
+			return reads ? { block: why } : undefined;
+		},
+	});
+}
+
+/** Whether this session is a thread that only reads. */
+const isReading = ({ ref }: HeldCoordinator) => withTicks(ref, "read")?.onlyReads.value === true;
 
 /** Has the coordinator hand work on instead of doing it (see `own-work.ts`). */
 function handingOn(objects: SessionObjects): Hook {

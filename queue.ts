@@ -7,7 +7,6 @@ import {
 	type Ctx,
 	contribute,
 	type FacetHost,
-	forbidden,
 	invalid,
 	type PiRoamPrincipal,
 	reportError,
@@ -22,13 +21,13 @@ import type { CoordinatorId } from "./contract.ts";
 import { heard } from "./follow-store.ts";
 import { isNewsStill } from "./following.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { isNews, QueueStore, type StoredQueued } from "./queue-store.ts";
+import { isNews, onlyReads, QueueStore, type StoredQueued } from "./queue-store.ts";
 import { authorNamed } from "./reports.ts";
 import { giving, hasRoom, nextOf, QUEUE_MAX, waiting } from "./room.ts";
 import { Beside, scoped } from "./scope.ts";
 import { isHome, type Own, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
-import { type Acting, give, handOver, isCoordinator, make } from "./threads.ts";
+import { type Acting, give, handOver, inWorkspace, make } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 import { type Held, heldText } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
@@ -186,7 +185,7 @@ async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root)
 			? await make(
 					acting,
 					own,
-					item,
+					{ ...item, readOnly: onlyReads(id) },
 					async (thread, folder, kept) =>
 						// Its own reference: the loop's ends with the plugin's version, and the thread is there.
 						(await kept.get(QueueStore, {})).made({ id, thread, folder }, kept),
@@ -213,32 +212,24 @@ async function tellHeld(known: Omit<Acting, "caller">, untold: readonly Held[], 
 	}
 }
 
-/**
- * Changes the queue's order, or takes work out: the coordinator's, and anyone's who may mark threads in its workspace,
- * `opened` where they hold it: a role in one thread alone is none over the others' work.
- */
+/** Changes the queue's order, or takes work out (see `inWorkspace` for who may). */
 export function arrange(
 	acting: Acting,
 	opened: WorkspaceId,
 	{ id, to }: { readonly id: string; readonly to: "first" | "out" },
 	ctx: Root,
 ): Promise<null> {
-	const { caller, queue, coordinator, next } = acting;
+	const { queue, coordinator, next } = acting;
+	const act = async (_own: Own, root: Root) => {
+		const item = { id, coordinator };
+		const { items } = isNews(id) ? await queue.items.of.page({ coordinator }, QUEUE_MAX, root) : { items: [] };
+		const isThere = await (to === "first" ? queue.first(item, root) : queue.remove(item, root));
+		if (!isThere) throw invalid("args", `coordinator: nothing with the id ${id} waits: it started, or was taken out`);
+		const news = to === "out" ? items.find((one) => one.id === id) : undefined;
+		if (news !== undefined) await heard(news, root);
+		next.ring();
+		return null;
+	};
 	// Not while it is being given.
-	return giving(acting, () =>
-		acting.host().root(async (root) => {
-			const own = await ownOf(acting, root);
-			if (caller.kind === "agent") await isCoordinator(acting, own, root);
-			else if (opened !== own.place) throw forbidden("coordinator: the queue is changed in its workspace");
-			const item = { id, coordinator };
-			const { items } = isNews(id) ? await queue.items.of.page({ coordinator }, QUEUE_MAX, root) : { items: [] };
-			const isThere = await (to === "first" ? queue.first(item, root) : queue.remove(item, root));
-			if (!isThere)
-				throw invalid("args", `coordinator: nothing with the id ${id} waits: it started, or was taken out`);
-			const news = to === "out" ? items.find((one) => one.id === id) : undefined;
-			if (news !== undefined) await heard(news, root);
-			next.ring();
-			return null;
-		}, ctx),
-	);
+	return giving(acting, () => inWorkspace(acting, opened, act, ctx));
 }

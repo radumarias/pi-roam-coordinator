@@ -51,6 +51,7 @@ import {
 	FIRST_LIMIT,
 	MEMORY_MAX,
 	Results,
+	SUGGESTED_MAX,
 	type ThreadNote,
 	type ThreadPull,
 } from "./contract.ts";
@@ -68,11 +69,13 @@ import { servePulls } from "./pulls.ts";
 import { arrange, serveQueue } from "./queue.ts";
 import { QueueStore, serveQueueStore } from "./queue-store.ts";
 import { QuietStore, serveQuietStore } from "./quiet-store.ts";
+import { ReadOnlyStore, serveReadOnlyStore } from "./read-only-store.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
 import { QUEUE_MAX, shownQueue } from "./room.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
-import { answers, look, note, read, resolve, send, start, stop, tell } from "./threads.ts";
+import { decide, suggest } from "./suggest.ts";
+import { answers, letWrite, look, note, read, resolve, send, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
 import { serveWorkStore, WorkStore } from "./work-store.ts";
 import { askSoon, ready, serveWork, setWork, shownFolders, shownWork } from "./worktrees.ts";
@@ -106,6 +109,7 @@ export default defineFacet((host, self) => {
 	serveQuietStore(host);
 	serveMemoryStore(host);
 	servePauseStore(host);
+	serveReadOnlyStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -115,6 +119,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(PullStore, {})).forget({ session }, ctx);
 		await (await ctx.get(FollowStore, {})).forget({ session }, ctx);
 		await (await ctx.get(QuietStore, {})).forget({ session }, ctx);
+		await (await ctx.get(ReadOnlyStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -179,6 +184,7 @@ export default defineFacet((host, self) => {
 			const followStore = self.get(FollowStore, {});
 			const memory = self.get(MemoryStore, {});
 			const pauses = self.get(PauseStore, {});
+			const readers = self.get(ReadOnlyStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -199,10 +205,16 @@ export default defineFacet((host, self) => {
 				return row;
 			};
 			/** The sessions here that the caller sees, as one text: a turn in a thread, which changes its row, changes nothing. */
-			const seenSessions = () =>
+			const readSessions = () =>
 				self.derive([self.get(Workspace, { workspace }).children], ([{ rows }]) =>
 					rows.flatMap((row) => (row.presence.kind === "present" ? [row.workspace] : [])).join(" "),
 				);
+			let sessions: ReturnType<typeof readSessions> | undefined;
+			/** The same, read once for the members below. */
+			const seenSessions = () => {
+				sessions ??= readSessions();
+				return sessions;
+			};
 			return {
 				goal: () => self.derive([theRow()], ([own]) => own?.goal ?? null),
 				// Cast: `""` until made, else the id the store was given.
@@ -311,6 +323,22 @@ export default defineFacet((host, self) => {
 						return { rows: own === null ? [] : shownQueue(rows, names), moreAfter };
 					});
 				},
+				suggested: () => {
+					const kept = self.liveQuery(queue.suggested.of, { coordinator }, { first: SUGGESTED_MAX });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
+				},
+				readOnly: () => {
+					const kept = self.liveQuery(readers.marks.of, { coordinator }, { first: NOTES_MAX });
+					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
+						const visible = new Set(sessions.split(" "));
+						return own === null ? [] : rows.flatMap(({ session }) => (visible.has(session) ? [session] : []));
+					});
+				},
+				onlyReads: () => {
+					const sessions = caller.kind === "agent" ? [caller.session] : [];
+					const kept = self.liveQuery(readers.marks.ofSessions, { coordinator, sessions }, { first: 1 });
+					return self.derive([kept], ([{ rows }]) => rows.length > 0);
+				},
 				paused: () => {
 					const kept = self.liveQuery(pauses.pauses.of, { coordinator }, { first: 1 });
 					return self.derive([theRow(), kept], ([own, { rows }]) => own !== null && rows.length > 0);
@@ -327,6 +355,12 @@ export default defineFacet((host, self) => {
 				remember: (args, ctx) => remember(acting, args, ctx),
 				forget: (args, ctx) => forget(acting, args, ctx),
 				arrange: (args, ctx) => arrange(acting, workspace, args, ctx),
+				suggest: (args, ctx) => suggest(acting, args, ctx),
+				decide: (args, ctx) => decide(acting, workspace, args, ctx),
+				letWrite: async ({ thread }, ctx) => {
+					const seen = (await until(seenSessions(), () => true, ctx)).split(" ");
+					return letWrite(acting, workspace, thread, seen.includes(thread), ctx);
+				},
 				setWork: (changes, ctx) =>
 					host().root(
 						async (root) => setWork({ coordinator, work, caller }, await ownOf(known, root), changes, root),
@@ -394,6 +428,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(QuietStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(MemoryStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(PauseStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(ReadOnlyStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

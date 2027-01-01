@@ -563,8 +563,14 @@ a.goal:hover {
 
 .acts {
 	display: flex;
+	align-items: center;
 	justify-content: flex-end;
 	gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* Under the rows it belongs to. */
+.tries {
+	padding-block-start: var(--semantic-dimension-space-gap-small);
 }
 
 .days {

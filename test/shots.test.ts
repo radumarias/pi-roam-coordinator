@@ -4,7 +4,10 @@
 // screenshots there. Runs only with `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
@@ -35,13 +38,14 @@ import {
 	type Viewport,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { CoordinatorApp } from "../contract.ts";
+import { type AlertsShown, CoordinatorApp } from "../contract.ts";
 import { FollowStore } from "../follow-store.ts";
 import { coordinatorPlugin } from "../plugin.ts";
 import { PullStore } from "../pull-store.ts";
 import { ghAnswers } from "./gh.ts";
 import { git, testRepo } from "./repo.ts";
 import {
+	alertsFor,
 	as,
 	coordinating,
 	coordinatingAs,
@@ -53,6 +57,7 @@ import {
 	moving,
 	newSession,
 	notesOf,
+	noticesFor,
 	pluginCopy,
 	questionsFor,
 	saidIn,
@@ -377,9 +382,7 @@ describe("the app", () => {
 		await b.click(`[data-coordinator-schedule-day="6"]`);
 		await b.type(field("at"), "x");
 		await b.wait(`document.querySelector("[data-coordinator-schedule-save]").disabled`);
-		await b.evaluate(
-			`(() => { const at = document.querySelector('${field("at")}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(at, ""); at.dispatchEvent(new Event("input", { bubbles: true })); })()`,
-		);
+		await emptied(b, field("at"));
 		await b.type(field("at"), "7:30");
 		await b.click("[data-coordinator-schedule-save]");
 		await b.wait(says("07:30"));
@@ -402,6 +405,88 @@ describe("the app", () => {
 		await b.click("[data-coordinator-schedule-drop]");
 		await b.click("[data-coordinator-schedule-drops] button:last-of-type");
 		await b.wait(`document.querySelector("${row}") === null`);
+	});
+
+	it("sets who is told of what, and tells of it in a browser nobody looks at", BROWSER, async () => {
+		const got: string[] = [];
+		const service = createServer((request, response) => {
+			got.push(String(request.headers.title));
+			request.resume();
+			response.end();
+		});
+		service.listen(0, "127.0.0.1");
+		await once(service, "listening");
+		try {
+			const world = await opened(DESKTOP);
+			const ask = script(
+				`return await tools.pi__things__workspace__ask({ question: 'Oak?', choices: ['Yes', 'No'] });`,
+			);
+			const start = async (title: string) => {
+				const model = await modelAnswering(world, [ask, "I asked."]);
+				await coordinatingAs(world, tea, (ref, ctx) => ref.start({ title, brief: "Ask", model }, ctx));
+			};
+			const tea = await coordinatorAnswering(world, ["Hi."]);
+			const b = page.browser;
+			const alerts = (test: (now: AlertsShown) => boolean, what: string) => alertsFor(world, tea, test, what);
+			await page.open(`/at/w/${tea.place}`);
+			await b.click("[data-coordinator-goal-link]");
+			await b.click(`[data-coordinator-alert-event="done"]`);
+			await alerts(({ events }) => events.length === 4, "one more event");
+			await b.click("[data-coordinator-alert-open]");
+			await b.type("[data-coordinator-alert-address]", "tea");
+			assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-alert-save]").disabled`), true);
+			await emptied(b, "[data-coordinator-alert-address]");
+			const { port } = service.address() as AddressInfo;
+			await b.type("[data-coordinator-alert-address]", `http://127.0.0.1:${port}/tea`);
+			await b.click("[data-coordinator-alert-form] button");
+			await b.click(`[data-pick-option="ntfy"]`);
+			await shot(b, "71-alert-address");
+			await b.click("[data-coordinator-alert-save]");
+			await alerts(({ to }) => to !== "", "the address");
+			// The sheet, once gone, has the page back where it was, away from a button already scrolled to.
+			await b.settled("[data-coordinator-settings-screen]");
+			await b.click("[data-coordinator-alert-test]");
+			await b.wait(`document.querySelector("[data-coordinator-alert-tested]") !== null`);
+			assert.deepEqual(got, ["Tea: this is a test"]);
+
+			// A browser that asks nobody, and a page nobody looks at.
+			await b.evaluate(
+				`(() => { window.told = []; window.Notification = class { static permission = "default"; static async requestPermission() { this.permission = "granted"; return "granted"; } constructor(title, options) { window.told.push({ title, ...options }); this.close = () => {}; window.last = this; } }; document.hasFocus = () => false; })()`,
+			);
+			await b.click("[data-coordinator-alerts-here]");
+			await b.wait(
+				`document.querySelector("[data-coordinator-alerts-here]").getAttribute("aria-checked") === "true"`,
+			);
+			await b.settled("[data-coordinator-settings-screen]");
+			await shot(b, "72-alerts");
+			await start("Green");
+			await b.wait("window.told.length === 2");
+			const [tried, told] = await b.evaluate<readonly { title: string; body: string }[]>("window.told");
+			// Switched on, it shows that it can.
+			assert.equal(tried!.title, "Alerts in this browser");
+			assert.equal(told!.title, "Tea: Green asks you something");
+			assert.match(told!.body, /Oak\?/);
+			await b.evaluate("window.last.onclick()");
+			await b.wait(`document.querySelector("[data-coordinator-settings-screen]") === null`);
+			const thread = (await sessionsIn(world, world.owner, tea.place, ({ length }) => length === 2, "it")).get(
+				"Green",
+			);
+			await b.wait(`location.pathname.includes("${thread}")`);
+
+			// Another tab is looked at: what is on the screen there is no alert here.
+			await b.evaluate(
+				`new Promise((held) => { void navigator.locks.request("radumarias.coordinator.looked-at", { mode: "shared" }, () => new Promise((free) => { window.free = free; held(); })); })`,
+			);
+			await start("Black");
+			await noticesFor(world, world.owner, tea, ({ length }) => length === 2, "the second");
+			// Time for the page to hear of it, too.
+			await b.evaluate("new Promise((done) => setTimeout(done, 1000)).then(window.free)");
+			await start("White");
+			await b.wait("window.told.length === 3");
+			assert.equal(await b.evaluate("window.told[2].title"), "Tea: White asks you something");
+		} finally {
+			service.close();
+		}
 	});
 
 	it("pauses all work and has it go on", BROWSER, async () => {
@@ -827,6 +912,12 @@ describe("the app", () => {
 		await b.wait(shown("[data-things-not-available]"));
 	});
 });
+
+/** Takes out what was typed in the field `selector` matches. */
+const emptied = (b: Browser, selector: string) =>
+	b.evaluate(
+		`(() => { const at = document.querySelector('${selector}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(at, ""); at.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+	);
 
 /** Saves the page as `<name>.png` in `COORDINATOR_SHOTS`, where that is given. */
 async function shot(b: Browser, name: string): Promise<void> {

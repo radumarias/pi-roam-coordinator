@@ -76,12 +76,18 @@ export function serveCloner(host: FacetHost<PiRoamPrincipal>): void {
 	});
 }
 
+/** The computer Pi runs on, where it is one to work on. */
+export async function thisMachine(ctx: Root): Promise<MachineId | undefined> {
+	const found = (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value;
+	// Cast: the only thing of that kind; `""` where there is none.
+	return found === "" ? undefined : (found as MachineId);
+}
+
 /** Where a project is cloned into, as a location to be checked like any: a scratch choice for the usual folder. */
 export async function cloneTarget({ into }: CloneInput, ctx: Root): Promise<LocationChoiceInput> {
 	if (into !== undefined) return { kind: "folder", location: into };
-	// Cast: the only thing of that kind; `""` where there is none.
-	const machine = (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value as MachineId | "";
-	if (machine === "")
+	const machine = await thisMachine(ctx);
+	if (machine === undefined)
 		throw forbidden("coordinator: no machine to clone on", { message: messages.message("noMachine") });
 	return { kind: "scratch", machine };
 }

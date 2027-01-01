@@ -27,6 +27,7 @@ import {
 	placeOf,
 	type Remark,
 } from "./github-details.ts";
+import { notify } from "./notify.ts";
 import { newsId, QueueStore } from "./queue-store.ts";
 import { giving, type Queueing, toHear } from "./room.ts";
 import { type Known, ownOf, pullsOf, rowsOf, type Standing, settles, standing } from "./standing.ts";
@@ -107,6 +108,10 @@ export async function followUp({ turns, next, keep }: Given, open: Open, root: R
 		const isAsBefore = (await follows.one({ session }, root))?.waits?.id === waits?.id;
 		const isGone = isThere && (await queue.text({ id: waits.id }, root)) === "";
 		if (now.working.has(session) || !isAsBefore || !(await followsSet(coordinator, root)).follows) return;
+		if (isStuck && kept?.isStuck !== true) {
+			const news = { session, key: `${url}:${looked.commit}`, text: `#${number}`, url };
+			await notify(coordinator, { event: "fails", ...news }, root);
+		}
 		const row = { coordinator, session, url, isStuck, others: others + after.aside.length, givenAt, doneAt };
 		// What it can't hear now, what waits, and what isn't all known yet is looked at again however it stands then.
 		const again = { ...row, looked: "" };

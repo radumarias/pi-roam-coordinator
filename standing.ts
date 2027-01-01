@@ -56,6 +56,12 @@ export async function placed(workspace: WorkspaceId, root: Ctx<PiRoamPrincipal>)
 	}
 }
 
+/** What `session` is called, where everyone in the workspace of `own` may see it now; `undefined` for any other. */
+export async function namedAt({ place }: Own, session: SessionId, root: Ctx<PiRoamPrincipal>) {
+	const at = await placed(session, root);
+	return at === undefined || at.private || at.parent !== place ? undefined : at.name;
+}
+
 /** Whether the coordinator's own session is where it belongs, right below its workspace: only then is it told anything. */
 export async function isHome({ place, session }: Own, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
 	return session !== "" && (await placed(session, root))?.parent === place;
@@ -71,7 +77,10 @@ export type Live = {
 };
 
 /** The sessions right below the workspace, but the coordinator's own. */
-export async function sessionsAt({ place, session: own }: Own, root: Ctx<PiRoamPrincipal>): Promise<readonly Live[]> {
+export async function sessionsAt(
+	{ place, session: own }: Pick<Own, "place" | "session">,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<readonly Live[]> {
 	const children = await (await root.get(Workspace, { workspace: place })).children.watch(root);
 	const { rows } = children.value;
 	await children.stop();

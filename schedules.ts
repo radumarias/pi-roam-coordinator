@@ -12,7 +12,6 @@ import {
 	invalid,
 	NO_TIME,
 	type PiRoamPrincipal,
-	reportError,
 	type SessionId,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
@@ -25,16 +24,13 @@ import { QueueStore, runId, workId } from "./queue-store.ts";
 import { giving } from "./room.ts";
 import { isZone, nextRun, ownZone, runText, tidied, whenText } from "./schedule.ts";
 import type { LastRun, StoredSchedule } from "./schedule-store.ts";
-import { Beside, scoped } from "./scope.ts";
+import { whenDue } from "./scope.ts";
 import { isHome, type Known, ownOf, type Standing, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import { type Acting, inWorkspace, taskOf } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
-
-/** The longest between two looks: a computer that slept runs what it missed soon after. */
-const LOOK_MS = 60_000;
 
 /** What acting on schedules needs beside the rest: the bell of the loop that has them run. */
 type Scheduling = Acting & { readonly due: Bell };
@@ -149,43 +145,24 @@ export function serveSchedules(
 ): void {
 	contribute(host, coordinatorPlugin.id("schedule-loop"), (self) => {
 		const runtime = self.registry(ServerRuntime);
-		self.onLive(async (ctx) => {
-			const beside = new Beside(due);
-			let rung = false;
-			try {
-				for (;;) {
-					const { host } = runtime.value;
-					let wait = LOOK_MS;
-					try {
-						const now = epochNow();
-						const found = await host.root(
-							async (root) => (await root.get(QueueStore, {})).dueSchedules({ at: now }, root),
-							ctx,
-						);
-						for (const [coordinator, rows] of Map.groupBy(found.due, (row) => row.coordinator))
-							beside.start(coordinator, rung, () =>
-								scoped(
-									host,
-									async (root) => {
-										const store = await root.get(CoordinatorStore, {});
-										const known = { store, coordinator, turns };
-										if (await giving(known, () => runAll(known, rows, root))) next.ring();
-									},
-									"starting what is due",
-									ctx,
-								),
-							);
-						if (found.next !== NO_TIME) wait = Math.min(found.next - now, LOOK_MS);
-					} catch (error) {
-						ctx.abortSignal?.throwIfAborted();
-						reportError("coordinator: looking for what is due", error, ctx);
-					}
-					rung = await due.wait(wait, ctx);
-				}
-			} finally {
-				await beside.ended();
-			}
-		});
+		self.onLive((ctx) =>
+			whenDue(
+				{
+					host: () => runtime.value.host,
+					bell: due,
+					look: async (now, root) => {
+						const found = await (await root.get(QueueStore, {})).dueSchedules({ at: now }, root);
+						return { ...found, due: Map.groupBy(found.due, (row) => row.coordinator) };
+					},
+					act: async (coordinator, rows, root) => {
+						const known = { store: await root.get(CoordinatorStore, {}), coordinator, turns };
+						if (await giving(known, () => runAll(known, rows, root))) next.ring();
+					},
+					what: "starting what is due",
+				},
+				ctx,
+			),
+		);
 		return {};
 	});
 }

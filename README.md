@@ -178,6 +178,30 @@ each time a new thread starts with that task, and its report comes to the coordi
 - Each run is a new thread that knows its task and the workspace's notes, not what the last one found.
 - Editors, and the coordinator when someone asks it, add, change, switch off and delete schedules. A workspace has at most 20.
 
+## Alerts
+
+In the Coordinator's settings you choose what you hear of while you look elsewhere: a thread that asks something, one
+that can't go on (it failed, its folder couldn't be made, or it gave up on its pull request), a pull request ready for
+review, and a thread that is done. The first three are on. There are two ways, and you may use both:
+
+- **In this browser** you get the system's own notifications from all your coordinators, while Pi is open in a tab nobody
+  looks at. Browsers show them only for a page at an `https` address or on the same computer, and phones' browsers don't.
+- **Sent to an address**, also with no page open:
+  - A phone: install the [ntfy](https://ntfy.sh) app, subscribe to a topic with a long name nobody guesses, and give its
+    address, like `https://ntfy.sh/<topic>`. Whoever knows the name can read the alerts, so a server of your own is
+    safer for anything private.
+  - Slack: the address of an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
+    For Discord, add `/slack` to a webhook's address.
+  - Anything else gets `{ "title", "text", "link" }` as JSON.
+
+An alert holds the project's and the thread's name and up to a page of the question, the answer or what went wrong, and
+leads to the thread or its pull request. What happens at the same time comes in one. While the address doesn't answer it is tried again for
+about an hour, and the settings say what is in the way.
+
+- The address is as good as a password. Once saved, only its server's name is shown.
+- Nothing is sent of a Private thread.
+- Editors set this. An address on the server's own computer or network takes someone who may use that computer.
+
 ## Who sees and does what
 
 Everybody in the place shares one coordinator. Who may read the chat reads the reports of all threads there, also
@@ -187,7 +211,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 | --- | --- |
 | Viewer | read the chat, the threads and the list |
 | Participant | also write in the chat and the threads, answer questions, resolve threads, change the queue, start or dismiss what is suggested, let a thread change files |
-| Editor | also change the goal, the limit, the schedules and how threads work on code, pause all work, start threads, change models and machines |
+| Editor | also change the goal, the limit, the schedules, the alerts and how threads work on code, pause all work, start threads, change models and machines |
 
 - **Waiting for you** is each person's own: the questions they may answer. Someone who joins after a question was asked
   isn't asked that one.

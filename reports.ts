@@ -19,15 +19,16 @@ import {
 	type Host,
 	NO_TIME,
 	type PiRoamPrincipal,
-	type RequestId,
 	reportError,
 	type SessionId,
 	sleep,
 } from "@earendil-works/pi-roam/v1";
-import { RequestOutcomeOf, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { openOf, outcomeOf } from "./asked.ts";
 import { ReportEntry } from "./contract.ts";
 import { madeIn } from "./made.ts";
+import { notifyMissed, notifyRun } from "./notify.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
@@ -40,6 +41,7 @@ import {
 	isHome,
 	type Known,
 	type Live,
+	namedAt,
 	type Own,
 	ownOf,
 	placed,
@@ -169,13 +171,14 @@ async function missed(
 	await turns.in(`thread:${coordinator}:${session}`, async () => {
 		const row = await wholeOf(store, { coordinator, session }, root);
 		if (row === undefined || !unseen(touchedAt, row.touchedAt, looks)) return;
-		const asking = await anyOpen(row.questions, root);
+		const asking = (await openOf(row.questions, root)).length > 0;
 		const seen = { coordinator, session, touchedAt, asking, givenAt: NO_TIME };
 		// A row of a version that didn't note what it saw: whether something was missed isn't known, so it is said once,
 		// unless that is long past.
 		if (row.touchedAt === NO_TIME && touchedAt < epochNow() - LONG_PAST_MS) return store.setThread(seen, root);
 		const report = missedReport(row, touchedAt, touchedAt);
 		const line = await newestLine(session, root);
+		await notifyMissed(coordinator, session, touchedAt, root);
 		await store.record({ ...seen, line, resolved: false, said: "", reports: [report] }, root);
 		// It may have opened a pull request.
 		await askSoon(session, root);
@@ -258,10 +261,13 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 				const queue = await root.get(QueueStore, {});
 				const isRun = run.outcome === "answered" && (await queue.isRun({ thread: session, coordinator }, root));
 				const done = isRun && isQuiet && !news.asking && (await onlyReads(known, session, root));
+				// First, as it is once each: what is recorded is not looked at again.
+				const isMissed = news.reports.some(({ outcome }) => outcome === "missed");
+				await notifyRun(coordinator, session, run, { isMissed, isDone: !isQuiet && !news.asking }, root);
 				await store.record({ coordinator, session, ...news, ...(done ? { resolved: true } : {}) }, root);
 				if (isRun) await queue.endRun({ thread: session }, root);
 			});
-		}
+		} else await notifyRun(known.coordinator, session, run, { isMissed: false, isDone: false }, root);
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
 		const goes = async (own: Ctx<PiRoamPrincipal>) =>
 			deliver({ ...known, store: await own.get(CoordinatorStore, {}) }, own, session);
@@ -308,7 +314,7 @@ async function told(run: Run, row: StoredThread | undefined, root: Ctx<PiRoamPri
 		here: true,
 		givenAt: NO_TIME,
 		questions,
-		asking: await anyOpen(questions, root),
+		asking: (await openOf(questions, root)).length > 0,
 	};
 	if (run.outcome === "stopped" || !run.news) return { ...seen, said, reports };
 	const line = lineOf(run.text) || row?.line || "";
@@ -331,18 +337,6 @@ async function told(run: Run, row: StoredThread | undefined, root: Ctx<PiRoamPri
 		said = "";
 	}
 	return { ...seen, line, resolved: false, said, reports };
-}
-
-/** Whether one of `questions` still waits for a person. */
-async function anyOpen(questions: readonly Question[], root: Ctx<PiRoamPrincipal>): Promise<boolean> {
-	const outcomes = await Promise.all(questions.map(({ request }) => outcomeOf(request, root)));
-	return outcomes.some(({ kind }) => kind === "open");
-}
-
-/** How request `request` stands. */
-async function outcomeOf(request: string, ctx: Ctx<PiRoamPrincipal>) {
-	// Cast: a request's id, as Roam wrote it into the history.
-	return (await ctx.get(RequestOutcomeOf, { request: request as RequestId })).outcome.value;
 }
 
 /** What a person did in a thread, as a line for the coordinator; `""` for a question taken back. */
@@ -430,9 +424,9 @@ export function authorNamed(name: string) {
  */
 async function deliverable(known: Known, session: SessionId, root: Ctx<PiRoamPrincipal>) {
 	const own = await ownOf(known, root);
-	const at = await placed(session, root);
-	if (at === undefined || at.private || at.parent !== own.place || !(await isHome(own, root))) return undefined;
-	return { chat: own.session, name: at.name };
+	const name = await namedAt(own, session, root);
+	if (name === undefined || !(await isHome(own, root))) return undefined;
+	return { chat: own.session, name };
 }
 
 /**

@@ -20,6 +20,7 @@ import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@ea
 import type { ThreadPull, WorkShown } from "../contract.ts";
 import { FollowStore } from "../follow-store.ts";
 import { PullStore } from "../pull-store.ts";
+import { isBusy, sessionsAt } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { WorkStore } from "../work-store.ts";
 import { ghAnswers, ghAsked, pullNode } from "./gh.ts";
@@ -35,12 +36,14 @@ import {
 	modelAnswering,
 	moving,
 	notesOf,
+	noticesFor,
 	pluginCopy,
 	questionsFor,
 	saidIn,
 	say,
 	script,
 	sessionsIn,
+	setPrivate,
 	steering,
 	type Tea,
 	TOOLS,
@@ -200,6 +203,47 @@ describe("a thread's pull request", () => {
 			context,
 		);
 		assert.equal(due.items.length, 1);
+	});
+
+	it("is told to people once it is ready for review, and again with another commit", async () => {
+		const { tea, thread, folder } = await oneThread([WRITE], ["Opened.", "More."]);
+		const ago = (minutes: number) => ({ updatedAt: new Date(Date.now() - minutes * 60_000).toISOString() });
+		let looks = 0;
+		/** Has GitHub answer with commit `headRefOid` and `over` while the thread rests, and `many` be told by then. */
+		const looked = async (headRefOid: string, over: object, many: number) => {
+			const title = `Look ${++looks}`;
+			ghAnswers({ [folder.branch]: [pullNode("open", 12, { headRefOid, title, ...ago(3), ...over })] });
+			// Opened again, it is asked about at once, without a run there.
+			await coordinating(world, world.owner, tea, (ref, ctx) =>
+				withTicks(ref, "mark")!.setResolved({ thread, resolved: false }, ctx),
+			);
+			await pullsOf(tea, ([pull]) => pull?.title === title, title);
+			return noticesFor(world, world.owner, tea, ({ length }) => length === many, `${many} notices`);
+		};
+		const running = { statusCheckRollup: { state: "PENDING", contexts: null } };
+		await eventually(async () => {
+			const live = await world.t.host.root((ctx) => sessionsAt(tea, ctx), context);
+			return !live.some(isBusy);
+		}, "its rest");
+		assert.deepEqual(await looked("c1", { isDraft: true }, 0), []);
+		const [ready] = await looked("c1", {}, 1);
+		assert.deepEqual([ready!.event, ready!.session, ready!.name], ["review", thread, "Green"]);
+		assert.match(ready!.url, /\/pull\/12$/);
+		await looked("c1", running, 1);
+		await looked("c1", {}, 1);
+		// Its checks may be about to begin.
+		await looked("c2", ago(0), 1);
+		await looked("c2", running, 1);
+		// GitHub doesn't know yet whether it conflicts.
+		await looked("c3", { mergeable: "UNKNOWN" }, 1);
+		await looked("c3", {}, 2);
+		// Who approved it knows.
+		await looked("c3", { reviewDecision: "APPROVED" }, 2);
+		// Not while nobody else may see it, but then.
+		await setPrivate(world, thread, true);
+		await looked("c4", {}, 2);
+		await setPrivate(world, thread, false);
+		await looked("c4", {}, 3);
 	});
 
 	it("merged, is no word on another one that could not be asked about", async () => {
@@ -655,6 +699,9 @@ describe("a thread sees to its own pull request", () => {
 		// It left the last one as it is: nothing new to say of that.
 		await dueNow(folder.branch);
 		await pullsOf(tea, ([pull]) => pull?.stuck === true, "it given up");
+		const [notice] = await noticesFor(world, world.owner, tea, ({ length }) => length === 1, "people told");
+		assert.deepEqual([notice!.event, notice!.session], ["fails", thread]);
+		assert.match(notice!.url, /\/pull\/12$/);
 		assert.deepEqual(
 			(await stateOf(tea, "failed")).map(({ stuck }) => stuck),
 			[true],

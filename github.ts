@@ -35,10 +35,17 @@ export type Pull = Static<typeof Pull>;
 const Pull = obj(PullFacts);
 
 /**
- * One as GitHub answers it, with when it was opened and its last commit (`""`: not told). `stands`: all that changes when
+ * One as GitHub answers it, with when it was opened and last changed, and its last commit (`""`: not told). `isKnown`: also
+ * whether it conflicts, which GitHub takes a while to find out. `stands`: all that changes when
  * something happens there, as one text.
  */
-export type Found = Pull & { readonly createdAt: string; readonly commit: string; readonly stands: string };
+export type Found = Pull & {
+	readonly createdAt: string;
+	readonly updatedAt: string;
+	readonly isKnown: boolean;
+	readonly commit: string;
+	readonly stands: string;
+};
 
 /** The repository that a remote's `url` names; `undefined` for a folder, or anything GitHub doesn't write. */
 export function repositoryAt(url: string): Repository | undefined {
@@ -231,7 +238,18 @@ function pullOf(nodes: readonly Node[]): Found | null {
 		mergeable,
 		statusCheckRollup,
 	]);
-	return { number, url, title, state, failed, createdAt, commit: headRefOid ?? "", stands };
+	return {
+		number,
+		url,
+		title,
+		state,
+		failed,
+		createdAt,
+		updatedAt: updatedAt ?? createdAt,
+		isKnown: mergeable !== "UNKNOWN",
+		commit: headRefOid ?? "",
+		stands,
+	};
 }
 
 /** Whether two names of repositories are the same: GitHub doesn't tell large letters from small. */

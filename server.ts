@@ -14,13 +14,12 @@ import {
 	until,
 	Workspace,
 } from "@earendil-works/pi-roam/v1";
-import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import {
 	callerKey,
 	callerOf,
 	Gives,
-	OneThing,
 	type Requirement,
 	ServerRuntime,
 	serveSelections,
@@ -43,7 +42,7 @@ import {
 	SessionDefaultsKind,
 } from "@earendil-works/pi-roam/v1/sessions";
 import { Bell } from "./bell.ts";
-import { cloned, cloneTarget, serveCloner } from "./cloning.ts";
+import { cloned, cloneTarget, serveCloner, thisMachine } from "./cloning.ts";
 import {
 	COORDINATOR_SWITCHES,
 	CoordinatedWorkspace,
@@ -52,6 +51,7 @@ import {
 	CoordinatorToolsKind,
 	FIRST_LIMIT,
 	MEMORY_MAX,
+	NOTICES_MAX,
 	Results,
 	SCHEDULES_MAX,
 	SUGGESTED_MAX,
@@ -63,6 +63,8 @@ import { followsSet } from "./following.ts";
 import { forget, recall, remember } from "./memory.ts";
 import { MemoryStore, serveMemoryStore } from "./memory-store.ts";
 import { messages } from "./messages.ts";
+import { NoticeStore, serveNoticeStore } from "./notice-store.ts";
+import { serveNotices, setAlerts, shownAlerts, testAlert } from "./notices.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { PauseStore, servePauseStore } from "./pause-store.ts";
 import { servePauses, setPaused } from "./pausing.ts";
@@ -116,6 +118,7 @@ export default defineFacet((host, self) => {
 	serveMemoryStore(host);
 	servePauseStore(host);
 	serveReadOnlyStore(host);
+	serveNoticeStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -126,6 +129,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(FollowStore, {})).forget({ session }, ctx);
 		await (await ctx.get(QuietStore, {})).forget({ session }, ctx);
 		await (await ctx.get(ReadOnlyStore, {})).forget({ session }, ctx);
+		await (await ctx.get(NoticeStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -133,6 +137,7 @@ export default defineFacet((host, self) => {
 	servePauses(host, { turns, bell, next });
 	servePulls(host, { turns, bell, next, pulls });
 	serveSchedules(host, { turns, next, due });
+	serveNotices(host, turns);
 	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 
 	workspaceServer(host, CoordinatedWorkspace, {
@@ -162,7 +167,7 @@ export default defineFacet((host, self) => {
 						: { kind: "folder", location: await placedLocation(parent, chosen.location, ctx) };
 				if (clone !== undefined) location = await cloned(parent, clone.repository, location, ctx);
 			}
-			if (location === null && (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value === "")
+			if (location === null && (await thisMachine(ctx)) === undefined)
 				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });
 			// Shared: everyone in the workspace sees its sessions; one person's own can still be made Private.
 			const defaults: SessionDefaults = { model: above.model, location, shared: true, opensWith: above.opensWith };
@@ -192,6 +197,7 @@ export default defineFacet((host, self) => {
 			const memory = self.get(MemoryStore, {});
 			const pauses = self.get(PauseStore, {});
 			const readers = self.get(ReadOnlyStore, {});
+			const notices = self.get(NoticeStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -343,6 +349,17 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(queue.schedules.of, { coordinator }, { first: SCHEDULES_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
+				notices: () => {
+					const kept = self.liveQuery(notices.notices.of, { coordinator }, { first: NOTICES_MAX });
+					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
+						const visible = new Set(sessions.split(" "));
+						return own === null ? [] : rows.filter(({ session }) => visible.has(session));
+					});
+				},
+				alerts: () => {
+					const kept = self.liveQuery(notices.settings.one, { coordinator }, { first: 1 });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? null : shownAlerts(rows[0])));
+				},
 				readOnly: () => {
 					const kept = self.liveQuery(readers.marks.of, { coordinator }, { first: NOTES_MAX });
 					return self.derive([theRow(), kept, seenSessions()], ([own, { rows }, sessions]) => {
@@ -378,6 +395,8 @@ export default defineFacet((host, self) => {
 				},
 				schedule: (args, ctx) => schedule({ ...acting, due }, workspace, args, ctx),
 				unschedule: ({ id }, ctx) => unschedule(acting, workspace, id, ctx),
+				setAlerts: (changes, ctx) => setAlerts(acting, workspace, changes, ctx),
+				testAlert: (_args, ctx) => testAlert(acting, workspace, ctx),
 				letWrite: async ({ thread }, ctx) => {
 					const seen = (await until(seenSessions(), () => true, ctx)).split(" ");
 					return letWrite(acting, workspace, thread, seen.includes(thread), ctx);
@@ -450,6 +469,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(MemoryStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(PauseStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(ReadOnlyStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(NoticeStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

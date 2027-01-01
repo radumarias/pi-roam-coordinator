@@ -40,6 +40,7 @@ import {
 	moving,
 	newSession,
 	notesOf,
+	noticesFor,
 	questionsFor,
 	saidIn,
 	say,
@@ -600,6 +601,10 @@ describe("what happened unseen", () => {
 		await switchPlugin(world, true);
 		await missedAt(tea);
 		await notesOf(world, world.owner, tea, ([note]) => note?.line === "The note is written.", "its line");
+		// People, too: it may have asked them something.
+		const [notice] = await noticesFor(world, world.owner, tea, ({ length }) => length === 1, "the notice");
+		assert.deepEqual([notice!.event, notice!.session], ["fails", thread]);
+		assert.match(notice!.text, /nobody heard of/);
 	});
 
 	it("is told of the first work given to a thread a person made", async () => {
@@ -752,7 +757,8 @@ describe("what happened unseen", () => {
 		const tea = await coordinatorAnswering(world, ["Heard."]);
 		const thread = await newSession(world, tea.place, "Green tea", { model });
 		await say(world, thread, "Hello");
-		await saidIn(world, thread, (text) => text.includes("First."), "the first answer");
+		// Heard of by the server, too: of what came before that it knows nothing.
+		await notesOf(world, world.owner, tea, ([note]) => note?.line === "First.", "the first answer");
 		await switchPlugin(world, false);
 		await say(world, thread, "Do not publish");
 		await saidIn(world, thread, (text) => text.includes("Unseen."), "the unseen answer");

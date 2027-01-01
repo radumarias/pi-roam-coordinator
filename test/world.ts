@@ -49,10 +49,12 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/web";
 import {
+	type AlertsShown,
 	type CloneInput,
 	CoordinatedWorkspace,
 	type CoordinatorId,
 	CoordinatorKind,
+	type Notice,
 	type QueuedWork,
 	type ThreadFolder,
 	type ThreadNote,
@@ -230,6 +232,35 @@ async function asAgent<T>(
 /** Has only `limit` threads of `tea` work at once. */
 export const limitTo = (world: World, tea: Tea, limit: number) =>
 	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setLimit({ limit }, ctx));
+
+/** What `who` was told happened in `tea`, the newest first, once `test` holds of it. */
+export const noticesFor = (
+	world: World,
+	who: PagePerson,
+	tea: Tea,
+	test: (all: readonly Notice[]) => boolean,
+	what: string,
+): Promise<readonly Notice[]> =>
+	coordinating(world, who, tea, (ref, ctx) => until(withTicks(ref, "read")!.notices, test, within(what, ctx)));
+
+/** What the owner sees of where the alerts of `tea` go, once `test` holds of it. */
+export const alertsFor = (
+	world: World,
+	tea: Tea,
+	test: (alerts: AlertsShown) => boolean,
+	what: string,
+): Promise<AlertsShown> =>
+	coordinating(world, world.owner, tea, async (ref, ctx) => {
+		const { alerts } = withTicks(ref, "read")!;
+		return (await until(alerts, (now) => now !== null && test(now), within(what, ctx)))!;
+	});
+
+/** Makes `workspace` Private, or everyone's again, as its owner. */
+export const setPrivate = (world: World, workspace: WorkspaceId, isPrivate: boolean): Promise<void> =>
+	as(world, world.owner, async (ctx) => {
+		const shares = withTicks(await ctx.get(Workspace, { workspace }), "share")!;
+		await shares.setPrivate({ private: isPrivate }, ctx);
+	});
 
 /** Pauses all work of `tea`, or has it go on. */
 export const pauseAll = (world: World, tea: Tea, paused: boolean) =>

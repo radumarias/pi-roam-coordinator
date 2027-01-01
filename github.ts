@@ -10,6 +10,7 @@ import {
 	int,
 	NO_TIME,
 	nul,
+	obj,
 	oneOf,
 	openObject,
 	opt,
@@ -18,7 +19,7 @@ import {
 	str,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import type { PullState, ThreadPull } from "./contract.ts";
+import { isOver, PullFacts, type PullState } from "./contract.ts";
 import type { Ran } from "./git.ts";
 
 /** A repository at a server; `ssh`: reached through it, so `host` may be a name of its settings, kept as written. */
@@ -30,10 +31,14 @@ export type Repository = {
 };
 
 /** A branch's pull request, `state` the one thing about it that matters most (see `PullState`). */
-export type Pull = Omit<ThreadPull, "session">;
+export type Pull = Static<typeof Pull>;
+const Pull = obj(PullFacts);
 
-/** One as GitHub answers it, with when it was opened and its last commit (`""`: not told). */
-export type Found = Pull & { readonly createdAt: string; readonly commit: string };
+/**
+ * One as GitHub answers it, with when it was opened and its last commit (`""`: not told). `stands`: all that changes when
+ * something happens there, as one text.
+ */
+export type Found = Pull & { readonly createdAt: string; readonly commit: string; readonly stands: string };
 
 /** The repository that a remote's `url` names; `undefined` for a folder, or anything GitHub doesn't write. */
 export function repositoryAt(url: string): Repository | undefined {
@@ -89,9 +94,11 @@ fragment Pulls on Repository {
   ${all.map((one) => `${one}: pullRequests(headRefName: $${one}, first: ${PULLS_MAX}, ${orderBy}) { nodes { ...Pull } }`).join("\n  ")}
 }
 fragment Pull on PullRequest {
-  number url title createdAt headRefOid state isDraft mergeable reviewDecision isInMergeQueue
+  number url title createdAt updatedAt headRefOid state isDraft mergeable reviewDecision isInMergeQueue
   autoMergeRequest { enabledAt }
   headRepository { nameWithOwner }
+  comments { totalCount }
+  reviews { totalCount }
   statusCheckRollup {
     state
     contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } }
@@ -103,6 +110,14 @@ fragment Pull on PullRequest {
 export function askFor({ host, owner, name }: Repository, branches: readonly string[]): readonly string[] {
 	const names = branches.map((branch, at) => `b${at}=${branch}`);
 	const fields = [`query=${question(branches.length)}`, `owner=${owner}`, `name=${name}`, ...names];
+	return graphql(host, fields);
+}
+
+/** What a thread ends its own comments with, so they aren't passed on to it. */
+export const OWN_MARK = "<!-- by a thread -->";
+
+/** The command that asks `host` a question in GitHub's own language, `fields` its text and what is put in there. */
+export function graphql(host: string, fields: readonly string[]): readonly string[] {
 	return ["gh", "api", "graphql", "--hostname", host, ...fields.flatMap((field) => ["-f", field])];
 }
 
@@ -112,7 +127,7 @@ export function nameOf({ host, owner, name }: Repository): readonly string[] {
 }
 
 /** What may be missing: GitHub leaves out what someone may not read. */
-const maybe = <S extends Schema>(schema: S) => opt(union([schema, nul()]));
+export const maybe = <S extends Schema>(schema: S) => opt(union([schema, nul()]));
 const Counts = maybe(arr(openObject({ state: str(), count: int() })));
 
 /** What an answer has of a pull request, as far as it is read. Its address becomes a link, so it must be one. */
@@ -121,6 +136,7 @@ const Node = openObject({
 	url: str({ pattern: "^https://" }),
 	title: str(),
 	createdAt: str(),
+	updatedAt: maybe(str()),
 	headRefOid: maybe(str()),
 	state: oneOf("OPEN", "MERGED", "CLOSED"),
 	isDraft: maybe(bool()),
@@ -129,6 +145,8 @@ const Node = openObject({
 	isInMergeQueue: maybe(bool()),
 	autoMergeRequest: maybe(openObject({})),
 	headRepository: maybe(openObject({ nameWithOwner: str() })),
+	comments: maybe(openObject({ totalCount: int() })),
+	reviews: maybe(openObject({ totalCount: int() })),
 	statusCheckRollup: maybe(
 		openObject({
 			state: maybe(str()),
@@ -204,7 +222,16 @@ function pullOf(nodes: readonly Node[]): Found | null {
 	const { number, url, title, createdAt, headRefOid } = node;
 	const state = stateOf(node);
 	const failed = state === "failed" ? failedIn(node) : 0;
-	return { number, url, title, state, failed, createdAt, commit: headRefOid ?? "" };
+	const { updatedAt, comments, reviews, mergeable, statusCheckRollup } = node;
+	const stands = JSON.stringify([
+		headRefOid,
+		updatedAt,
+		comments?.totalCount,
+		reviews?.totalCount,
+		mergeable,
+		statusCheckRollup,
+	]);
+	return { number, url, title, state, failed, createdAt, commit: headRefOid ?? "", stands };
 }
 
 /** Whether two names of repositories are the same: GitHub doesn't tell large letters from small. */
@@ -248,7 +275,7 @@ const QUIET_PART = 10;
  * while something goes on, else the longer nothing did the later; not at all where its thread is `resolved` without one.
  */
 export function nextAsk(state: PullState | undefined, at: EpochMs, now: EpochMs, resolved = false): EpochMs {
-	if (resolved && (state === undefined || state === "closed" || state === "merged")) return NO_TIME;
+	if (resolved && (state === undefined || isOver(state))) return NO_TIME;
 	const goesOn = state === "running" || state === "landing";
 	const quiet = Math.floor((now - at) / QUIET_PART);
 	return epochPlus(now, goesOn ? ASK_MS.soonest : Math.min(Math.max(quiet, ASK_MS.soonest), ASK_MS.latest));
@@ -284,7 +311,8 @@ export function pullText({ drafts, base, remote }: PullTo): string {
 		"\n- Unless your task says otherwise, end work that changes the repository with a pull request, but only where " +
 		`\`gh auth status\` says that you are signed in: push your branch (\`git push -u ${inShell(remote)} HEAD\`) and open ` +
 		`one with \`${command}\`, its text saying what changed and why. Told more later, push to the same branch while it ` +
-		"is open. Put its address in your report. Never merge it, unless a person says so: this thread is resolved by " +
+		`is open. End a comment you write there with \`${OWN_MARK}\`, so it doesn't come back to you as someone's. Put its ` +
+		"address in your report. Never merge it, unless a person says so: this thread is resolved by " +
 		"itself once it is merged."
 	);
 }

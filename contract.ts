@@ -133,11 +133,18 @@ export const PullState = oneOf(
 /** How a thread's pull request stands (see `PullState`). */
 export type PullState = Static<typeof PullState>;
 
+/** Whether nothing more comes of a pull request in `state`. */
+export const isOver = (state: PullState) => state === "merged" || state === "closed";
+
 /** What is known of a pull request, `failed` how many of its checks did. */
 export const PullFacts = { number: int(), url: str(), title: str(), state: PullState, failed: int() };
 
-/** The pull request of a thread's own branch (see `PullFacts`). */
-export const ThreadPull = obj({ session: SessionId, ...PullFacts });
+/**
+ * The pull request of a thread's own branch (see `PullFacts`); `stuck`: its thread tried several times to have its checks
+ * pass or its conflicts gone, so a person has to see to it; `others`: how many comments there it wasn't told of, being by
+ * people who may not change the repository.
+ */
+export const ThreadPull = obj({ session: SessionId, ...PullFacts, stuck: bool(), others: int() });
 
 /** The pull request of a thread's own branch (see `ThreadPull`). */
 export type ThreadPull = Static<typeof ThreadPull>;
@@ -158,7 +165,8 @@ export type WorkSettings = Static<typeof WorkSettings>;
 
 /**
  * What the settings show; `setupOff`: the set-up command was set for another machine, and runs once saved again.
- * `drafts`: threads open their pull requests as drafts.
+ * `drafts`: threads open their pull requests as drafts; `follows`: they see to their failed checks, conflicts and comments
+ * by themselves.
  */
 export const WorkShown = obj({
 	base: str(),
@@ -166,6 +174,7 @@ export const WorkShown = obj({
 	setup: str(),
 	setupOff: bool(),
 	drafts: bool(),
+	follows: bool(),
 });
 
 /** How threads work on code as the settings show it (see `WorkShown`). */
@@ -180,7 +189,7 @@ export const ThreadLook = obj({
 	/** Its own branch, where it has one. */
 	branch: opt(str()),
 	/** The pull request of that. */
-	pull: opt(obj({ number: int(), url: str(), state: PullState })),
+	pull: opt(obj({ number: int(), url: str(), state: PullState, stuck: opt(bool()) })),
 	resolved: bool(),
 	startedBy: oneOf("coordinator", "person"),
 	lastActivityAt: EpochMs,
@@ -297,6 +306,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				prefix: opt(RefText),
 				setup: opt(str({ max: SETUP_MAX })),
 				drafts: opt(bool()),
+				follows: opt(bool()),
 			}),
 			nul(),
 		),

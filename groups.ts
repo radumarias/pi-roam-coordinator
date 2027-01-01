@@ -39,7 +39,7 @@ export const QUIET_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * `rows` by group, each group the last active first: ready for review (its pull request is open), waiting for the reader
- * (an open request they may answer, or it failed), working, landing (its pull request merges by itself), new to them,
+ * (an open request they may answer, or it failed, or gave up on its pull request), working, landing (its pull request merges by itself), new to them,
  * idle, and resolved (marked so, or idle for a week without an open pull request). An open request comes before all
  * else, work before being resolved (someone gave it more), being resolved before a failure or news (the coordinator told
  * what came of it in the chat, and its row keeps the mark of an answer not read), and a failure before how its pull
@@ -103,7 +103,8 @@ function groupOf(thread: Thread, now: number): Group {
 	if (thread.requests.length > 0) return "waiting";
 	if (thread.mark === "working") return "working";
 	if (thread.resolved) return "resolved";
-	if (thread.mark === "failed") return "waiting";
+	// It tried what it could to have its pull request's checks pass.
+	if (thread.mark === "failed" || thread.pull?.stuck === true) return "waiting";
 	const { state } = thread.pull ?? {};
 	const group = state === undefined ? undefined : PULL_GROUPS[state];
 	if (group !== undefined) return group;

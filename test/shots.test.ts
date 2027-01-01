@@ -30,6 +30,7 @@ import {
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorApp } from "../contract.ts";
+import { FollowStore } from "../follow-store.ts";
 import { coordinatorPlugin } from "../plugin.ts";
 import { PullStore } from "../pull-store.ts";
 import { ghAnswers } from "./gh.ts";
@@ -329,13 +330,38 @@ describe("the app", () => {
 				const pull = { number, url: `https://github.com/ann/tea/pull/${number}`, title: name, ...states[name] };
 				await store.answered({ id, asked, pull, head: "", remote: "", next: NO_TIME }, ctx);
 				await store.later({ id, asked, next: NO_TIME, trouble: "signedOut" }, ctx);
+				if (at === 0) {
+					const told = {
+						commit: "c3",
+						failed: ["build"],
+						conflict: false,
+						broken: ["build"],
+						tries: 3,
+						heard: [],
+						aside: [],
+					};
+					const stuck = {
+						told,
+						waits: null,
+						looked: "",
+						isStuck: true,
+						others: 2,
+						givenAt: NO_TIME,
+						doneAt: NO_TIME,
+					};
+					await (await ctx.get(FollowStore, {})).keep({ ...stuck, coordinator, session, url: pull.url }, ctx);
+				}
 			}, context);
 		}
 		const b = page.browser;
 		await page.open(`/at/w/${tea.place}`);
-		await b.wait(shown(`[data-coordinator-group="ready"] [data-coordinator-pull="failed"]`));
+		await b.wait(shown(`[data-coordinator-group="waiting"] [data-coordinator-stuck]`));
 		assert.match(await b.text(`[data-coordinator-group="ready"]`), /Ready for review[\s\S]*PR #13[\s\S]*Approved/);
-		assert.match(await b.text(`[data-coordinator-group="ready"]`), /PR #12[\s\S]*2 checks failed/);
+		const waits = await b.text(`[data-coordinator-group="waiting"]`);
+		assert.match(
+			waits,
+			/PR #12[\s\S]*2 checks failed[\s\S]*Needs you: tried several times[\s\S]*2 comments not passed on/,
+		);
 		assert.match(await b.text(`[data-coordinator-group="landing"]`), /PR #14/);
 		assert.match(await b.text(`[data-coordinator-group="unread"]`), /PR #15[\s\S]*Draft/);
 		await b.wait(
@@ -352,6 +378,8 @@ describe("the app", () => {
 		assert.match(await b.text("[data-coordinator-gh]"), /gh auth login/);
 		await b.click("[data-coordinator-drafts]");
 		await b.wait(`document.querySelector("[data-coordinator-drafts]").getAttribute("aria-checked") === "true"`);
+		await b.click("[data-coordinator-follows]");
+		await b.wait(`document.querySelector("[data-coordinator-follows]").getAttribute("aria-checked") === "false"`);
 		await b.evaluate(`document.querySelector("[data-coordinator-gh]").scrollIntoView({ block: "end" })`);
 		await b.settled("[data-coordinator-settings-screen]");
 		await shot(b, "57-pull-settings");

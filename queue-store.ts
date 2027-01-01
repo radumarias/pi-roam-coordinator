@@ -60,6 +60,15 @@ export const StoredQueued = obj({
 /** Work that waits as stored (see `StoredQueued`). */
 export type StoredQueued = Static<typeof StoredQueued>;
 
+/** What the ids of news of threads' pull requests begin with (`following.ts`). */
+const NEWS = "news-";
+
+/** An id for news of a thread's pull request: another each time, as a thread hears what has the same name once. */
+export const newsId = () => `${NEWS}${crypto.randomUUID().slice(0, 8)}`;
+
+/** Whether what waits is such news: GitHub has it, too, so it is no work that must not be lost. */
+export const isNews = (id: string) => id.startsWith(NEWS);
+
 const One = obj({ id: str() });
 const OfCoordinator = obj({ coordinator: CoordinatorId });
 const OneOf = obj({ id: str(), coordinator: CoordinatorId });
@@ -76,6 +85,8 @@ export const QueueStore = coordinatorPlugin.local("queue", {
 		waiting: method(obj({}), arr(CoordinatorId)),
 		/** Puts work at the end, or its text to what waits for the same thread, which hears both at once; gives its id. */
 		add: method(obj({ id: str(), coordinator: CoordinatorId, thread: str(), ...Task }), str()),
+		/** Has news of a thread's pull request wait, at the end or in place of what it said; `false` where it is being sent. */
+		put: method(obj({ id: str(), coordinator: CoordinatorId, thread: str(), ...Task }), bool()),
 		/** What its thread is to hear; `""` where it is gone. */
 		text: method(One, str()),
 		/** It is being sent. */
@@ -150,6 +161,13 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				tx.update(queue, { id }, changes);
 				return null;
 			}, ctx);
+		type Added = { readonly id: string; readonly coordinator: CoordinatorId; readonly thread: string } & Task;
+		/** Puts `added` behind all others. */
+		const atEnd = async (tx: Parameters<Parameters<typeof self.tx>[0]>[0], added: Added) => {
+			const { coordinator } = added;
+			const last = (await tx.page(queue, inOrder({ coordinator }, "desc"), 1)).items[0]?.place ?? 0;
+			tx.put(queue, { ...added, place: last + 1, folder: "", sent: false, why: "", told: false });
+		};
 		return {
 			items: self.queries(
 				queue,
@@ -169,17 +187,24 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 					found.push(one.coordinator);
 				}
 			},
-			add: ({ id, coordinator, thread, ...task }, ctx) =>
+			add: (added, ctx) =>
 				self.tx(async (tx) => {
-					for await (const waits of tx.rows(queue, ofThread(thread)))
-						if (waits.coordinator === coordinator && !waits.sent) {
-							tx.update(queue, { id: waits.id }, { text: `${waits.text}\n\n${task.text}` });
+					for await (const waits of tx.rows(queue, ofThread(added.thread)))
+						if (waits.coordinator === added.coordinator && !waits.sent && !isNews(waits.id)) {
+							tx.update(queue, { id: waits.id }, { text: `${waits.text}\n\n${added.text}` });
 							return waits.id;
 						}
-					const last = (await tx.page(queue, inOrder({ coordinator }, "desc"), 1)).items[0]?.place ?? 0;
-					const fresh = { place: last + 1, folder: "", sent: false, why: "", told: false };
-					tx.put(queue, { id, coordinator, thread, ...task, ...fresh });
-					return id;
+					await atEnd(tx, added);
+					return added.id;
+				}, ctx),
+			put: (added, ctx) =>
+				self.tx(async (tx) => {
+					const { id, text, line } = added;
+					const waits = await tx.get(queue, { id });
+					if (waits?.sent === true) return false;
+					if (waits === undefined) await atEnd(tx, added);
+					else tx.update(queue, { id }, { text, line });
+					return true;
 				}, ctx),
 			text: async ({ id }, ctx) => (await queue.get({ id }, ctx))?.text ?? "",
 			sending: ({ id }, ctx) => change(id, { sent: true }, ctx),

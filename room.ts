@@ -7,6 +7,7 @@ import type { CoordinatorId, QueuedWork, Told } from "./contract.ts";
 import type { QueueStore, StoredQueued, Task } from "./queue-store.ts";
 import type { Own, Standing } from "./standing.ts";
 import type { Turns } from "./turns.ts";
+import { lineOf } from "./words.ts";
 
 /** What work that waits needs: where it is kept, and the bell of who gives it (`queue.ts`). */
 export type Queueing = { readonly queue: Reference<typeof QueueStore>; readonly next: Bell };
@@ -54,6 +55,9 @@ export function nextOf<T extends Pick<StoredQueued, "thread">>(
 		return mayGo(item) && !rests(item);
 	});
 }
+
+/** What a thread is to hear, as work that waits. */
+export const toHear = (text: string): Task => ({ title: "", text, line: lineOf(text), model: null, code: false });
 
 /** Has `task` wait for room behind what waits already, for a new thread (`""`) or with what waits for `thread`. */
 export async function wait(

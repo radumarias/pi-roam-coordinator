@@ -41,6 +41,7 @@ import { type LocationChoiceInput, SessionControl } from "@earendil-works/pi-roa
 import { workPlace } from "./beginning.ts";
 import type { Bell } from "./bell.ts";
 import type { CoordinatorId, ThreadFolder, WorkSettings, WorkShown } from "./contract.ts";
+import { FollowStore, NO_FOLLOWS_SET } from "./follow-store.ts";
 import {
 	addFolder,
 	addressesOf,
@@ -123,9 +124,15 @@ export async function ranOn(
 }
 
 /** Git on machine `at`, `more` added to its environment: it never asks for a password, as nobody would see it. */
-export function gitOn(at: MachineHost, ctx: Root, timeout = GIT_SECONDS, more: Record<string, string> = {}): Run {
+export function gitOn(
+	at: MachineHost,
+	ctx: Root,
+	timeout = GIT_SECONDS,
+	more: Record<string, string> = {},
+	most = SAID_MAX,
+): Run {
 	const env = { GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never", LC_ALL: "C", ...more };
-	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, SAID_MAX, ctx);
+	return (argv, cwd) => ranOn(at, argv, { cwd, timeout, env }, most, ctx);
 }
 
 /** What `gh` answers someone who isn't signed in. */
@@ -141,8 +148,9 @@ export function ghOn(
 	ctx: Root,
 	timeout: number,
 	more: Record<string, string> = {},
+	most = SAID_MAX,
 ): Run {
-	const run = gitOn(at, ctx, timeout, { GH_PROMPT_DISABLED: "1", NO_COLOR: "1", ...more });
+	const run = gitOn(at, ctx, timeout, { GH_PROMPT_DISABLED: "1", NO_COLOR: "1", ...more }, most);
 	if (isGitHubs(host)) return run;
 	return async (argv, cwd) => {
 		const known = await run(["gh", "auth", "status", "--hostname", host], cwd);
@@ -196,11 +204,12 @@ async function folderRow(store: Store, id: string, ctx: Root): Promise<StoredFol
 export async function setWork(
 	{ coordinator, work, caller }: Pick<Known, "coordinator"> & Pick<Working, "work"> & { readonly caller: Caller },
 	own: Own,
-	{ drafts, ...changes }: Partial<WorkSettings> & { readonly drafts?: boolean },
+	{ drafts, follows, ...changes }: Partial<WorkSettings> & { readonly drafts?: boolean; readonly follows?: boolean },
 	ctx: Root,
 ): Promise<null> {
 	if (caller.kind !== "person") throw forbidden("coordinator: a person sets how threads work on code");
 	if (drafts !== undefined) await (await ctx.get(PullStore, {})).set({ coordinator, drafts }, ctx);
+	if (follows !== undefined) await (await ctx.get(FollowStore, {})).set({ coordinator, follows, at: epochNow() }, ctx);
 	const { base, prefix, setup } = changes;
 	if (base !== undefined && base !== "" && !isRefText(base))
 		throw invalid("args", `coordinator: "${base}" is no name for a branch`);
@@ -346,9 +355,10 @@ export function shownFolders(
 export function shownWork(
 	row: typeof UNSET = UNSET,
 	{ drafts }: { readonly drafts: boolean } = NO_PULLS_SET,
+	{ follows }: { readonly follows: boolean } = NO_FOLLOWS_SET,
 ): WorkShown {
 	const { base, prefix, setup, setupMachine } = row;
-	return { base, prefix, setup, setupOff: setup !== "" && setupMachine === "", drafts };
+	return { base, prefix, setup, setupOff: setup !== "" && setupMachine === "", drafts, follows };
 }
 
 /** How often a thread waiting for its folder looks. */

@@ -143,6 +143,18 @@ function giveTo(thread: SessionId): Promise<void> {
 	}, context);
 }
 
+/**
+ * Waits until the report on the run in which `thread` answered `text` went to the coordinator: before it is kept, none
+ * waits either.
+ */
+async function handedOver(tea: Tea, thread: SessionId, text: string): Promise<void> {
+	await eventually(async () => {
+		const { threads } = await coordinatingAs(world, tea, (ref, ctx) => ref.look({}, ctx));
+		const isKept = threads.some((one) => one.thread === thread && one.line === text);
+		return isKept && (await pending(tea)) === 0;
+	}, "the report handed over");
+}
+
 /** How many reports wait to be delivered. */
 function pending({ coordinator }: Tea): Promise<number> {
 	return world.t.host.root(async (ctx) => {
@@ -283,7 +295,7 @@ describe("a report", () => {
 		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
 		await tellAs(tea, thread, "Write the note");
 		await answeredBy(thread);
-		await eventually(async () => (await pending(tea)) === 0, "the report handed over");
+		await handedOver(tea, thread, "The note is written.");
 		const busy = await saidIn(world, tea.session, () => true, "the coordinator still at work");
 		assert.doesNotMatch(busy, /assistant: Heard\./);
 		await steering(world, world.owner, tea.session, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));

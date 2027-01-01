@@ -13,11 +13,13 @@ import {
 	type Reference,
 	type SessionId,
 	sessionOf,
+	sleep,
 	Workspace,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { CoordinatorId } from "./contract.ts";
+import { FollowStore } from "./follow-store.ts";
 import { PullStore } from "./pull-store.ts";
 import type { CoordinatorStore, NotedThread, StoredCoordinator } from "./store.ts";
 import type { Turns } from "./turns.ts";
@@ -120,6 +122,25 @@ export async function foldersOf(sessions: readonly SessionId[], root: Ctx<PiRoam
 export async function pullsOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
 	const { pulls } = await root.get(PullStore, {});
 	return bySession(sessions, (some) => pulls.ofSessions.page({ sessions: some }, ROWS, root));
+}
+
+/** What threads `sessions` were told of their pull requests, by thread. */
+export async function followsOf(sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
+	const { follows } = await root.get(FollowStore, {});
+	return bySession(sessions, (some) => follows.ofSessions.page({ sessions: some }, ROWS, root));
+}
+
+/** How long a session is waited for that isn't shown idle yet: its run's end is known a moment before. */
+const SETTLE_MS = 5_000;
+
+/** Tries `act` until it says that a session's last run is seen to, for a moment; whether it said so. */
+export async function settles(act: () => Promise<boolean>, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+	const until = epochNow() + SETTLE_MS;
+	while (!(await act())) {
+		if (epochNow() >= until) return false;
+		await sleep(SETTLE_MS / 10, root);
+	}
+	return true;
 }
 
 /** How long work given counts as under way before the thread's session says it works. */

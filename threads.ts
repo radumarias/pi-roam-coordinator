@@ -25,11 +25,14 @@ import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roa
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { giveModel, modelFor } from "./beginning.ts";
 import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
+import { left, type StoredFollow, standsAt } from "./follow-store.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
+import type { StoredPull } from "./pull-store.ts";
 import type { StoredQueued, Task } from "./queue-store.ts";
-import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, wait, waiting } from "./room.ts";
+import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, wait, waiting } from "./room.ts";
 import {
+	followsOf,
 	isHome,
 	type Known,
 	type Own,
@@ -226,10 +229,8 @@ export function tell(
 			const all = await waiting(acting, found, root);
 			const waits = all.some((item) => item.thread === thread);
 			// It hears what waits for it first, once it is done with what it does now; only what steers goes past that.
-			if (works ? waits && steer !== true : waits || !mayBegin(own, found, all)) {
-				const task = { title: "", text: message, line: lineOf(message), model: null, code: false };
-				return wait(acting, thread, task, found, root);
-			}
+			if (works ? waits && steer !== true : waits || !mayBegin(own, found, all))
+				return wait(acting, thread, toHear(message), found, root);
 			await give(acting, own, thread, message, `coordinator:tell:${crypto.randomUUID()}`, steer === true, root);
 			return {};
 		},
@@ -294,12 +295,25 @@ async function isFollowed(known: Known, thread: SessionId, root: Ctx<PiRoamPrinc
 	return row !== undefined && row.touchedAt !== NO_TIME;
 }
 
-/** Takes out of the queue what waits for a thread, but not while it is being given; `false` for nothing. */
-async function unqueue(acting: Acting, thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+/**
+ * Takes out of the queue what waits for a thread, but not while it is being given; `false` for nothing. `forGood`: news of
+ * its pull request doesn't come back by itself either.
+ */
+async function unqueue(
+	acting: Acting,
+	thread: SessionId,
+	forGood: boolean,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<boolean> {
 	const { queue, coordinator } = acting;
 	const { items } = await queue.items.of.page({ coordinator }, QUEUE_MAX, root);
-	if (!items.some((item) => item.thread === thread)) return false;
-	return giving(acting, () => queue.forget({ thread, coordinator }, root));
+	const theirs = items.filter((item) => item.thread === thread);
+	if (theirs.length === 0) return false;
+	return giving(acting, async () => {
+		const isOut = await queue.forget({ thread, coordinator }, root);
+		if (forGood) for (const item of theirs) await left(item, root);
+		return isOut;
+	});
 }
 
 /** Stops what a thread does now. */
@@ -314,7 +328,7 @@ export function stop(acting: Acting, thread: SessionId, ctx: Ctx<PiRoamPrincipal
 				const folder = await folderOf(work, thread, root);
 				return folder !== undefined && (await work.callOff({ id: folder.id }, root));
 			};
-			const waited = await unqueue(acting, thread, root);
+			const waited = await unqueue(acting, thread, true, root);
 			const called = (await callOff()) || waited;
 			if (called) await acting.store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
 			const { stopped } = await (await root.get(SessionControl, { session: thread })).stop({}, root);
@@ -373,10 +387,8 @@ export function look(
 		async (own, root) => {
 			const found = await standing(acting, own, root);
 			const { threads, rows, folders, working } = found;
-			const pulls = await pullsOf(
-				threads.map(({ session }) => session),
-				root,
-			);
+			const sessions = threads.map(({ session }) => session);
+			const [pulls, follows] = await Promise.all([pullsOf(sessions, root), followsOf(sessions, root)]);
 			const looks = threads
 				.map(({ session, name, summary, touchedAt }): ThreadLook => {
 					const row = rows.get(session);
@@ -391,7 +403,7 @@ export function look(
 						state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
 						line: row?.line ?? "",
 						...(folder === undefined ? {} : { branch: folder.on }),
-						...(pull === undefined ? {} : { pull: { number: pull.number, url: pull.url, state: pull.state } }),
+						...(pull === undefined ? {} : { pull: lookOf(pull, follows.get(session)) }),
 						resolved: row?.resolved ?? false,
 						startedBy: row?.started === true ? "coordinator" : "person",
 						lastActivityAt: touchedAt,
@@ -404,6 +416,11 @@ export function look(
 		},
 		ctx,
 	);
+}
+
+/** A thread's pull request as the agents read it, `followed` what the thread was told of it. */
+function lookOf({ number, url, state }: StoredPull, followed: StoredFollow | undefined): ThreadLook["pull"] {
+	return { number, url, state, ...(standsAt({ url, state }, followed).stuck ? { stuck: true } : {}) };
 }
 
 /** A session's run as the agents read it. */
@@ -442,7 +459,7 @@ export function resolve(
 			await threadAt(own, thread, root);
 		} else if (thread === own.session || (await placed(thread, root))?.parent !== own.place) throw notThread(thread);
 		// Done with, it isn't woken by what waited for it.
-		if (resolved) await unqueue(acting, thread, root);
+		if (resolved) await unqueue(acting, thread, false, root);
 		return marked(acting, own, { thread, resolved }, root);
 	}, ctx);
 }

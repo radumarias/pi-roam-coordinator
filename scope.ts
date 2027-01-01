@@ -30,6 +30,24 @@ export async function scoped(
 	await running?.catch(() => {});
 }
 
+/** Does what it is given as soon as fewer than `most` are under way, in the order it came. */
+export function atMost(most: number): <T>(act: () => Promise<T>) => Promise<T> {
+	const waits: (() => void)[] = [];
+	let now = 0;
+	return async (act) => {
+		if (now >= most) await new Promise<void>((go) => waits.push(go));
+		else now++;
+		try {
+			return await act();
+		} finally {
+			// Its place goes to the next.
+			const next = waits.shift();
+			if (next === undefined) now--;
+			else next();
+		}
+	};
+}
+
 /**
  * What a loop does for each Coordinator, beside each other, one thing at a time each: one that takes its time holds up
  * its own alone. Rung for meanwhile, `bell` is rung again once it is done.

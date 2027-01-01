@@ -19,10 +19,12 @@ import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environmen
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { Bell } from "./bell.ts";
 import type { CoordinatorId } from "./contract.ts";
+import { heard } from "./follow-store.ts";
+import { isNewsStill } from "./following.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { QueueStore, type StoredQueued } from "./queue-store.ts";
+import { isNews, QueueStore, type StoredQueued } from "./queue-store.ts";
 import { authorNamed } from "./reports.ts";
-import { giving, hasRoom, nextOf, waiting } from "./room.ts";
+import { giving, hasRoom, nextOf, QUEUE_MAX, waiting } from "./room.ts";
 import { Beside, scoped } from "./scope.ts";
 import { isHome, type Own, ownOf, standing } from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
@@ -120,11 +122,21 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 		tried.add(item.id);
 		try {
 			if (plans && trouble?.error !== undefined) throw trouble.error;
-			await giveOne(acting, own, item, root);
+			// Sent before a stop, it is told again by its name: whether it heard it isn't known.
+			if (!isNews(item.id) || item.sent || (await isNewsStill(known.coordinator, item, found, root))) {
+				await giveOne(acting, own, item, root);
+				await heard(item, root);
+			}
 			await known.queue.remove({ id: item.id, coordinator: known.coordinator }, root);
 			rests.delete(item.id);
 		} catch (error) {
 			root.abortSignal?.throwIfAborted();
+			// Looked at again, it comes back if it still holds.
+			if (isNews(item.id)) {
+				await known.queue.remove({ id: item.id, coordinator: known.coordinator }, root);
+				reportError("coordinator: telling news of a pull request", error, root);
+				return true;
+			}
 			// Its thread may have been made, or have left just now: then it waits for that.
 			const { threads } = await standing(acting, own, root);
 			const row = (await waiting(acting, { ...found, threads }, root)).find(({ id }) => id === item.id);
@@ -219,9 +231,12 @@ export function arrange(
 			if (caller.kind === "agent") await isCoordinator(acting, own, root);
 			else if (opened !== own.place) throw forbidden("coordinator: the queue is changed in its workspace");
 			const item = { id, coordinator };
+			const { items } = isNews(id) ? await queue.items.of.page({ coordinator }, QUEUE_MAX, root) : { items: [] };
 			const isThere = await (to === "first" ? queue.first(item, root) : queue.remove(item, root));
 			if (!isThere)
 				throw invalid("args", `coordinator: nothing with the id ${id} waits: it started, or was taken out`);
+			const news = to === "out" ? items.find((one) => one.id === id) : undefined;
+			if (news !== undefined) await heard(news, root);
 			next.ring();
 			return null;
 		}, ctx),

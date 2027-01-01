@@ -352,6 +352,58 @@ describe("the app", () => {
 		await b.wait(`document.querySelector("[data-coordinator-memory-note]") === null`);
 	});
 
+	it("sets a schedule in the settings, changes it and drops it", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const b = page.browser;
+		const row = `[data-coordinator-schedule]`;
+		const field = (name: string) => `[data-coordinator-schedule-field="${name}"]`;
+		const says = (text: string) => `document.querySelector("${row}")?.textContent.includes(${JSON.stringify(text)})`;
+		await page.open(`/at/w/${tea.place}`);
+		await b.click("[data-coordinator-goal-link]");
+		await b.click("[data-coordinator-schedule-add]");
+		await b.type(field("title"), "Check the leaves");
+		await b.type(field("brief"), "See if they are still fresh.");
+		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-schedule-save]").disabled`), false);
+		await b.settled(field("brief"));
+		await shot(b, "69-schedule-add");
+		await b.click("[data-coordinator-schedule-save]");
+		await b.wait(says("Weekdays at 09:00"));
+		await b.settled("[data-coordinator-settings-screen]");
+		await shot(b, "70-schedules");
+
+		await b.click(row);
+		await b.wait(`document.querySelector('${field("brief")}')?.value.includes("still fresh")`);
+		await b.click(`[data-coordinator-schedule-day="6"]`);
+		await b.type(field("at"), "x");
+		await b.wait(`document.querySelector("[data-coordinator-schedule-save]").disabled`);
+		await b.evaluate(
+			`(() => { const at = document.querySelector('${field("at")}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(at, ""); at.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+		);
+		await b.type(field("at"), "7:30");
+		await b.click("[data-coordinator-schedule-save]");
+		await b.wait(says("07:30"));
+		await b.wait(says("Sat"));
+		const [kept] = await coordinating(world, world.owner, tea, (ref, ctx) =>
+			until(withTicks(ref, "read")!.schedules, ({ length }) => length === 1, within("the schedule", ctx)),
+		);
+		assert.deepEqual(kept!.when, { every: "week", on: [1, 2, 3, 4, 5, 6], at: "07:30" });
+		assert.equal(kept!.zone, await b.evaluate(`Intl.DateTimeFormat().resolvedOptions().timeZone`));
+
+		// As it is, it is saved, too.
+		await b.click(row);
+		await b.click("[data-coordinator-schedule-save]");
+		await b.wait(`document.querySelector("[data-coordinator-schedule-save]") === null`);
+		await b.click(row);
+		await b.click("[data-coordinator-schedule-on]");
+		await b.click("[data-coordinator-schedule-save]");
+		await b.wait(says("Off"));
+		await b.click(row);
+		await b.click("[data-coordinator-schedule-drop]");
+		await b.click("[data-coordinator-schedule-drops] button:last-of-type");
+		await b.wait(`document.querySelector("${row}") === null`);
+	});
+
 	it("pauses all work and has it go on", BROWSER, async () => {
 		const world = await opened(DESKTOP);
 		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 120" }), "Went on."]);

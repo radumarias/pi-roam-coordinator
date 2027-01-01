@@ -1,6 +1,24 @@
 // The plugin's texts people read. Prompts and tool descriptions stay in the worker, in English.
 
+import { type EpochMs, formatTime } from "@earendil-works/pi-roam/v1";
 import { coordinatorPlugin } from "./plugin.ts";
+
+/** The short name of day `day` of the week, 1 Monday to 7 Sunday. */
+const weekday = (day: number) =>
+	// 1 January 2024 was a Monday.
+	formatTime(Date.UTC(2024, 0, day), { weekday: "short", timeZone: "UTC" });
+
+/** When a schedule runs, by the clocks of `zone`, which is named where it isn't the reader's own. */
+export function runTime(at: EpochMs, zone: string, isElsewhere: boolean): string {
+	const shown = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } as const;
+	const named = isElsewhere ? ({ timeZoneName: "short" } as const) : {};
+	try {
+		return formatTime(at, { ...shown, ...named, hourCycle: "h23", timeZone: zone });
+	} catch {
+		// A zone the server knows and this browser doesn't: by the reader's own clocks, which it says.
+		return formatTime(at, { ...shown, hourCycle: "h23", timeZoneName: "short" });
+	}
+}
 
 export const messages = coordinatorPlugin.messages({
 	en: {
@@ -103,6 +121,48 @@ export const messages = coordinatorPlugin.messages({
 		queuedHeld: (why: string) => `Couldn't start, is tried again: ${why}`,
 		queueFirst: "Start next",
 		queueOut: "Remove from the queue",
+		schedules: "Schedules",
+		schedulesUse:
+			"Threads that start by themselves at set times, while Pi runs. What it missed while it was off happens once, at its next start.",
+		schedulesNone: "None yet",
+		scheduleAdd: "Add a schedule",
+		scheduleNew: "New schedule",
+		scheduleTitle: "Name",
+		scheduleBrief: "What to do",
+		scheduleBriefUse: "Each run is a new thread, which knows this and nothing of the others.",
+		scheduleWhen: "Repeats",
+		scheduleKindWeek: "On days of the week",
+		scheduleKindMonth: "Every month",
+		scheduleKindHours: "Every few hours",
+		scheduleKindOnce: "Once",
+		scheduleDays: "Days",
+		scheduleDay: "Day of the month",
+		scheduleDate: "Date (year-month-day)",
+		scheduleHours: "Hours between",
+		scheduleAt: "Time (24 hours)",
+		scheduleZoneUse: (zone: string) => `By the clocks of ${zone}.`,
+		scheduleReads: "Only reads",
+		scheduleReadsUse:
+			"Its threads look things up and report; they can't change files. One that finds nothing new is resolved by itself.",
+		scheduleOn: "On",
+		scheduleOff: "Off",
+		scheduleNext: (at: EpochMs, zone: string, isElsewhere: boolean) => `next ${runTime(at, zone, isElsewhere)}`,
+		scheduleDayName: weekday,
+		scheduleDaily: (at: string) => `Every day at ${at}`,
+		scheduleWeekdays: (at: string) => `Weekdays at ${at}`,
+		scheduleOnDays: (days: string, at: string) => `${days} at ${at}`,
+		scheduleMonthly: (day: number, at: string) => `Day ${day} of every month at ${at}`,
+		scheduleHourly: (hours: number) => (hours === 1 ? "Every hour" : `Every ${hours} hours`),
+		scheduleOnce: "Once",
+		scheduleDrop: "Delete",
+		scheduleDropTitle: "Delete this schedule?",
+		scheduleDropText: "It starts no more threads. Those it started stay.",
+		scheduleGone: "There is no such schedule any more.",
+		scheduleFull: (most: number) => `There are ${most} schedules, the most there may be. Delete one first.`,
+		schedulePast: "There is no such day ahead.",
+		scheduleZone: (zone: string) => `${zone} is no time zone.`,
+		cardSchedule: "Set a schedule",
+		cardUnschedule: "Dropped a schedule",
 		suggested: "Suggested",
 		suggestStart: "Start",
 		suggestAll: "Start all",
@@ -297,6 +357,49 @@ export const messages = coordinatorPlugin.messages({
 		queuedHeld: (why: string) => `Konnte nicht beginnen, wird wieder versucht: ${why}`,
 		queueFirst: "Als Nächstes beginnen",
 		queueOut: "Aus der Schlange nehmen",
+		schedules: "Zeitpläne",
+		schedulesUse:
+			"Threads, die zu festen Zeiten von selbst anfangen, solange Pi läuft. Was ausfiel, während es aus war, geschieht einmal beim nächsten Start.",
+		schedulesNone: "Noch keine",
+		scheduleAdd: "Zeitplan hinzufügen",
+		scheduleNew: "Neuer Zeitplan",
+		scheduleTitle: "Name",
+		scheduleBrief: "Was zu tun ist",
+		scheduleBriefUse: "Jeder Lauf ist ein neuer Thread, der nur das hier weiß und nichts von den anderen.",
+		scheduleWhen: "Wiederholt sich",
+		scheduleKindWeek: "An Wochentagen",
+		scheduleKindMonth: "Jeden Monat",
+		scheduleKindHours: "Alle paar Stunden",
+		scheduleKindOnce: "Einmal",
+		scheduleDays: "Tage",
+		scheduleDay: "Tag im Monat",
+		scheduleDate: "Datum (Jahr-Monat-Tag)",
+		scheduleHours: "Stunden dazwischen",
+		scheduleAt: "Uhrzeit (24 Stunden)",
+		scheduleZoneUse: (zone: string) => `Nach der Uhr in ${zone}.`,
+		scheduleReads: "Liest nur",
+		scheduleReadsUse:
+			"Seine Threads sehen nach und berichten; Dateien ändern sie nicht. Findet einer nichts Neues, wird er von selbst als erledigt markiert.",
+		scheduleOn: "An",
+		scheduleOff: "Aus",
+		scheduleNext: (at: EpochMs, zone: string, isElsewhere: boolean) =>
+			`nächstes Mal ${runTime(at, zone, isElsewhere)}`,
+		scheduleDayName: weekday,
+		scheduleDaily: (at: string) => `Jeden Tag um ${at}`,
+		scheduleWeekdays: (at: string) => `Montag bis Freitag um ${at}`,
+		scheduleOnDays: (days: string, at: string) => `${days} um ${at}`,
+		scheduleMonthly: (day: number, at: string) => `Am ${day}. jedes Monats um ${at}`,
+		scheduleHourly: (hours: number) => (hours === 1 ? "Jede Stunde" : `Alle ${hours} Stunden`),
+		scheduleOnce: "Einmal",
+		scheduleDrop: "Löschen",
+		scheduleDropTitle: "Diesen Zeitplan löschen?",
+		scheduleDropText: "Er startet keine Threads mehr. Die er gestartet hat, bleiben.",
+		scheduleGone: "Diesen Zeitplan gibt es nicht mehr.",
+		scheduleFull: (most: number) => `Es gibt ${most} Zeitpläne, mehr geht nicht. Lösche erst einen.`,
+		schedulePast: "So einen Tag gibt es nicht mehr.",
+		scheduleZone: (zone: string) => `${zone} ist keine Zeitzone.`,
+		cardSchedule: "Zeitplan gesetzt",
+		cardUnschedule: "Zeitplan gelöscht",
 		suggested: "Vorgeschlagen",
 		suggestStart: "Starten",
 		suggestAll: "Alle starten",

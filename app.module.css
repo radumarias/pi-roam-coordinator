@@ -567,6 +567,12 @@ a.goal:hover {
 	gap: var(--semantic-dimension-space-gap-small);
 }
 
+.days {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
 /* Above the groups, with their edge. */
 .pause {
 	padding: var(--semantic-dimension-space-padding-small);

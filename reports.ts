@@ -31,10 +31,22 @@ import { madeIn } from "./made.ts";
 import { OwnChat } from "./own.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { QueueStore } from "./queue-store.ts";
 import { QuietStore } from "./quiet-store.ts";
 import type { Question, Run, Said } from "./run.ts";
 import { scoped } from "./scope.ts";
-import { isBusy, isHome, type Known, type Live, type Own, ownOf, placed, rowsOf, sessionsAt } from "./standing.ts";
+import {
+	isBusy,
+	isHome,
+	type Known,
+	type Live,
+	type Own,
+	ownOf,
+	placed,
+	readOnlyOf,
+	rowsOf,
+	sessionsAt,
+} from "./standing.ts";
 import { CoordinatorStore, type StoredReport, type StoredThread, UNKNOWN } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { lineOf, missedText, reportText, saidText, settledLine, wroteLine } from "./words.ts";
@@ -241,9 +253,13 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
 				const row = await wholeOf(store, { coordinator, session }, root);
 				const news = await told(run, row, root);
 				// First: it would be told loudly otherwise if this stopped in between.
-				if (needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === ""))
-					await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
-				await store.record({ coordinator, session, ...news }, root);
+				const isQuiet = needsNothing(run) && news.reports.some((one) => one.run === run.run && one.said === "");
+				if (isQuiet) await (await root.get(QuietStore, {})).mark({ coordinator, session, run: run.run }, root);
+				const queue = await root.get(QueueStore, {});
+				const isRun = run.outcome === "answered" && (await queue.isRun({ thread: session, coordinator }, root));
+				const done = isRun && isQuiet && !news.asking && (await onlyReads(known, session, root));
+				await store.record({ coordinator, session, ...news, ...(done ? { resolved: true } : {}) }, root);
+				if (isRun) await queue.endRun({ thread: session }, root);
 			});
 		}
 		// With a store of its own: the caller's ends with its call. What fails, the sweep tries again.
@@ -259,6 +275,13 @@ export function ended(host: Root, known: Known, session: SessionId, run: Run): P
  * said there).
  */
 const needsNothing = ({ quiet, outcome }: Run) => quiet === true && outcome === "answered";
+
+/**
+ * Whether a thread only reads. A schedule's run in one is done with once it needs nothing: else one would be left each
+ * time, with nobody to look at it. Another may have changed something, and that people are to see.
+ */
+const onlyReads = async ({ coordinator }: Known, session: SessionId, root: Ctx<PiRoamPrincipal>): Promise<boolean> =>
+	(await readOnlyOf(coordinator, [session], root)).has(session);
 
 /** The most questions kept of a thread until their end is seen. */
 const QUESTIONS_KEPT = 20;

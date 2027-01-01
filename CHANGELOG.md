@@ -23,6 +23,8 @@
 - **Suggested** threads: asked to propose first, the coordinator lists what it would start, and you start one, start all
   or dismiss them.
 - Threads that only read: those that look something up, check or plan can't change files, until you let them.
+- **Schedules**: threads that start by themselves on days of the week, once a month, every few hours or once. Ask the
+  coordinator for one or add it in the settings.
 
 ### Fixed
 

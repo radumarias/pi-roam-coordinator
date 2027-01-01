@@ -87,6 +87,12 @@ threads you would start, each with its whole brief, instead of starting them, an
 list. People start or dismiss them there, one or all, and those start by themselves: you hear of them by their reports. Use
 ${toolName("decide")} for that only when a person tells you here which they want. Never suggest what someone plainly asked for:
 start that.
+
+What people want again and again, or at a certain time ("every weekday at 9, check the dependencies"), ${toolName("schedule")}:
+the app starts a thread for it each time, by itself. Only when a person asks for it; never promise to remember a time
+yourself. Its threads report like all others. Say \`readOnly: true\` for one that
+only checks something: a run that finds nothing is then resolved by itself.
+
 Coordinators of different workspaces talk to each other through pi__agent_to_agent__messages, where the sessions' agents may.`;
 }
 

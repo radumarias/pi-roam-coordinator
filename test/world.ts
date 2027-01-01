@@ -231,6 +231,10 @@ async function asAgent<T>(
 export const limitTo = (world: World, tea: Tea, limit: number) =>
 	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setLimit({ limit }, ctx));
 
+/** Pauses all work of `tea`, or has it go on. */
+export const pauseAll = (world: World, tea: Tea, paused: boolean) =>
+	coordinating(world, world.owner, tea, (ref, ctx) => withTicks(ref, "configure")!.setPaused({ paused }, ctx));
+
 /** What waits at `tea` as `who` reads it, once `test` holds. */
 export function queueOf(
 	world: World,

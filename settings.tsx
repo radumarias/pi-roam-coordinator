@@ -21,9 +21,10 @@ import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, SETUP_MAX, type WorkShown } 
 import { InstructionsPart, MemoryPart } from "./memory.tsx";
 import { messages } from "./messages.ts";
 import { ModelsPart } from "./models.tsx";
+import { SchedulesPart } from "./schedule-part.tsx";
 
 /** What the part reads. */
-export const SETTINGS_READ = ["goal", "limit", "work", "gh", "memory", "session"] as const;
+export const SETTINGS_READ = ["goal", "limit", "work", "gh", "memory", "schedules", "session"] as const;
 
 /** A Coordinator as Configure gives it. */
 type Configure = Access<typeof CoordinatorKind.contract, "configure">;
@@ -43,7 +44,13 @@ export function CoordinatorSettings({
 		return <RowNote data={{ "data-coordinator-settings": "" }}>{t("guestNote")}</RowNote>;
 	const configure = readOnly ? undefined : held.can.configure;
 	const { read } = held.can;
-	const notes = read === undefined ? null : <MemoryPart configure={configure} notes={held.data.memory} read={read} />;
+	const kept =
+		read === undefined ? null : (
+			<>
+				<MemoryPart configure={configure} notes={held.data.memory} read={read} />
+				<SchedulesPart configure={configure} read={read} schedules={held.data.schedules} />
+			</>
+		);
 	// `readOnly`: shown at a place below, whose own instructions are others.
 	const instructions = readOnly ? null : <InstructionsPart workspace={workspace} />;
 	if (configure === undefined)
@@ -59,14 +66,14 @@ export function CoordinatorSettings({
 					<SwitchRow checked={work.follows} label={t("workFollows")} />
 					<GhNote gh={gh} />
 				</RowList>
-				{notes}
+				{kept}
 				{instructions}
 			</Stack>
 		);
 	return (
 		<Stack align="stretch" data-coordinator-settings="" gap="medium">
 			<GoalField configure={configure} goal={goal} />
-			{notes}
+			{kept}
 			<LimitPick configure={configure} limit={limit} />
 			<WorkFields configure={configure} work={work} />
 			<PullFields configure={configure} gh={gh} work={work} />

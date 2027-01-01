@@ -248,6 +248,80 @@ export type Suggestion = Static<typeof Suggestion>;
 /** What becomes of suggestions. */
 export const Decide = { ids: arr(str(), { min: 1, max: SUGGESTED_MAX }), to: oneOf("start", "dismiss") };
 
+/** The most schedules a workspace has. */
+export const SCHEDULES_MAX = 20;
+
+/** A time of day, as clocks show it. */
+const TimeOfDay = str({ pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" });
+
+/**
+ * When a schedule runs: on days of the `week` (1 Monday to 7 Sunday), on a day of every `month` (its last one where it
+ * has no such day), every so many `hours`, or `once`; `at` by the clocks of the schedule's time zone.
+ */
+export const When = union([
+	obj({ every: lit("week"), on: arr(int({ min: 1, max: 7 }), { min: 1, max: 7 }), at: TimeOfDay }),
+	obj({ every: lit("month"), day: int({ min: 1, max: 31 }), at: TimeOfDay }),
+	obj({ every: lit("hours"), hours: int({ min: 1, max: 1_000 }) }),
+	obj({ every: lit("once"), date: str({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }), at: TimeOfDay }),
+]);
+
+/** When a schedule runs (see `When`). */
+export type When = Static<typeof When>;
+
+/** A schedule by its id. */
+export const ScheduleNamed = obj({ id: str() });
+
+const Scheduled = {
+	id: str(),
+	title: Brief.title,
+	when: When,
+	zone: str(),
+	next: EpochMs,
+};
+
+/** A schedule as lists show it: a thread that starts `when` says, `next` when that is (`NO_TIME`: it is off). */
+export const Schedule = obj(Scheduled);
+
+/** A schedule as lists show it (see `Schedule`). */
+export type Schedule = Static<typeof Schedule>;
+
+/** A schedule whole: with what its threads are to do, and whether they only read. */
+export const ScheduleWhole = obj({ ...Scheduled, brief: str(), readOnly: bool() });
+
+/** A schedule whole (see `ScheduleWhole`). */
+export type ScheduleWhole = Static<typeof ScheduleWhole>;
+
+/**
+ * A schedule to set: a new one, with a `title`, a `brief` and `when`, or changes to the one with `id`. `zone`: the server's
+ * own where a new one leaves it out.
+ */
+export const SetSchedule = obj({
+	id: opt(str()),
+	title: opt(Brief.title),
+	brief: opt(Brief.brief),
+	when: opt(When),
+	zone: opt(str({ max: 100 })),
+	on: opt(bool()),
+	/** `null`: the one new threads begin with. */
+	model: opt(union([ModelChoice, nul()])),
+	code: Brief.code,
+	readOnly: Brief.readOnly,
+});
+
+/** A schedule to set (see `SetSchedule`). */
+export type SetSchedule = Static<typeof SetSchedule>;
+
+const Looked = { id: str(), title: str(), when: str(), next: str() };
+
+/** A schedule as the coordinator's agent reads it: `when` and `next` in words. */
+export const ScheduleLook = obj(Looked);
+
+/** A schedule as the coordinator's agent reads it (see `ScheduleLook`). */
+export type ScheduleLook = Static<typeof ScheduleLook>;
+
+/** A schedule as its agent reads it once it is set: whole. */
+export const ScheduleTold = obj({ ...Looked, brief: str(), readOnly: bool() });
+
 /** Work that waits for room: its id in the queue, how much is before it, and whether people paused all work. */
 export const Waits = obj({ id: str(), before: int(), paused: opt(bool()) });
 
@@ -317,6 +391,9 @@ export type MemoryNote = Static<typeof MemoryNote>;
 /** Where queued work goes: before all others, or out. */
 export const Arrange = { id: str(), to: oneOf("first", "out") };
 
+/** What to look at: `all` with the older resolved threads, too. */
+export const Looking = obj({ all: opt(bool()) });
+
 /**
  * The threads as the coordinator's agent looks at them: how many may work at once, how many do, each, and what waits
  * for room.
@@ -326,9 +403,13 @@ export const Threads = obj({
 	working: int(),
 	paused: opt(bool()),
 	threads: arr(ThreadLook),
+	/** How many more there are, all resolved before those listed. */
+	more: opt(int()),
 	queue: arr(QueuedWork),
 	/** What it suggested and nobody decided on yet. */
 	suggested: opt(arr(Suggestion)),
+	/** The threads that start by themselves again and again. */
+	schedules: opt(arr(ScheduleLook)),
 });
 
 /** What a report is of: a run and how it ended, or (`missed`) something that happened unseen. */
@@ -376,6 +457,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		queue: listOf(QueuedWork),
 		/** What the coordinator suggests to start. */
 		suggested: whileFollowed(arr(Suggestion)),
+		/** The schedules, by when they were made. */
+		schedules: whileFollowed(arr(Schedule)),
 		/** The threads that only read. */
 		readOnly: whileFollowed(arr(SessionId)),
 		/** Whether the calling session is one of those. */
@@ -411,6 +494,12 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		suggest: method(Suggest, Suggested),
 		/** Starts or dismisses what was suggested. */
 		decide: method(obj(Decide), nul()),
+		/** A schedule whole. */
+		scheduled: method(ScheduleNamed, ScheduleWhole),
+		/** Makes a schedule, or changes one; gives it as it is then. */
+		schedule: method(SetSchedule, ScheduleWhole),
+		/** Drops a schedule; what it started stays. */
+		unschedule: method(ScheduleNamed, nul()),
 		/** Has a thread that only read change files from now on: a person's to do. */
 		letWrite: method(obj({ thread: SessionId }), nul()),
 		/** Starts a thread: a new session in the workspace with `brief` as its first input, `words` the person's own. */
@@ -420,7 +509,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		/** Stops what a thread does now. */
 		stop: method(obj({ thread: SessionId }), obj({ stopped: bool() })),
 		/** The threads as they stand. */
-		look: method(obj({}), Threads),
+		look: method(Looking, Threads),
 		/** A thread's newest answers. */
 		answers: method(obj({ thread: SessionId, entries: opt(int({ min: 1, max: 100 })) }), ControlAnswer),
 		/** What was said in a thread after an entry, by whom. */
@@ -451,6 +540,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"pulls",
 				"queue",
 				"suggested",
+				"schedules",
+				"scheduled",
 				"readOnly",
 				"onlyReads",
 				"paused",
@@ -467,7 +558,19 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		coordinate: {
 			label: messages.message("tickCoordinate"),
 			for: "agents",
-			gives: ["mark", "start", "suggest", "tell", "stop", "look", "answers", "messages", "message"],
+			gives: [
+				"mark",
+				"start",
+				"suggest",
+				"schedule",
+				"unschedule",
+				"tell",
+				"stop",
+				"look",
+				"answers",
+				"messages",
+				"message",
+			],
 			atLeast: participant,
 		},
 		report: {
@@ -478,7 +581,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		},
 		configure: {
 			label: messages.message("tickConfigure"),
-			gives: ["mark", "setGoal", "setLimit", "setPaused", "setWork", "remember", "forget"],
+			gives: ["mark", "setGoal", "setLimit", "setPaused", "setWork", "remember", "forget", "schedule", "unschedule"],
 			atLeast: { people: editor, agents: admin },
 		},
 	},

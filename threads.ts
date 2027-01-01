@@ -25,14 +25,23 @@ import {
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { giveModel, modelFor } from "./beginning.ts";
-import { type Brief, type Started, SUGGESTED_MAX, type ThreadLook, type Threads, type Told } from "./contract.ts";
+import {
+	type Brief,
+	SCHEDULES_MAX,
+	type Started,
+	SUGGESTED_MAX,
+	type ThreadLook,
+	type Threads,
+	type Told,
+} from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredPull } from "./pull-store.ts";
-import type { StoredQueued, Task } from "./queue-store.ts";
+import type { StoredQueued } from "./queue-store.ts";
 import { ReadOnlyStore } from "./read-only-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, type Waiting, wait, waiting } from "./room.ts";
+import { lookOfSchedule } from "./schedule.ts";
 import {
 	followsOf,
 	isHome,
@@ -47,6 +56,7 @@ import {
 	sessionsAt,
 	standing,
 } from "./standing.ts";
+import type { Task } from "./task.ts";
 import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
 import { WorkStore } from "./work-store.ts";
 import { besideOwn, folderOf, mustPrepare, planned, type Working } from "./worktrees.ts";
@@ -423,46 +433,64 @@ export function read<T>(
 	);
 }
 
-/** The threads as they stand, the last active first. */
-export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<typeof Threads>> {
+/** The most resolved threads the coordinator's agent is shown at once: schedules leave one after another. */
+export const RESOLVED_SHOWN = 30;
+
+/**
+ * `looks`, the last active first: `all`, or without the resolved ones that rest but the newest, and how many `more` those
+ * are.
+ */
+export function lately(
+	looks: readonly ThreadLook[],
+	all: boolean,
+): { readonly threads: ThreadLook[]; readonly more?: number } {
+	let done = 0;
+	const isShown = ({ resolved, state }: ThreadLook) =>
+		all || !resolved || state === "working" || state === "preparing" || ++done <= RESOLVED_SHOWN;
+	const threads = looks.toSorted((a, b) => b.lastActivityAt - a.lastActivityAt).filter(isShown);
+	return { threads, ...(threads.length < looks.length ? { more: looks.length - threads.length } : {}) };
+}
+
+/** The threads as they stand (see `lately`). */
+export function look(acting: Acting, all: boolean, ctx: Ctx<PiRoamPrincipal>): Promise<Static<typeof Threads>> {
 	return asCoordinator(
 		acting,
 		async (own, root) => {
 			const found = await standing(acting, own, root);
 			const { threads, rows, folders, working } = found;
 			const sessions = threads.map(({ session }) => session);
-			const [pulls, follows, readOnly, suggested] = await Promise.all([
+			const [pulls, follows, readOnly, suggested, schedules] = await Promise.all([
 				pullsOf(sessions, root),
 				followsOf(sessions, root),
 				readOnlyOf(acting.coordinator, sessions, root),
 				suggestedOf(acting, root),
+				schedulesOf(acting, root),
 			]);
-			const looks = threads
-				.map(({ session, name, summary, touchedAt }): ThreadLook => {
-					const row = rows.get(session);
-					const folder = folders.get(session);
-					const pull = pulls.get(session);
-					const works = folder?.state === "preparing" ? "preparing" : "working";
-					const calledOff = folder !== undefined && folder.texts.length > 0 && !folder.due;
-					const rests = folder?.state === "failed" ? "failed" : calledOff ? "stopped" : stateOf(summary);
-					return {
-						thread: session,
-						name,
-						state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
-						line: row?.line ?? "",
-						...(folder === undefined ? {} : { branch: folder.on }),
-						...(readOnly.has(session) ? { readOnly: true } : {}),
-						...(pull === undefined ? {} : { pull: lookOf(pull, follows.get(session)) }),
-						resolved: row?.resolved ?? false,
-						startedBy: row?.started === true ? "coordinator" : "person",
-						lastActivityAt: touchedAt,
-					};
-				})
-				.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+			const looks = threads.map(({ session, name, summary, touchedAt }): ThreadLook => {
+				const row = rows.get(session);
+				const folder = folders.get(session);
+				const pull = pulls.get(session);
+				const works = folder?.state === "preparing" ? "preparing" : "working";
+				const calledOff = folder !== undefined && folder.texts.length > 0 && !folder.due;
+				const rests = folder?.state === "failed" ? "failed" : calledOff ? "stopped" : stateOf(summary);
+				return {
+					thread: session,
+					name,
+					state: working.has(session) ? works : row?.asking === true ? "asking" : rests,
+					line: row?.line ?? "",
+					...(folder === undefined ? {} : { branch: folder.on }),
+					...(readOnly.has(session) ? { readOnly: true } : {}),
+					...(pull === undefined ? {} : { pull: lookOf(pull, follows.get(session)) }),
+					resolved: row?.resolved ?? false,
+					startedBy: row?.started === true ? "coordinator" : "person",
+					lastActivityAt: touchedAt,
+				};
+			});
 			const names = new Map<string, string>(threads.map(({ session, name }) => [session, name]));
 			const queue = shownQueue(await waiting(acting, found, root), names);
 			const paused = found.isPaused ? { paused: true } : {};
-			return { limit: own.limit, working: working.size, ...paused, threads: looks, queue, ...suggested };
+			const kept = { ...suggested, ...schedules };
+			return { limit: own.limit, working: working.size, ...paused, ...lately(looks, all), queue, ...kept };
 		},
 		ctx,
 	);
@@ -472,6 +500,12 @@ export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<
 async function suggestedOf({ queue, coordinator }: Acting, root: Ctx<PiRoamPrincipal>) {
 	const suggested = [...(await queue.suggested.of.page({ coordinator }, SUGGESTED_MAX, root)).items];
 	return suggested.length === 0 ? {} : { suggested };
+}
+
+/** A Coordinator's schedules as its agent reads them, where there are any. */
+async function schedulesOf({ queue, coordinator }: Acting, root: Ctx<PiRoamPrincipal>) {
+	const { items } = await queue.schedules.of.page({ coordinator }, SCHEDULES_MAX, root);
+	return items.length === 0 ? {} : { schedules: items.map(lookOfSchedule) };
 }
 
 /** A thread's pull request as the agents read it, `followed` what the thread was told of it. */

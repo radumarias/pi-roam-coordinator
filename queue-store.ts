@@ -1,6 +1,6 @@
 // The store of work that waits for room (`QueueStore`): what a Coordinator was asked to start or to tell a thread while
 // as many threads worked as may, in the order it goes; and what the coordinator suggests, which waits there once someone
-// starts it. Tables of its own, beside the Coordinator's (`store.ts`).
+// starts it, and the schedules (`schedule-store.ts`), whose runs do. Tables of its own, beside the Coordinator's (`store.ts`).
 
 import {
 	and,
@@ -22,20 +22,12 @@ import {
 	query,
 	type Static,
 	str,
-	union,
+	type Tx,
 } from "@earendil-works/pi-roam/v1";
-import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { CoordinatorId, Decide, SUGGESTED_MAX, Suggestion } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-
-/**
- * A new thread to be: its name, what it hears first, the line it shows until it has one of its own, its model where one
- * was asked for, and whether it changes code.
- */
-export const Task = { title: str(), text: str(), line: str(), model: union([ModelChoice, nul()]), code: bool() };
-
-/** A new thread to be (see `Task`). */
-export type Task = Static<ReturnType<typeof obj<typeof Task>>>;
+import { SCHEDULE_MEMBERS, schedulesIn } from "./schedule-store.ts";
+import { Task } from "./task.ts";
 
 /**
  * Work that waits, the smallest `place` first, without its text, which may be long. `thread` is who hears it: `""` for a new thread until that is made;
@@ -75,6 +67,15 @@ const READS = "reads-";
 
 /** An id for work that waits, `readOnly` where it is a new thread that only reads. */
 export const workId = (readOnly = false) => `${readOnly ? READS : ""}${crypto.randomUUID().slice(0, 8)}`;
+
+/** What the ids of schedules' runs begin with, after `READS` where that is there. */
+const RUNS = "run-";
+
+/** An id for a schedule's run that waits (see `workId`). */
+export const runId = (readOnly: boolean) => `${readOnly ? READS : ""}${RUNS}${workId()}`;
+
+/** Whether what waits is a schedule's run. */
+const isRun = (id: string) => (onlyReads(id) ? id.slice(READS.length) : id).startsWith(RUNS);
 
 /** Whether what waits is to be a thread that only reads. */
 export const onlyReads = (id: string) => id.startsWith(READS);
@@ -122,6 +123,7 @@ export const QueueStore = coordinatorPlugin.local("queue", {
 		suggest: method(obj({ coordinator: CoordinatorId, tasks: arr(obj(Suggested)) }), bool()),
 		/** Has those of `ids` that are suggested still wait at the end, in their order, or drops them; `false` for none. */
 		decide: method(obj({ coordinator: CoordinatorId, ids: arr(str()), to: Decide.to }), bool()),
+		...SCHEDULE_MEMBERS,
 		/** Forgets all of it. */
 		clear: method(OfCoordinator, nul()),
 	},
@@ -201,14 +203,27 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 			}, ctx);
 		type Added = { readonly id: string; readonly coordinator: CoordinatorId; readonly thread: string } & Task;
 		/** Puts all of `added`, one Coordinator's, behind all others: at once, as a read doesn't see what was just put. */
-		const atEnd = async (tx: Parameters<Parameters<typeof self.tx>[0]>[0], ...added: readonly Added[]) => {
+		const atEnd = async (tx: Tx, ...added: readonly Added[]) => {
 			const [first] = added;
 			if (first === undefined) return;
 			const after = ((await tx.page(queue, inOrder(first, "desc"), 1)).items[0]?.place ?? 0) + 1;
 			for (const [at, one] of added.entries())
 				tx.put(queue, { ...one, place: after + at, folder: "", sent: false, why: "", told: false });
 		};
+		const schedules = schedulesIn(self, {
+			waits: async (tx, id) => (await tx.get(queue, { id }))?.thread === "",
+			hears: async (tx, thread) => (await tx.page(queue, ofThread(thread), 1)).items.length > 0,
+			drop: (tx, id) => tx.delete(queue, { id }),
+			swap: async (tx, id, work) => {
+				const row = await tx.get(queue, { id });
+				tx.delete(queue, { id });
+				// Under its own id: that says whether it only reads, and what keeps this one from starting is told anew.
+				tx.put(queue, { ...row!, ...work, why: "", told: false });
+			},
+			put: atEnd,
+		});
 		return {
+			...schedules.members,
 			items: self.queries(
 				queue,
 				{ map: (row) => row, reads: LISTED },
@@ -248,7 +263,14 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			text: async ({ id }, ctx) => (await queue.get({ id }, ctx))?.text ?? "",
 			sending: ({ id }, ctx) => change(id, { sent: true }, ctx),
-			made: ({ id, thread, folder }, ctx) => change(id, { thread, folder, sent: true }, ctx),
+			made: ({ id, thread, folder }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(queue, { id });
+					if (row === undefined) return null;
+					tx.update(queue, { id }, { thread, folder, sent: true });
+					if (isRun(id)) schedules.began(tx, id, thread, row.coordinator);
+					return null;
+				}, ctx),
 			held: ({ id, why }, ctx) => change(id, { why }, ctx),
 			told: ({ id }, ctx) => change(id, { told: true }, ctx),
 			first: ({ id, coordinator }, ctx) =>
@@ -272,6 +294,7 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			forget: ({ thread, coordinator }, ctx) =>
 				self.tx(async (tx) => {
+					if (coordinator === undefined) schedules.forget(tx, thread);
 					let any = false;
 					for await (const waits of tx.rows(queue, ofThread(thread)))
 						if (coordinator === undefined || waits.coordinator === coordinator) {
@@ -309,6 +332,7 @@ export function serveQueueStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					tx.deleteWhere(queue, (row) => eq(row.coordinator, coordinator));
 					tx.deleteWhere(suggested, (row) => eq(row.coordinator, coordinator));
+					schedules.clear(tx, coordinator);
 					return null;
 				}, ctx),
 		};

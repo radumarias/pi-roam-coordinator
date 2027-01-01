@@ -61,6 +61,7 @@ import {
 	REPOSITORIES_MAX,
 	Results,
 	SCHEDULES_MAX,
+	SPENDERS_MAX,
 	SUGGESTED_MAX,
 	type ThreadNote,
 	type ThreadPull,
@@ -91,6 +92,9 @@ import { addRepository, dropRepository, setRepository } from "./repositories.ts"
 import { RepositoryStore, serveRepositoryStore } from "./repository-store.ts";
 import { QUEUE_MAX, shownQueue } from "./room.ts";
 import { schedule, scheduled, serveSchedules, unschedule } from "./schedules.ts";
+import { spentNow, usageSeen } from "./spend.ts";
+import { SpendStore, serveSpendStore } from "./spend-store.ts";
+import { NOTHING_SPENT } from "./spent.ts";
 import { type Known, ownOf } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
 import { decide, suggest } from "./suggest.ts";
@@ -136,6 +140,7 @@ export default defineFacet((host, self) => {
 	serveAdviceStore(host);
 	serveRepositoryStore(host);
 	serveLetterStore(host);
+	serveSpendStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -148,6 +153,7 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(ReadOnlyStore, {})).forget({ session }, ctx);
 		await (await ctx.get(NoticeStore, {})).forget({ session }, ctx);
 		await (await ctx.get(AdviceStore, {})).forget({ session }, ctx);
+		await (await ctx.get(SpendStore, {})).forget({ session }, ctx);
 	});
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
@@ -224,6 +230,7 @@ export default defineFacet((host, self) => {
 			const advice = self.get(AdviceStore, {});
 			const repositories = self.get(RepositoryStore, {});
 			const letters = self.get(LetterStore, {});
+			const spend = self.get(SpendStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -428,6 +435,15 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(letters.letters.waiting, { coordinator }, { first: LETTERS_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
+				usage: () => {
+					const kept = self.liveQuery(spend.spend.of, { coordinator }, { first: SPENDERS_MAX });
+					const total = self.liveQuery(spend.totals.of, { coordinator }, { first: 1 });
+					return self.derive(
+						[theRow(), kept, total, seenSessions()],
+						([own, { rows }, { rows: all }, sessions]) =>
+							own === null ? null : usageSeen(rows, all[0] ?? NOTHING_SPENT, new Set(sessions.split(" "))),
+					);
+				},
 				links: () => {
 					const kept = self.liveQuery(letters.links.of, { coordinator }, { first: LINKS_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) =>
@@ -492,7 +508,7 @@ export default defineFacet((host, self) => {
 				start: (args, ctx) => start(acting, args, ctx),
 				tell: (args, ctx) => tell(acting, args, ctx),
 				stop: ({ thread }, ctx) => stop(acting, thread, ctx),
-				look: ({ all }, ctx) => look(acting, all === true, ctx),
+				look: (what, ctx) => look(acting, what, ctx),
 				answers: (args, ctx) => answers(acting, args, ctx),
 				messages: ({ thread, ...from }, ctx) =>
 					read(acting, thread, (messages, root) => messages.since(from, root), ctx),
@@ -513,6 +529,8 @@ export default defineFacet((host, self) => {
 					}
 					return null;
 				},
+				spent: (all) =>
+					caller.kind === "agent" ? spentNow(host(), known, caller.session, all) : Promise.resolve(false),
 			};
 		},
 		making: async ({ thing: coordinator, workspace, input }, ctx) => {
@@ -545,6 +563,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(AdviceStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(RepositoryStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(LetterStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(SpendStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

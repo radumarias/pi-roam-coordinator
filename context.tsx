@@ -1,5 +1,6 @@
-// The Context tab: the files people added (`files-part.tsx`), and the documents, widgets and boards made in the workspace and its threads, the newest first, each a
-// link opening it in the panel, and Add for someone who may make one.
+// The Context tab: the files people added (`files-part.tsx`), and the documents, widgets and boards made in the workspace
+// and its threads, the newest first, each a link opening it in the panel, and Add for someone who may make one; and what
+// all that cost (`usage-part.tsx`).
 
 import { Button, EmptyState } from "@earendil-works/elanor-react";
 import type { SelectionRow, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -24,6 +25,7 @@ import { HoldState } from "./hold-state.tsx";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
 import type { CoordinatorHeld } from "./panel.tsx";
+import { UsagePart } from "./usage-part.tsx";
 
 /** The files people added and what was made in `workspace` and its threads (see the file's head). */
 export function ContextTab({ workspace, held }: { readonly workspace: WorkspaceId; readonly held: CoordinatorHeld }) {
@@ -31,6 +33,7 @@ export function ContextTab({ workspace, held }: { readonly workspace: WorkspaceI
 		<div className={styles.groups} data-coordinator-context="">
 			<FilesPart configure={held.can.configure} session={held.data.session} workspace={workspace} />
 			<MadePart workspace={workspace} />
+			<UsagePart own={held.data.session} workspace={workspace} />
 		</div>
 	);
 }

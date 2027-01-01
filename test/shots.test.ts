@@ -64,6 +64,7 @@ import {
 	noticesFor,
 	pluginCopy,
 	questionsFor,
+	reportingAs,
 	saidIn,
 	say,
 	script,
@@ -1003,6 +1004,41 @@ describe("the app", () => {
 		await b.wait(
 			`document.querySelector("[data-coordinator-settings]").textContent.includes("Check the dependencies")`,
 		);
+	});
+
+	it("shows what the workspace spent, by thread", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const [green, black] = [
+			await newSession(world, tea.place, "Green tea"),
+			await newSession(world, tea.place, "Black tea"),
+		];
+		const spend = (session: typeof green, cost: number, input: number) =>
+			reportingAs(world, tea, session, (ref, ctx) => ref.spent({ cost, input, output: 4_200 }, ctx));
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.click(`[data-coordinator-tab="context"]`);
+		await b.wait(shown("[data-coordinator-files]"));
+		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-usage]") === null`), true);
+		await spend(green, 1_250_000, 1_300_000);
+		await spend(black, 3_400_000, 5_000_000);
+		await spend(tea.session, 4_000, 900);
+		await b.wait(`document.querySelector("[data-coordinator-usage]")?.textContent.includes("4.65")`);
+		await b.settled("[data-coordinator-context]");
+		await shot(b, "97-usage");
+		await b.click("[data-coordinator-usage] button");
+		await b.wait(shown("[data-coordinator-usage-table]"));
+		const rows = await b.evaluate(
+			`[...document.querySelectorAll("[data-coordinator-usage-table] tbody tr")].map((row) => [...row.children].map((cell) => cell.textContent).join("|"))`,
+		);
+		assert.deepEqual(rows, [
+			"Black tea|5M|4.2K|$3.40",
+			"Green tea|1.3M|4.2K|$1.25",
+			"Coordinator|900|4.2K|<$0.01",
+			"Total|6.3M|12.6K|$4.65",
+		]);
+		await b.settled("[data-coordinator-usage-table]");
+		await shot(b, "98-usage-table");
 	});
 
 	it("adds files and folders to the workspace, opens them beside the chat and drops them", BROWSER, async () => {

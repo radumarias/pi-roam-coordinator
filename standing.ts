@@ -24,6 +24,7 @@ import { FollowStore } from "./follow-store.ts";
 import { PauseStore } from "./pause-store.ts";
 import { PullStore } from "./pull-store.ts";
 import { ReadOnlyStore } from "./read-only-store.ts";
+import { SpendStore } from "./spend-store.ts";
 import type { CoordinatorStore, NotedThread, StoredCoordinator } from "./store.ts";
 import type { Turns } from "./turns.ts";
 import { firstOf, WorkStore } from "./work-store.ts";
@@ -186,6 +187,12 @@ export async function readOnlyOf(
 ) {
 	const { marks } = await root.get(ReadOnlyStore, {});
 	return bySession(sessions, (some) => marks.ofSessions.page({ coordinator, sessions: some }, ROWS, root));
+}
+
+/** What those of `sessions` spent for `coordinator` that are counted, by session. */
+export async function spendOf(coordinator: CoordinatorId, sessions: readonly SessionId[], root: Ctx<PiRoamPrincipal>) {
+	const { spend } = await root.get(SpendStore, {});
+	return bySession(sessions, (some) => spend.ofSessions.page({ coordinator, sessions: some }, ROWS, root));
 }
 
 /** Whether all work of `coordinator` is paused. */

@@ -10,15 +10,19 @@
 // they work for their session's main agent. One someone made Private is told where it is; its reports wait until it is shared. Every
 // session whose place allows it gets the tool that makes a coordinator (`make-tool.ts`).
 
+import { isDeepStrictEqual } from "node:util";
 import {
 	agentKind,
 	agentTool,
+	type Context,
 	type Ctx,
 	defineFacet,
 	isChordError,
 	type PiRoamPrincipal,
+	reportError,
 	type SessionId,
 	sessionOf,
+	sleep,
 	until,
 	Workspace,
 	withTicks,
@@ -52,6 +56,8 @@ import {
 	threadText,
 } from "./prompts.ts";
 import { type AskCall, runEnded } from "./run-end.ts";
+import { Spending, serveSpending } from "./spending.ts";
+import type { Spent } from "./spent.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, listTool, memoryTools, noteTool, proposeTool, quietTool, recallTool } from "./tools.ts";
 import { Turns } from "./turns.ts";
@@ -79,6 +85,7 @@ export default defineFacet((host, self) => {
 	serveThreadMessages(host, (call) => questions.get(call)?.args);
 	serveOwnChat(host);
 	serveAtWork(host);
+	serveSpending(host);
 	const asked = hook(ToolTask, {
 		beforeTool: (call) => {
 			if (call.name !== ASK) return undefined;
@@ -117,8 +124,9 @@ export default defineFacet((host, self) => {
 			return partOf(held, objects, asked, before, ending(held, objects, questions, turns, folder));
 		};
 		// Sessions deeper within the project are no threads, but the project's.
-		const { hooks = [], ...rest }: HarnessPart = held.depth === 1 ? part() : {};
-		return { ...rest, hooks: [...hooks, staying(held, objects)] };
+		if (held.depth !== 1) return { hooks: [staying(held, objects)] };
+		const { hooks = [], ...rest } = part();
+		return { ...rest, hooks: [...hooks, staying(held, objects), counting(held, objects, turns)] };
 	});
 });
 
@@ -393,6 +401,47 @@ function ending(
 				);
 			});
 		},
+	});
+}
+
+/** The longest a run waits until what it spent is counted. */
+const COUNT_MS = 3_000;
+
+/** How often what a run spends is counted while it goes on, at most. */
+const COUNT_EVERY_MS = 60_000;
+
+/**
+ * Tells what the session spent, a subagent's runs too: Roam forgets it. At the end of each run, however it came, and now
+ * and then before, as a session that is archived at work has no end of its run; one that archives itself neither, so it
+ * is counted once the main conversation's run answered, too. The run waits for those two: what a hook began ends with it.
+ */
+function counting(held: HeldCoordinator, objects: SessionObjects, turns: Turns): Hook {
+	/** What was kept last: several that end at once have one say it for all. */
+	let kept: Spent | undefined;
+	/** When it was last begun, whatever came of it: a run isn't to wait at each round for a server that is slow. */
+	let countedAt = 0;
+	const count = (context: Context) => {
+		countedAt = Date.now();
+		return turns
+			.in("spent", () =>
+				chord(async (ctx) => {
+					const spent = await (await ctx.get(Spending, {})).now({}, ctx);
+					if (isDeepStrictEqual(spent, kept)) return;
+					const coordinator = await getThingWith(CoordinatorKind, held.thing, "report", ctx);
+					kept = (await coordinator.spent(spent, ctx)) ? spent : undefined;
+				}, context),
+			)
+			.catch((error) => reportError("coordinator: counting usage", error, context));
+	};
+	const awaited = async (context: Context) => {
+		await Promise.race([count(context), sleep(COUNT_MS, context)]);
+		return undefined;
+	};
+	return hook(GenerationTask, {
+		afterTools: (_assistant, _results, _api, context) =>
+			Date.now() - countedAt >= COUNT_EVERY_MS ? awaited(context) : undefined,
+		afterRun: (_run, api, context) => (isMain(api.conversationId, objects) ? awaited(context) : undefined),
+		onRunEnd: (_end, _api, context) => count(context),
 	});
 }
 

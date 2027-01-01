@@ -237,6 +237,19 @@ its name wasn't enough, and chooses.
 - Roam's own messages between agents stay within the project: its coordinator and threads can't reach another project's
   sessions with them.
 
+## Usage
+
+Context shows what the project spent on models. Open it for each thread's tokens and cost, the costliest first, with the
+coordinator's own and those of archived and deleted threads.
+
+- It is counted while a thread works and at the end of each run, with what its subagents spent. Sessions from before this
+  version count once they run again.
+- The cost is an estimate at the models' list prices. With a subscription you pay no such amount.
+- What a session spent before it was made Private stays counted. What it spends while Private is added once it is shared
+  again and runs.
+- A thread moved to another project takes its usage along.
+- The coordinator reads the same when you ask it what something cost.
+
 ## Alerts
 
 In the Coordinator's settings you choose what you hear of while you look elsewhere: a thread that asks something, one

@@ -40,6 +40,7 @@ import { ControlAnswer, LocationChoiceInput } from "@earendil-works/pi-roam/v1/s
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { Run, RunOutcome } from "./run.ts";
+import { SPENT, SpentLook } from "./spent.ts";
 
 /** The app: the coordinator's conversation beside the workspace's threads. */
 export const CoordinatorApp = coordinatorPlugin.app("app");
@@ -189,6 +190,18 @@ export const WorkShown = obj({
 /** How threads work on code as the settings show it (see `WorkShown`). */
 export type WorkShown = Static<typeof WorkShown>;
 
+/** The most sessions whose usage is shown each by itself: those that spent the most. */
+export const SPENDERS_MAX = 1000;
+
+/** What the sessions of a workspace spent: each the reader sees, the costliest first, and all together. */
+export const UsageShown = obj({
+	rows: arr(obj({ session: SessionId, ...SPENT })),
+	all: obj(SPENT),
+});
+
+/** What the sessions of a workspace spent (see `UsageShown`). */
+export type UsageShown = Static<typeof UsageShown>;
+
 /** A thread as the coordinator's agent sees it. */
 export const ThreadLook = obj({
 	thread: SessionId,
@@ -206,6 +219,8 @@ export const ThreadLook = obj({
 	resolved: bool(),
 	startedBy: oneOf("coordinator", "person"),
 	lastActivityAt: EpochMs,
+	/** What it spent, where that was asked for and is known. */
+	usage: opt(SpentLook),
 });
 
 /** A thread as the coordinator's agent sees it (see `ThreadLook`). */
@@ -645,8 +660,8 @@ export type DescribeFile = Static<typeof DescribeFile>;
 /** Where queued work goes: before all others, or out. */
 export const Arrange = { id: str(), to: oneOf("first", "out") };
 
-/** What to look at: `all` with the older resolved threads, too. */
-export const Looking = obj({ all: opt(bool()) });
+/** What to look at: `all` with the older resolved threads, too, `usage` with what was spent. */
+export const Looking = obj({ all: opt(bool()), usage: opt(bool()) });
 
 /**
  * The threads as the coordinator's agent looks at them: how many may work at once, how many do, each, and what waits
@@ -666,6 +681,8 @@ export const Threads = obj({
 	schedules: opt(arr(ScheduleLook)),
 	/** What it wrote to other projects and nobody let go yet, each in a line. */
 	letters: opt(arr(obj({ project: str(), line: str() }))),
+	/** What all sessions there ever were spent together, and the coordinator's own of that, where it was asked for. */
+	usage: opt(obj({ all: SpentLook, coordinator: SpentLook })),
 });
 
 /** What `Link` holds. */
@@ -744,6 +761,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		letters: whileFollowed(arr(Letter)),
 		/** The projects the coordinator may write to by itself. */
 		links: whileFollowed(arr(Link)),
+		/** What the sessions here spent. */
+		usage: whileFollowed(union([UsageShown, nul()])),
 	},
 	methods: {
 		setGoal: method(obj({ goal: Goal }), nul()),
@@ -836,6 +855,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		ready: method(obj({ at: opt(union([Location, nul()])) }), str()),
 		/** A run of the calling session ended. */
 		ended: method(Run, nul()),
+		/** All that the calling session spent so far; whether that was kept. */
+		spent: method(obj(SPENT), bool()),
 	},
 	ticks: {
 		read: {
@@ -867,6 +888,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"letters",
 				"links",
 				"isElsewhere",
+				"usage",
 			],
 			atLeast: viewer,
 		},
@@ -897,7 +919,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		report: {
 			label: messages.message("tickReport"),
 			for: "agents",
-			gives: ["read", "note", "propose", "ready", "ended", "remember", "forget"],
+			gives: ["read", "note", "propose", "ready", "ended", "spent", "remember", "forget"],
 			atLeast: participant,
 		},
 		configure: {

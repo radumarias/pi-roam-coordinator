@@ -3,6 +3,7 @@
 import { type EpochMs, formatTime } from "@earendil-works/pi-roam/v1";
 import type { AlertEvent, AlertForm } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { costText, tokensText } from "./spent.ts";
 
 /** The short name of day `day` of the week, 1 Monday to 7 Sunday. */
 const weekday = (day: number) =>
@@ -326,6 +327,17 @@ export const messages = coordinatorPlugin.messages({
 		modelThreads: "New threads' model",
 		modelThreadsUse:
 			"What threads begin with, unless their task names another; a smaller one costs less. With no model they take the coordinator's.",
+		usage: "Usage",
+		usageThread: "Thread",
+		usageRead: "Tokens read",
+		usageWritten: "Tokens written",
+		usageCost: "Cost",
+		usageOthers: "Archived, deleted and others",
+		usageAll: "Total",
+		usageMoney: costText,
+		usageTokens: tokensText,
+		usageAbout:
+			"Counted as threads work, at the models' list prices: what a subscription or your provider bills may differ.",
 		files: "Files",
 		filesNone: "Name files and folders here that the threads should know of.",
 		fileAdd: "Add files",
@@ -684,6 +696,17 @@ export const messages = coordinatorPlugin.messages({
 		modelThreads: "Modell neuer Threads",
 		modelThreadsUse:
 			"Womit Threads beginnen, wenn ihre Aufgabe kein anderes nennt; ein kleineres kostet weniger. Ohne Modell nehmen sie das des Koordinators.",
+		usage: "Verbrauch",
+		usageThread: "Thread",
+		usageRead: "Tokens gelesen",
+		usageWritten: "Tokens geschrieben",
+		usageCost: "Kosten",
+		usageOthers: "Archivierte, gelöschte und andere",
+		usageAll: "Gesamt",
+		usageMoney: costText,
+		usageTokens: tokensText,
+		usageAbout:
+			"Gezählt, während die Threads arbeiten, zu den Listenpreisen der Modelle: Was ein Abo oder dein Anbieter berechnet, kann abweichen.",
 		files: "Dateien",
 		filesNone: "Nenne hier Dateien und Ordner, die die Threads kennen sollen.",
 		fileAdd: "Dateien hinzufügen",

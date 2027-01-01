@@ -49,6 +49,7 @@ export const COORDINATOR_READ = [
 	"queue",
 	"suggested",
 	"advice",
+	"letters",
 	"readOnly",
 	"paused",
 ] as const;
@@ -135,6 +136,7 @@ function Lists({ workspace, held, threads, shown }: PanelProps) {
 				queue={queue.rows}
 				suggested={held.data.suggested}
 				advice={held.data.advice}
+				letters={held.data.letters}
 				configure={held.can.configure}
 				resolve={held.can.mark}
 				threads={threads}

@@ -40,8 +40,9 @@ import {
 	type Viewport,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { type Advice, type AlertsShown, CoordinatorApp, type Proposal } from "../contract.ts";
+import { type Advice, type AlertsShown, CoordinatedWorkspace, CoordinatorApp, type Proposal } from "../contract.ts";
 import { FollowStore } from "../follow-store.ts";
+import { LetterStore } from "../letter-store.ts";
 import { coordinatorPlugin } from "../plugin.ts";
 import { PullStore } from "../pull-store.ts";
 import { ghAnswers } from "./gh.ts";
@@ -55,6 +56,7 @@ import {
 	eventually,
 	folderIt,
 	limitTo,
+	makePlace,
 	modelAnswering,
 	moving,
 	newSession,
@@ -870,6 +872,79 @@ describe("the app", () => {
 		const text = await b.text("[data-coordinator-screen]");
 		assert.match(text, /The inner goal/);
 		assert.doesNotMatch(text, /The outer goal/);
+	});
+
+	it("lets a message to another project go once someone read it whole", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const { place } = await coordinatorAnswering(world, ["Heard.", "Heard."]);
+		const shop = await makePlace(world, world.pi, CoordinatedWorkspace.name, "Shop");
+		await teaAt(world, shop);
+		const message =
+			"What does green tea cost this week?\n\nWe need a price for 200 bags, and when you could send them.";
+		const tea = await teaAt(world, place);
+		const write = (project: string, text = message) =>
+			coordinatingAs(world, tea, (ref, ctx) => ref.write({ project, message: text }, ctx));
+		await write("shop");
+		await write("The office", "We are out of cups.");
+		// Two of one name, told apart by where they are.
+		const inner = await makePlace(world, shop, CoordinatedWorkspace.name, "Office");
+		await teaAt(world, inner);
+		const outer = await makePlace(world, world.pi, CoordinatedWorkspace.name, "Office");
+		await teaAt(world, outer);
+		// And two that stand in the same place.
+		await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "office"));
+		const b = page.browser;
+		await page.open(`/at/w/${place}`);
+		const left = (count: number) =>
+			b.wait(`document.querySelectorAll("[data-coordinator-letter]").length === ${count}`);
+		await left(2);
+		await b.settled("[data-coordinator-letters]");
+		await shot(b, "100-letters");
+		await b.click("[data-coordinator-letter=shop] [data-coordinator-letter-open]");
+		await b.settled("[data-coordinator-letter-text]");
+		// Found by its name.
+		await b.wait(`document.querySelector("[data-coordinator-letter-to]").textContent.includes("Shop")`);
+		await shot(b, "101-letter");
+		await b.click("[data-coordinator-letter-always]");
+		await b.wait(`document.querySelector("[data-coordinator-letter-text]") === null`);
+		await left(1);
+		await b.click("[data-coordinator-letter='The office'] [data-coordinator-letter-open]");
+		await b.settled("[data-coordinator-letter-text]");
+		// Nobody picked for people.
+		await b.wait(`document.querySelector("[data-coordinator-letter-once]").disabled`);
+		await shot(b, "102-letter-unknown");
+		// The sheet of the last thing there is stays while its letter is on its way.
+		const change = (act: "goes" | "waits") =>
+			world.t.host.root(async (ctx) => {
+				const store = await ctx.get(LetterStore, {});
+				const { items } = await store.letters.waiting.page({ coordinator: tea.coordinator }, 1, ctx);
+				office ??= items[0]!.id;
+				await (act === "goes" ? store.goes({ id: office, to: "far" }, ctx) : store.waits({ id: office }, ctx));
+			}, context);
+		let office: string | undefined;
+		await change("goes");
+		await b.wait(`document.querySelector("[data-coordinator-no-threads]") !== null`);
+		await b.wait(`document.querySelector("[data-coordinator-letter-text]") !== null`);
+		await change("waits");
+		await left(1);
+		await b.wait(`document.querySelector("[data-coordinator-letter-tried]") !== null`);
+		await shot(b, "105-letter-tried");
+		await b.click("[data-coordinator-letter-to] button");
+		await b.wait(`document.querySelector('[data-pick-option="${inner}"]').textContent === "Office (Shop)"`);
+		await b.wait(
+			`document.querySelector('[data-pick-option="${outer}"]').textContent === "Office (${outer.slice(-6)})"`,
+		);
+		await shot(b, "104-letter-places");
+		await b.click(`[data-pick-option="${inner}"]`);
+		await b.wait(`!document.querySelector("[data-coordinator-letter-once]").disabled`);
+		await b.click("[data-coordinator-letter-deny]");
+		await left(0);
+		await b.click("[data-coordinator-goal-link]");
+		await b.click("[data-coordinator-link=Shop]");
+		await b.settled("[data-coordinator-link-drop]");
+		await shot(b, "103-link");
+		await b.click("[data-coordinator-link-drop]");
+		await b.wait(`document.querySelector("[data-coordinator-link]") === null`);
 	});
 
 	it("has a thread propose a setup, accepted part by part", BROWSER, async () => {

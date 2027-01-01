@@ -27,6 +27,7 @@ import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil
 import { giveModel, modelFor } from "./beginning.ts";
 import {
 	type Brief,
+	LETTERS_MAX,
 	OWN_REPOSITORY,
 	SCHEDULES_MAX,
 	type Started,
@@ -36,6 +37,7 @@ import {
 	type Told,
 } from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
+import { LetterStore } from "./letter-store.ts";
 import { MAKER } from "./maker.ts";
 import { messages } from "./messages.ts";
 import { ThreadMessages } from "./own.ts";
@@ -500,12 +502,13 @@ export function look(acting: Acting, all: boolean, ctx: Ctx<PiRoamPrincipal>): P
 			const found = await standing(acting, own, root);
 			const { threads, rows, folders, working } = found;
 			const sessions = threads.map(({ session }) => session);
-			const [pulls, follows, readOnly, suggested, schedules] = await Promise.all([
+			const [pulls, follows, readOnly, suggested, schedules, letters] = await Promise.all([
 				pullsOf(sessions, root),
 				followsOf(sessions, root),
 				readOnlyOf(acting.coordinator, sessions, root),
 				suggestedOf(acting, root),
 				schedulesOf(acting, root),
+				lettersOf(acting, root),
 			]);
 			const looks = threads.map(({ session, name, summary, touchedAt }): ThreadLook => {
 				const row = rows.get(session);
@@ -532,7 +535,7 @@ export function look(acting: Acting, all: boolean, ctx: Ctx<PiRoamPrincipal>): P
 			const names = new Map<string, string>(threads.map(({ session, name }) => [session, name]));
 			const queue = shownQueue(await waiting(acting, found, root), names);
 			const paused = found.isPaused ? { paused: true } : {};
-			const kept = { ...suggested, ...schedules };
+			const kept = { ...suggested, ...schedules, ...letters };
 			return { limit: own.limit, working: working.size, ...paused, ...lately(looks, all), queue, ...kept };
 		},
 		ctx,
@@ -549,6 +552,13 @@ async function suggestedOf({ queue, coordinator }: Acting, root: Ctx<PiRoamPrinc
 async function schedulesOf({ queue, coordinator }: Acting, root: Ctx<PiRoamPrincipal>) {
 	const { items } = await queue.schedules.of.page({ coordinator }, SCHEDULES_MAX, root);
 	return items.length === 0 ? {} : { schedules: items.map(lookOfSchedule) };
+}
+
+/** What a Coordinator wrote to other projects that waits for people, where there is any. */
+async function lettersOf({ coordinator }: Acting, root: Ctx<PiRoamPrincipal>) {
+	const { letters } = await root.get(LetterStore, {});
+	const { items } = await letters.waiting.page({ coordinator }, LETTERS_MAX, root);
+	return items.length === 0 ? {} : { letters: items.map(({ project, text }) => ({ project, line: lineOf(text) })) };
 }
 
 /** A thread's pull request as the agents read it, `followed` what the thread was told of its own. */

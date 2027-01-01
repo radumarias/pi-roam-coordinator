@@ -1,5 +1,5 @@
 // The agents' tools: the coordinator's for its threads (start, tell, look, answers, stop, queue, suggest, decide,
-// schedule, unschedule, resolve), a thread's
+// schedule, unschedule, resolve) and for other projects' coordinators (write), a thread's
 // (note, quiet) and both's for what the workspace remembers (recall, remember, forget). Each is only in the main conversation and opens the Coordinator for its call as the agents; the server decides
 // who may do what. Those that hand work out (start, tell) are offered to the model itself, as the tools that read and
 // write files are: what it had to look up first was passed over for those. The rest is behind code mode in the
@@ -36,6 +36,8 @@ import {
 	Threads,
 	ThreadWords,
 	Told,
+	Write,
+	Written,
 } from "./contract.ts";
 import { lookOfSchedule } from "./schedule.ts";
 import { toolName } from "./tool-names.ts";
@@ -114,6 +116,7 @@ export function coordinatorTools(coordinator: CoordinatorId): readonly HarnessTo
 		decide(coordinator),
 		schedule(coordinator),
 		unschedule(coordinator),
+		write(coordinator),
 	];
 }
 
@@ -288,6 +291,22 @@ function decide(coordinator: CoordinatorId) {
 			await chord(async (ctx) => (await coordinating(coordinator, ctx)).decide(args, ctx), context);
 			return answered({});
 		},
+	});
+}
+
+function write(coordinator: CoordinatorId) {
+	return defineTool({
+		name: toolName("write"),
+		description:
+			"Writes `message` to the coordinator of another project, which sees nothing else of this one: say who you are and all " +
+			"it needs. `project`: the project's name as people say it; or `answers`: the id of a message from another project, to " +
+			'answer that one, once. Answers `{ as: "sent" }`, or `{ as: "waits" }` until a person here read it and lets it go: then ' +
+			"it is sent by itself, never write it again. What the other one answers comes to you by itself.",
+		parameters: Write,
+		structuredOutputSchema: Written,
+		scope: "main",
+		execute: async (args, _api, context) =>
+			answered(await chord(async (ctx) => (await coordinating(coordinator, ctx)).write(args, ctx), context)),
 	});
 }
 

@@ -21,6 +21,7 @@ import { useState } from "react";
 import { AlertsPart } from "./alert-part.tsx";
 import styles from "./app.module.css";
 import { type CoordinatorKind, GOAL_MAX, LIMIT_MAX, type WorkShown } from "./contract.ts";
+import { LinksPart } from "./links-part.tsx";
 import { InstructionsPart, MemoryPart } from "./memory.tsx";
 import { messages } from "./messages.ts";
 import { ModelsPart } from "./models.tsx";
@@ -39,6 +40,7 @@ export const SETTINGS_READ = [
 	"alerts",
 	"session",
 	"repositories",
+	"links",
 ] as const;
 
 /** A Coordinator as Configure gives it. */
@@ -65,6 +67,7 @@ export function CoordinatorSettings({
 				<MemoryPart configure={configure} notes={held.data.memory} read={read} />
 				<SchedulesPart configure={configure} read={read} schedules={held.data.schedules} />
 				<RepositoriesPart configure={configure} repositories={held.data.repositories} workspace={workspace} />
+				<LinksPart configure={configure} links={held.data.links} />
 				{held.data.alerts === null ? null : <AlertsPart alerts={held.data.alerts} configure={configure} />}
 			</>
 		);

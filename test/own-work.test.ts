@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { heldBack, onlyReads } from "../own-work.ts";
+import { heldBack, onlyReads, reaches } from "../own-work.ts";
 import { coordinatorText, privateText, threadText } from "../prompts.ts";
 import { toolName } from "../tool-names.ts";
 
@@ -81,4 +81,14 @@ it("is told first of all that threads do the work, and shown how one is started"
 it("tells a thread in the folder made for the coordinator to keep its files apart, and no other", () => {
 	assert.match(threadText({ goal: "", isBeside: true, readOnly: false }), /in a subfolder/);
 	assert.doesNotMatch(threadText({ goal: "", isBeside: false, readOnly: false }), /subfolder/);
+});
+
+it("knows which of Roam's tools reach another session's agent", () => {
+	const session = "s1";
+	for (const verb of ["send", "answer", "stop"])
+		assert.equal(reaches(`pi__agent_to_agent__messages__${verb}`, { session }), session, verb);
+	for (const name of ["pi__agent_to_agent__messages__list", "read", toolName("write")])
+		assert.equal(reaches(name, { session }), undefined, name);
+	for (const args of [{}, { session: 1 }, null, "s1"])
+		assert.equal(reaches("pi__agent_to_agent__messages__send", args), undefined);
 });

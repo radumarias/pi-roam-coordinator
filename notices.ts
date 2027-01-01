@@ -25,8 +25,10 @@ import { openOf } from "./asked.ts";
 import { Bell } from "./bell.ts";
 import { thisMachine } from "./cloning.ts";
 import { type AlertsShown, isOver, isReady, type SetAlerts } from "./contract.ts";
+import { LetterStore } from "./letter-store.ts";
 import { messages } from "./messages.ts";
 import { type AlertSetting, NO_ALERTS_SET, NoticeStore, type Waiting } from "./notice-store.ts";
+import { letterOf } from "./notify.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { whenDue } from "./scope.ts";
 import { send } from "./send.ts";
@@ -106,17 +108,20 @@ async function sendAll(known: Known, root: Root): Promise<void> {
  */
 async function waitedFor(known: Known, own: Own, rows: readonly Waiting[], root: Root) {
 	const sessions = [...new Set(rows.filter(({ tries }) => tries > 0).map(({ session }) => session))];
-	const [threads, pulls, follows] = await Promise.all([
+	const [threads, pulls, follows, letters] = await Promise.all([
 		rowsOf(known, sessions, root),
 		pullsOf(sessions, root),
 		followsOf(sessions, root),
+		root.get(LetterStore, {}),
 	]);
-	const isSettled = async ({ event, session, requests, url }: Waiting) => {
+	const isSettled = async ({ id, event, session, requests, url }: Waiting) => {
 		const thread = threads.get(session);
 		const pull = url === "" ? undefined : pulls.get(session)?.find((one) => one.url === url);
 		const follow = follows.get(session)?.find((one) => one.url === url);
 		switch (event) {
 			case "asks": {
+				// Without questions it is about a letter (`letters.ts`), by whose id it is kept.
+				if (requests.length === 0) return (await letters.one({ id: letterOf(id) }, root))?.to !== "";
 				const asked = requests.map((request) => ({ request }));
 				return (await openOf(asked, root)).length === 0;
 			}

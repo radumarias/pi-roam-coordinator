@@ -27,6 +27,7 @@ import {
 	type ThingId,
 	union,
 	viewer,
+	type WorkspaceId,
 	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
@@ -299,6 +300,57 @@ export type Suggestion = Static<typeof Suggestion>;
 
 /** What becomes of suggestions. */
 export const Decide = { ids: arr(str(), { min: 1, max: SUGGESTED_MAX }), to: oneOf("start", "dismiss") };
+
+/** The most messages to other projects that wait for people at once. */
+export const LETTERS_MAX = 20;
+
+/** The most projects people always let a coordinator write to. */
+export const LINKS_MAX = 50;
+
+/** The longest message to another project: people read it whole before it goes. */
+export const LETTER_MAX = 10_000;
+
+/** A project's name, as people or agents write it. */
+const ProjectName = str({ min: 1, max: 200 });
+
+/**
+ * What a coordinator writes to another project's: to the one called `project`, or in answer to the message with the id
+ * `answers`.
+ */
+export const Write = obj({
+	project: opt(ProjectName),
+	answers: opt(str({ min: 1, max: 100 })),
+	message: str({ min: 1, max: LETTER_MAX }),
+});
+
+/** What a coordinator writes to another project's (see `Write`). */
+export type Write = Static<typeof Write>;
+
+/** What became of that: it went, or waits for people to let it go. */
+export const Written = obj({ as: oneOf("sent", "waits") });
+
+/** What `Letter` holds. */
+export const LetterFacts = { id: str(), project: str(), text: str() };
+
+/**
+ * A message that waits for people to let it go, whole: for the one the coordinator calls `project`; `isMaybeThere`: it
+ * went before, and nobody knows whether it arrived.
+ */
+export const Letter = obj({ ...LetterFacts, isMaybeThere: bool() });
+
+/** A message that waits for people to let it go (see `Letter`). */
+export type Letter = Static<typeof Letter>;
+
+/** What becomes of such a message, and in which workspace it is heard, by the name people saw. */
+export const DecideLetter = obj({
+	id: str(),
+	to: oneOf("once", "always", "deny"),
+	place: opt(str<WorkspaceId>()),
+	name: opt(str()),
+});
+
+/** What becomes of such a message (see `DecideLetter`). */
+export type DecideLetter = Static<typeof DecideLetter>;
 
 /** The most schedules a workspace has. */
 export const SCHEDULES_MAX = 20;
@@ -612,7 +664,18 @@ export const Threads = obj({
 	suggested: opt(arr(Suggestion)),
 	/** The threads that start by themselves again and again. */
 	schedules: opt(arr(ScheduleLook)),
+	/** What it wrote to other projects and nobody let go yet, each in a line. */
+	letters: opt(arr(obj({ project: str(), line: str() }))),
 });
+
+/** What `Link` holds. */
+export const LinkFacts = { to: str(), name: str() };
+
+/** A project the coordinator may write to by itself: its Coordinator's id and its name as it was then. */
+export const Link = obj(LinkFacts);
+
+/** A project the coordinator may write to by itself (see `Link`). */
+export type Link = Static<typeof Link>;
 
 /** What a report is of: a run and how it ended, or (`missed`) something that happened unseen. */
 export const Outcome = union([RunOutcome, lit("missed")]);
@@ -677,6 +740,10 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		advice: whileFollowed(arr(Advice)),
 		/** Whether the calling session is a thread that was asked for one. */
 		explores: bool(),
+		/** What waits to go to other projects. */
+		letters: whileFollowed(arr(Letter)),
+		/** The projects the coordinator may write to by itself. */
+		links: whileFollowed(arr(Link)),
 	},
 	methods: {
 		setGoal: method(obj({ goal: Goal }), nul()),
@@ -738,6 +805,14 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		propose: method(Proposal, nul()),
 		/** Accepts or dismisses a part of it: a person's to do. */
 		settle: method(Settle, nul()),
+		/** Writes to another project's coordinator, once people let it go. */
+		write: method(Write, Written),
+		/** Lets such a message go, once or from now on, or turns it down: a person's to do, who may write there. */
+		decideLetter: method(DecideLetter, nul()),
+		/** Has what goes to a project wait for people again. */
+		dropLink: method(obj({ to: str() }), nul()),
+		/** Whether a session is of another project: Roam's own messages don't go there. */
+		isElsewhere: method(obj({ session: SessionId }), bool()),
 		/** Starts a thread: a new session in the workspace with `brief` as its first input, `words` the person's own. */
 		start: method(obj(Brief), Started),
 		/** Gives a thread more to do or to know; `steer`: into the run under way. */
@@ -789,6 +864,9 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"recall",
 				"files",
 				"repositories",
+				"letters",
+				"links",
+				"isElsewhere",
 			],
 			atLeast: viewer,
 		},
@@ -806,6 +884,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"suggest",
 				"schedule",
 				"unschedule",
+				"write",
 				"tell",
 				"stop",
 				"look",
@@ -843,6 +922,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 				"dropRepository",
 				"explore",
 				"settle",
+				"decideLetter",
+				"dropLink",
 			],
 			atLeast: { people: editor, agents: admin },
 		},

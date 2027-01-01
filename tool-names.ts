@@ -18,6 +18,7 @@ export type Verb =
 	| "unschedule"
 	| "suggest"
 	| "decide"
+	| "write"
 	| "note"
 	| "quiet"
 	| "propose"

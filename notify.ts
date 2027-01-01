@@ -31,6 +31,12 @@ export type News = {
 	readonly requests?: readonly string[];
 };
 
+/** The key of news that letter `id` waits for people (`letters.ts`), another each time. */
+export const letterKey = (id: string): string => `${id}:${epochNow()}`;
+
+/** The letter that the notice `id` is about, one with such a key. */
+export const letterOf = (id: string): string => id.split(":")[1]!;
+
 /** Has people be told of `news`, once, where they want to be; `false` where not everyone may see its session now. */
 export async function notify(coordinator: CoordinatorId, news: News, root: Root): Promise<boolean> {
 	const { event, session, key, text, url = "", requests = [] } = news;

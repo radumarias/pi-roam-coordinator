@@ -369,3 +369,26 @@ it("is no longer sent of a thread made Private or gone meanwhile", async () => {
 	await eventually(async () => (await waitingOf(tea)) === 0, "nothing waiting");
 	assert.equal(got.length, 1);
 });
+
+it("is told of a message that waits for people as long as it does", async () => {
+	answers = 503;
+	const tea = await coordinatorAnswering(world, ["Heard."]);
+	await set(tea, { address, form: "json" });
+	const again = async (count: number) => {
+		await dueNow(tea);
+		await eventually(async () => got.length === count, `alert ${count}`);
+	};
+	await coordinatingAs(world, tea, (ref, ctx) => ref.write({ project: "Shop", message: "What is tea?" }, ctx));
+	await alertsOf(tea, ({ trouble }) => trouble === "503", "what is in the way");
+	assert.equal(got.length, 1);
+	await again(2);
+	assert.match(got[1]!.body, /What is tea\?/);
+	await coordinating(world, world.owner, tea, async (ref, ctx) => {
+		const [letter] = await until(withTicks(ref, "read")!.letters, ({ length }) => length === 1, ctx);
+		await withTicks(ref, "configure")!.decideLetter({ id: letter!.id, to: "deny" }, ctx);
+	});
+	answers = 200;
+	await dueNow(tea);
+	await eventually(async () => (await waitingOf(tea)) === 0, "nothing waiting");
+	assert.equal(got.length, 2);
+});

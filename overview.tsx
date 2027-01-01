@@ -21,10 +21,11 @@ import { reasonOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { Fragment, useEffect, useRef } from "react";
 import { AdviceList } from "./advice-list.tsx";
 import styles from "./app.module.css";
-import type { Advice, CoordinatorKind, QueuedWork, Suggestion, ThreadFolder } from "./contract.ts";
+import type { Advice, CoordinatorKind, Letter, QueuedWork, Suggestion, ThreadFolder } from "./contract.ts";
 import { KeptFolders } from "./folders.tsx";
 import { GROUPS, type Group, type Thread } from "./groups.ts";
 import { HoldState } from "./hold-state.tsx";
+import { LetterList } from "./letter-list.tsx";
 import { messages } from "./messages.ts";
 import { PullLink } from "./pull-link.tsx";
 import { QueueList } from "./queue-list.tsx";
@@ -43,6 +44,7 @@ export function Overview({
 	queue,
 	suggested,
 	advice,
+	letters,
 	workspace,
 	resolve,
 	configure,
@@ -56,29 +58,33 @@ export function Overview({
 	readonly suggested: readonly Suggestion[];
 	/** The setup a thread proposes: shown above all. */
 	readonly advice: readonly Advice[];
+	/** What it would write to other projects: shown above all, too. */
+	readonly letters: readonly Letter[];
 	readonly workspace: WorkspaceId;
 	/** What a reader who may resolve does it with. */
 	readonly resolve: Resolve | undefined;
-	/** What a reader who may settle the setup does it with. */
+	/** What a reader who may settle the setup, or let a message go, does it with. */
 	readonly configure: Access<typeof CoordinatorKind.contract, "configure"> | undefined;
 }) {
 	const { t } = useMessages(messages);
 	if (threads.kind !== "ready") return <HoldState hold={threads} />;
-	const nothing = threads.count + queue.length + suggested.length + advice.length === 0;
-	if (nothing && !folders.some(({ state }) => state === "kept"))
-		return (
-			<EmptyState.Root data-coordinator-no-threads="">
-				<EmptyState.Body>
-					<EmptyState.Copy>
-						<EmptyState.Title level={3}>{t("noThreads")}</EmptyState.Title>
-						<EmptyState.Description>{t("noThreadsText")}</EmptyState.Description>
-					</EmptyState.Copy>
-				</EmptyState.Body>
-			</EmptyState.Root>
-		);
+	const nothing = threads.count + queue.length + suggested.length + advice.length + letters.length === 0;
+	const isEmpty = nothing && !folders.some(({ state }) => state === "kept");
 	return (
 		<div className={styles.groups} data-coordinator-overview="">
+			{/* Also without any: the sheet of one just settled is still open. */}
+			<LetterList configure={configure} letters={letters} workspace={workspace} />
 			<AdviceList advice={advice} configure={configure} />
+			{isEmpty ? (
+				<EmptyState.Root data-coordinator-no-threads="">
+					<EmptyState.Body>
+						<EmptyState.Copy>
+							<EmptyState.Title level={3}>{t("noThreads")}</EmptyState.Title>
+							<EmptyState.Description>{t("noThreadsText")}</EmptyState.Description>
+						</EmptyState.Copy>
+					</EmptyState.Body>
+				</EmptyState.Root>
+			) : null}
 			<SuggestList decide={resolve} suggested={suggested} />
 			{GROUPS.map((group) => {
 				const rows = threads.groups.get(group)!;

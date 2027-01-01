@@ -1,13 +1,58 @@
 // The words the server puts together: the line a thread shows from an answer, a thread's first input, and a thread's
 // report to the coordinator with what people said in it. Pure functions; English where the agents read them.
 
-import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
+import { type EpochMs, epochOf, invalid } from "@earendil-works/pi-roam/v1";
 import { LINE_MAX, type Made, type Outcome } from "./contract.ts";
 import type { Question, Said } from "./run.ts";
 import { toolName } from "./tool-names.ts";
 
 /** `text`, such as a name or what something is for, in one line. */
 export const inOneLine = (text: string) => text.trim().replace(/\s+/g, " ");
+
+/** Emoji, each whole, and the signs in those written in a shorter way: anywhere else nobody sees such signs. */
+const EMOJI =
+	/\p{RGI_Emoji}|(?<=\p{Extended_Pictographic})\ufe0f|(?<=\p{Extended_Pictographic}|\ufe0f)\u200d(?=\p{Extended_Pictographic})/gv;
+
+/** A letter of a script whose words are written with joiners between letters, such as Persian or Hindi. */
+const JOINED = [
+	"Arab",
+	"Beng",
+	"Deva",
+	"Gujr",
+	"Guru",
+	"Khmr",
+	"Knda",
+	"Mlym",
+	"Mymr",
+	"Orya",
+	"Sinh",
+	"Syrc",
+	"Taml",
+	"Telu",
+]
+	.map((script) => `\\p{Script=${script}}`)
+	.join("");
+
+/** The signs that join such letters or keep them apart. */
+const JOINERS = new RegExp(`(?<=[${JOINED}])[\\u200c\\u200d](?=[${JOINED}])`, "gu");
+
+/**
+ * What someone who reads a text doesn't see, or not where it stands: characters that show nothing or only steer others,
+ * and gaps of many lines or spaces.
+ */
+const UNSEEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|\n(?:[^\S\n]*\n){4}|[^\S\n]{100}/u;
+
+/** Whether someone who reads `text` sees all of it. */
+const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(EMOJI, "x").replaceAll(JOINERS, ""));
+
+/** Refuses `texts` that people are to read whole before they agree, where they can't see all of them. */
+export function mustBeSeen(...texts: readonly string[]): void {
+	if (!texts.every(isSeen))
+		throw invalid(
+			"args",
+			"coordinator: people can't see all of that: leave out characters that show nothing and long gaps",
+		);
+}
 
 /**
  * The line a thread shows of `text`: its first line with words, without Markdown's marks, cut at `LINE_MAX`. One that

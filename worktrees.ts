@@ -74,7 +74,18 @@ import { notify } from "./notify.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { NO_PULLS_SET, PullStore, type StoredPull } from "./pull-store.ts";
 import { mustKnow, RepositoryStore } from "./repository-store.ts";
-import { isBusy, isPaused, type Known, type Own, ownOf, placed, pullsOf, rowsOf, sessionsAt } from "./standing.ts";
+import {
+	coordinatorRow,
+	isBusy,
+	isPaused,
+	type Known,
+	type Own,
+	ownOf,
+	placed,
+	pullsOf,
+	rowsOf,
+	sessionsAt,
+} from "./standing.ts";
 import { CoordinatorStore } from "./store.ts";
 import type { send } from "./threads.ts";
 import type { Turns } from "./turns.ts";
@@ -750,8 +761,7 @@ export async function threadsOf(known: Known, rows: readonly StoredFolder[], ctx
 	const own = await coordinatorRow(known, ctx);
 	// Its Coordinator deleted, or its workspace archived: each is looked for by itself.
 	const there = own !== undefined && (await placed(own.place, ctx)) !== undefined;
-	// Cast: `""` until it is made, else the id the store was given.
-	const live = there ? await sessionsAt({ ...own, session: own.session as SessionId }, ctx) : [];
+	const live = there ? await sessionsAt(own, ctx) : [];
 	const here = new Map(live.map((one) => [one.session as string, one]));
 	const sessions = new Set(rows.map(({ session }) => session));
 	const theirs = live.flatMap(({ session }) => (sessions.has(session) ? [session] : []));
@@ -849,11 +859,6 @@ export async function hostOf(at: MachineHost, { host, ssh }: Repository, ctx: Ro
 	const ran = await ranOn(at, ["ssh", "-G", host], { cwd: at.home, timeout: ASK_SECONDS, env: {} }, SAID_MAX, ctx);
 	if (ran.code === -1) throw new Error(`ssh: ${ran.err}`);
 	return (ran.code === 0 ? hostIn(ran.out) : undefined) ?? host.toLowerCase();
-}
-
-/** The Coordinator's row; none once it was deleted, which its folders outlive. */
-async function coordinatorRow({ store, coordinator }: Known, ctx: Root) {
-	return (await store.coordinators.one.page({ coordinator }, 1, ctx)).items[0];
 }
 
 /** Notes where a thread was moved, its folder with it: in another coordinated workspace that Coordinator's from now on. */

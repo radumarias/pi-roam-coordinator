@@ -29,6 +29,10 @@ const EVERYWHERE = {
 /** The same without what goes on there. */
 const QUIETLY = { ...EVERYWHERE, activity: false } as const;
 
+/** What the workspace of `row` stands in; `undefined` right below Pi, which is no place worth naming. */
+export const standsIn = ({ path }: RolePlaceRow): string | undefined =>
+	path.length > 2 ? path.at(-2)?.name : undefined;
+
 /** A workspace's own: a coordinated workspace may stand in another, whose Coordinator comes down to it. */
 const OWN = { kind: CoordinatorKind, from: "here" } as const;
 

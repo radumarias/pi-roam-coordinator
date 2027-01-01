@@ -3,7 +3,6 @@
 // has seen it whole and accepts it, one by one (`settle`): what is in a repository may have been written by anyone.
 
 import {
-	BACKGROUND_CONTEXT,
 	type Ctx,
 	forbidden,
 	idOf,
@@ -21,7 +20,7 @@ import { AdviceStore } from "./advice-store.ts";
 import type { Bell } from "./bell.ts";
 import type { Advice, CoordinatorId, Proposal } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { storesOf } from "./pausing.ts";
+import { toItsEnd } from "./pausing.ts";
 import { EXPLORE_TITLE, exploreText } from "./prompts.ts";
 import { exploreId, explores, QueueStore } from "./queue-store.ts";
 import { enqueue, giving, waiting } from "./room.ts";
@@ -29,22 +28,10 @@ import { ownZone, tidied } from "./schedule.ts";
 import { nextOf, schedule } from "./schedules.ts";
 import { exploredBy, type Own, ownOf, standing } from "./standing.ts";
 import { type Acting, asPerson, taskOf, threadAt } from "./threads.ts";
+import { mustBeSeen } from "./words.ts";
 import { setWork } from "./worktrees.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
-
-/** The signs that have an emoji shown as one, or two as one; anywhere else nobody sees them. */
-const SHOWN_AS_EMOJI =
-	/(?<=\p{Extended_Pictographic})\ufe0f|(?<=\p{Extended_Pictographic}|\ufe0f)\u200d(?=\p{Extended_Pictographic})/gu;
-
-/**
- * What someone who reads a text doesn't see, or not where it stands: characters that show nothing or only steer others,
- * and gaps of many lines or spaces.
- */
-const UNSEEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|\n(?:[^\S\n]*\n){4}|[^\S\n]{100}/u;
-
-/** Whether someone who reads `text` sees all of it. */
-const isSeen = (text: string) => !UNSEEN.test(text.replaceAll(SHOWN_AS_EMOJI, ""));
 
 /** Has a thread look through the workspace's project as soon as there is room; refused while one is about to or at it. */
 export function explore(acting: Acting, opened: WorkspaceId, ctx: Root): Promise<null> {
@@ -101,11 +88,7 @@ export function propose(
 			{ text: instructions ?? "" },
 			...[...schedules, ...tasks].map(({ title, brief }) => ({ title, text: brief })),
 		])
-			if (!isSeen(title) || !isSeen(text))
-				throw invalid(
-					"args",
-					"coordinator: people can't see all of that: leave out characters that show nothing and long gaps",
-				);
+			mustBeSeen(title, text);
 		const none = { title: "", when: null, zone: "", readOnly: false };
 		const advice: Omit<Advice, "id">[] = [
 			...(command === undefined ? [] : [{ ...none, kind: "command" as const, text: command }]),
@@ -138,7 +121,7 @@ export function settle(
 	{ id, to }: { readonly id: string; readonly to: "accept" | "dismiss" },
 	ctx: Root,
 ): Promise<null> {
-	const { coordinator, turns, next, host } = acting;
+	const { coordinator, turns, next } = acting;
 	const settled = async (held: typeof acting, own: Own, root: Root) => {
 		const store = await root.get(AdviceStore, {});
 		const advice = await store.one({ coordinator, id }, root);
@@ -155,14 +138,12 @@ export function settle(
 		}
 		await store.drop({ coordinator, id }, root);
 	};
-	// One after another: two who accept it at once get it once. And to its end, though whoever accepts it is gone: it would
-	// be done, and stand there still.
+	// One after another: two who accept it at once get it once. And to its end: it would be done, and stand there still.
 	return turns.in(`advice:${coordinator}`, () =>
-		host().root(async (root) => {
-			const held = { ...acting, ...(await storesOf(root)) };
+		toItsEnd(acting, (held, root) => {
 			const act = (own: Own, root: Root) => settled(held, own, root);
 			return asPerson(held, opened, "a person settles what is proposed", act, root);
-		}, BACKGROUND_CONTEXT),
+		}),
 	);
 }
 

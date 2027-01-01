@@ -54,6 +54,8 @@ import {
 	CoordinatorToolsKind,
 	FILES_MAX,
 	FIRST_LIMIT,
+	LETTERS_MAX,
+	LINKS_MAX,
 	MEMORY_MAX,
 	NOTICES_MAX,
 	REPOSITORIES_MAX,
@@ -67,6 +69,8 @@ import { FileStore, serveFileStore } from "./file-store.ts";
 import { addFile, describeFile, dropFile } from "./files.ts";
 import { FollowStore, serveFollowStore, standsAt } from "./follow-store.ts";
 import { followsSet } from "./following.ts";
+import { LetterStore, serveLetterStore } from "./letter-store.ts";
+import { decideLetter, dropLink, isElsewhere, serveLetters, write } from "./letters.ts";
 import { forget, recall, remember } from "./memory.ts";
 import { MemoryStore, serveMemoryStore } from "./memory-store.ts";
 import { messages } from "./messages.ts";
@@ -131,6 +135,7 @@ export default defineFacet((host, self) => {
 	serveFileStore(host);
 	serveAdviceStore(host);
 	serveRepositoryStore(host);
+	serveLetterStore(host);
 	serveSelections(host, [Results]);
 	const removed = ownSessionRemoved(turns);
 	self.contribute(SessionRemoved, async (session, ctx) => {
@@ -147,6 +152,7 @@ export default defineFacet((host, self) => {
 	serveReports(host, turns);
 	serveWork(host, { turns, bell, deliver, send });
 	serveQueue(host, { turns, bell, next });
+	serveLetters(host, turns);
 	servePauses(host, { turns, bell, next });
 	servePulls(host, { turns, bell, next, pulls });
 	serveSchedules(host, { turns, next, due });
@@ -217,6 +223,7 @@ export default defineFacet((host, self) => {
 			const files = self.get(FileStore, {});
 			const advice = self.get(AdviceStore, {});
 			const repositories = self.get(RepositoryStore, {});
+			const letters = self.get(LetterStore, {});
 			const acting = { ...known, host, caller, work, queue, bell, next, keep: () => connections.value };
 			const readRow = () => {
 				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
@@ -417,6 +424,20 @@ export default defineFacet((host, self) => {
 					const kept = self.liveQuery(repositories.repositories.of, { coordinator }, { first: REPOSITORIES_MAX });
 					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
 				},
+				letters: () => {
+					const kept = self.liveQuery(letters.letters.waiting, { coordinator }, { first: LETTERS_MAX });
+					return self.derive([theRow(), kept], ([own, { rows }]) => (own === null ? [] : rows));
+				},
+				links: () => {
+					const kept = self.liveQuery(letters.links.of, { coordinator }, { first: LINKS_MAX });
+					return self.derive([theRow(), kept], ([own, { rows }]) =>
+						own === null ? [] : rows.map(({ to, name }) => ({ to, name })),
+					);
+				},
+				write: (args) => write(acting, args),
+				decideLetter: (args) => decideLetter(acting, workspace, args),
+				dropLink: ({ to }, ctx) => dropLink(acting, workspace, to, ctx),
+				isElsewhere: ({ session }, ctx) => isElsewhere(acting, session, ctx),
 				addRepository: (args, ctx) => addRepository(acting, workspace, args, ctx),
 				setRepository: (args, ctx) => setRepository(acting, workspace, args, ctx),
 				dropRepository: ({ id }, ctx) => dropRepository(acting, workspace, id, ctx),
@@ -523,6 +544,7 @@ export default defineFacet((host, self) => {
 			await (await ctx.get(FileStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(AdviceStore, {})).clear({ coordinator }, ctx);
 			await (await ctx.get(RepositoryStore, {})).clear({ coordinator }, ctx);
+			await (await ctx.get(LetterStore, {})).clear({ coordinator }, ctx);
 			bell.ring();
 		},
 	});

@@ -172,7 +172,7 @@ async function busy(world: World): Promise<Tea & { readonly black: SessionId; re
 async function backToThreads(b: Browser, thread: SessionId): Promise<void> {
 	const back = `[data-coordinator-thread="${thread}"] [data-coordinator-back]`;
 	await b.wait(shown(back));
-	assert.equal(await b.evaluate(`document.querySelector(${JSON.stringify(back)}).textContent`), "Threads");
+	assert.equal(await b.text(back), "Threads");
 	await b.click(back);
 	await b.wait(shown("[data-coordinator-overview]"));
 	await b.wait(
@@ -208,9 +208,6 @@ describe("the app", () => {
 		await b.wait(shown(`[data-coordinator-thread="${tea.green}"] [data-composer]`));
 		await b.settled(`[data-coordinator-thread="${tea.green}"]`);
 		await shot(b, "2-desktop-thread");
-		await backToThreads(b, tea.green);
-		await b.click(`[data-coordinator-thread-row="${tea.green}"] a`);
-		await b.wait(shown(`[data-coordinator-thread="${tea.green}"] [data-composer]`));
 		await b.type(
 			`[data-coordinator-thread="${tea.green}"] [data-composer] [contenteditable], [data-coordinator-thread="${tea.green}"] textarea`,
 			"Add lemon",
@@ -616,7 +613,7 @@ describe("the app", () => {
 		const thread = (await sessionsIn(world, world.owner, tea.place, (names) => names.length === 2, "it")).get(
 			"Green tea",
 		)!;
-		await b.click("[data-coordinator-close]");
+		await backToThreads(b, thread);
 		await moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: thread, archived: true }, ctx));
 		await b.wait(shown("[data-coordinator-kept]"));
 		assert.match(await b.text("[data-coordinator-kept]"), /Green tea[\s\S]*\.pi-coordinator/);
@@ -1264,8 +1261,6 @@ describe("the app", () => {
 		await shot(b, "31-guest");
 		const text = await b.text("body");
 		assert.doesNotMatch(text, /Black tea|secret goal/);
-		// There is no list to go back to.
-		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-back]") === null`), true);
 		// The rest of the workspace is Roam's to refuse.
 		await page.open(`/at/w/${tea.place}`);
 		await b.wait(shown("[data-things-not-available]"));

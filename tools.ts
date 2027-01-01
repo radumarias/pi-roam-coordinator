@@ -5,7 +5,7 @@
 // write files are: what it had to look up first was passed over for those. The rest is behind code mode in the
 // Coordinator's namespace.
 
-import { bool, type Ctx, int, obj, opt, type PiRoamPrincipal, SessionId, str } from "@earendil-works/pi-roam/v1";
+import { arr, bool, type Ctx, int, obj, opt, type PiRoamPrincipal, SessionId, str } from "@earendil-works/pi-roam/v1";
 import { ControlAnswer } from "@earendil-works/pi-roam/v1/sessions";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool, getThingWith, type HarnessTool } from "@earendil-works/pi-roam/v1/worker/harness";
@@ -23,6 +23,7 @@ import {
 	MemoryNote,
 	MemoryRead,
 	MessagesFrom,
+	Proposal,
 	SCHEDULES_MAX,
 	ScheduleNamed,
 	ScheduleTold,
@@ -50,22 +51,26 @@ const coordinating = (coordinator: CoordinatorId, ctx: Ctx<PiRoamPrincipal>) =>
 const reporting = (coordinator: CoordinatorId, ctx: Ctx<PiRoamPrincipal>) =>
 	getThingWith(CoordinatorKind, coordinator, "report", ctx);
 
+/** The tool that reads what the workspace remembers. */
+export const recallTool = (coordinator: CoordinatorId): HarnessTool =>
+	defineTool({
+		name: toolName("recall"),
+		description:
+			"One of the workspace's notes whole, by its `name` from the list you were given. Answers " +
+			"`{ name, summary, text, by, at, version }`: `by` who kept it, a person, the coordinator or a thread.",
+		parameters: MemoryNamed,
+		structuredOutputSchema: MemoryNote,
+		scope: "main",
+		replay: "safe",
+		execute: async (args, _api, context) =>
+			answered(await chord(async (ctx) => (await reporting(coordinator, ctx)).recall(args, ctx), context)),
+	});
+
 /** The tools for what the workspace remembers, the coordinator's and every thread's. */
 export function memoryTools(coordinator: CoordinatorId): readonly HarnessTool[] {
 	const held = (ctx: Ctx<PiRoamPrincipal>) => reporting(coordinator, ctx);
 	return [
-		defineTool({
-			name: toolName("recall"),
-			description:
-				"One of the workspace's notes whole, by its `name` from the list you were given. Answers " +
-				"`{ name, summary, text, by, at, version }`: `by` who kept it, a person, the coordinator or a thread.",
-			parameters: MemoryNamed,
-			structuredOutputSchema: MemoryNote,
-			scope: "main",
-			replay: "safe",
-			execute: async (args, _api, context) =>
-				answered(await chord(async (ctx) => (await held(ctx)).recall(args, ctx), context)),
-		}),
+		recallTool(coordinator),
 		defineTool({
 			name: toolName("remember"),
 			description:
@@ -332,6 +337,62 @@ export function quietTool(): HarnessTool {
 		structuredOutputSchema: obj({}),
 		scope: "main",
 		execute: async () => answered({}),
+	});
+}
+
+/** The most files one list holds. */
+const LISTED_MAX = 2_000;
+
+/** Lists the project's files: of the thread asked for a setup, which runs no commands (`own-work.ts`). */
+export function listTool(): HarnessTool {
+	return defineTool({
+		name: toolName("list"),
+		description:
+			"Lists the files and folders (`/` at their end) in your folder and all below, without what git ignores; `path` a folder in it. " +
+			`Answers \`{ files, cut }\`, \`cut: true\` where not all below are there, only what is right in the folder and the first below: ask for a folder in it then.`,
+		parameters: obj({ path: opt(str({ max: 4_096 })) }),
+		structuredOutputSchema: obj({ files: arr(str()), cut: opt(bool()) }),
+		direct: true,
+		execute: async ({ path = "." }, { env }, context) => {
+			const at = env === undefined ? undefined : await env.absolutePath(path, context);
+			if (env === undefined || at === undefined || !at.ok) throw new Error(`coordinator: can't list ${path}`);
+			const options = { exclude: ["node_modules"], maxEntries: LISTED_MAX };
+			let below: string[] = [];
+			const all = await env.listFiles?.(at.value, options, context);
+			if (all?.ok) {
+				below = all.value.entries.map(({ path, kind }) => (kind === "directory" ? `${path}/` : path));
+				if (!all.value.truncated) return answered({ files: below });
+			}
+			// Cut in the middle of a large folder, or on a machine that can't list all below: first what is right in it.
+			const here = await env.listDir(at.value, context);
+			if (!here.ok) throw new Error(`coordinator: can't list ${path}: ${here.error.message}`);
+			const right = here.value
+				.filter(({ name }) => name !== ".git")
+				.map(({ name, kind }) => (kind === "directory" ? `${name}/` : name));
+			return answered({ files: [...new Set([...right.toSorted(), ...below])].slice(0, LISTED_MAX), cut: true });
+		},
+	});
+}
+
+/** Proposes a setup for the workspace: of the thread that was asked to (`advice.ts`). */
+export function proposeTool(coordinator: CoordinatorId): HarnessTool {
+	return defineTool({
+		name: toolName("propose"),
+		description:
+			"Proposes a setup for this workspace, for people to accept or dismiss part by part; give only what you are sure " +
+			"helps, all in one call. `command` a shell command that makes a fresh copy of the repository ready to work in, run in " +
+			"each new thread's folder (`npm ci`); `instructions` what every session here should know and can't easily find out: how to build, " +
+			"test and check, and which conventions hold, in a few lines; `schedules` what should be done again and again, each " +
+			'`{ title, brief, when, zone, readOnly }`, `when` like `{ every: "week", on: [1, 2, 3, 4, 5], at: "09:00" }` (1 Monday) or ' +
+			'`{ every: "month", day: 1, at: "09:00" }`; `tasks` what to do first, each `{ title, brief, readOnly }`. Every brief stands alone: its thread knows nothing ' +
+			"else. Called again, it takes the place of what you proposed before and nobody decided on. Answers `{}`.",
+		parameters: Proposal,
+		structuredOutputSchema: obj({}),
+		scope: "main",
+		execute: async (args, _api, context) => {
+			await chord(async (ctx) => (await reporting(coordinator, ctx)).propose(args, ctx), context);
+			return answered({});
+		},
 	});
 }
 

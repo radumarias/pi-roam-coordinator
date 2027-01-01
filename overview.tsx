@@ -19,8 +19,9 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { reasonOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { Fragment, useEffect, useRef } from "react";
+import { AdviceList } from "./advice-list.tsx";
 import styles from "./app.module.css";
-import type { CoordinatorKind, QueuedWork, Suggestion, ThreadFolder } from "./contract.ts";
+import type { Advice, CoordinatorKind, QueuedWork, Suggestion, ThreadFolder } from "./contract.ts";
 import { KeptFolders } from "./folders.tsx";
 import { GROUPS, type Group, type Thread } from "./groups.ts";
 import { HoldState } from "./hold-state.tsx";
@@ -41,8 +42,10 @@ export function Overview({
 	folders,
 	queue,
 	suggested,
+	advice,
 	workspace,
 	resolve,
+	configure,
 }: {
 	readonly threads: ThreadsHeld;
 	/** The threads' own folders: the ones kept show under the threads. */
@@ -51,13 +54,17 @@ export function Overview({
 	readonly queue: readonly QueuedWork[];
 	/** What the coordinator suggests: shown above the threads. */
 	readonly suggested: readonly Suggestion[];
+	/** The setup a thread proposes: shown above all. */
+	readonly advice: readonly Advice[];
 	readonly workspace: WorkspaceId;
 	/** What a reader who may resolve does it with. */
 	readonly resolve: Resolve | undefined;
+	/** What a reader who may settle the setup does it with. */
+	readonly configure: Access<typeof CoordinatorKind.contract, "configure"> | undefined;
 }) {
 	const { t } = useMessages(messages);
 	if (threads.kind !== "ready") return <HoldState hold={threads} />;
-	const nothing = threads.count === 0 && queue.length === 0 && suggested.length === 0;
+	const nothing = threads.count + queue.length + suggested.length + advice.length === 0;
 	if (nothing && !folders.some(({ state }) => state === "kept"))
 		return (
 			<EmptyState.Root data-coordinator-no-threads="">
@@ -71,6 +78,7 @@ export function Overview({
 		);
 	return (
 		<div className={styles.groups} data-coordinator-overview="">
+			<AdviceList advice={advice} configure={configure} />
 			<SuggestList decide={resolve} suggested={suggested} />
 			{GROUPS.map((group) => {
 				const rows = threads.groups.get(group)!;

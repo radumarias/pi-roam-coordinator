@@ -16,12 +16,14 @@ import {
 import { formatThrownValue, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { AdviceStore } from "./advice-store.ts";
+import { modelFor } from "./beginning.ts";
 import type { Bell } from "./bell.ts";
 import type { CoordinatorId } from "./contract.ts";
 import { heard } from "./follow-store.ts";
 import { isNewsStill } from "./following.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { isNews, onlyReads, QueueStore, type StoredQueued } from "./queue-store.ts";
+import { explores, isNews, onlyReads, QueueStore, type StoredQueued } from "./queue-store.ts";
 import { authorNamed } from "./reports.ts";
 import { giving, hasRoom, nextOf, QUEUE_MAX, waiting } from "./room.ts";
 import { Beside, scoped } from "./scope.ts";
@@ -43,6 +45,9 @@ const WAITS_MS = [250, 500, 1_000, 2_000, 15_000] as const;
 
 /** How long what couldn't start rests before it is tried again: twice as long each time, up to the last. */
 const REST_MS = { first: 15_000, last: 300_000 };
+
+/** Why the look through a new project waits where no model is chosen. */
+const NO_MODEL = "no model is chosen for new threads yet";
 
 /** Until when each that couldn't start rests, and how long that is. */
 type Rests = Map<string, { readonly until: number; readonly ms: number }>;
@@ -99,8 +104,11 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 	const untold: Held[] = [];
 	/** What keeps every new thread that changes code from starting, `undefined` until that was asked: once for all. */
 	let trouble: { readonly error?: unknown } | undefined;
+	/** The look through the project for which there is a model. */
+	let modelled = "";
 	/**
-	 * Gives the next that may go; `false` for none, `"ask"` where `trouble` must be known first. A turn each: others
+	 * Gives the next that may go; `false` for none, `"ask"` where `trouble` must be known first, or a look through the
+	 * project where it must be known whether there is a model for it. A turn each: others
 	 * change the queue or start work in between.
 	 */
 	const one = async () => {
@@ -116,6 +124,7 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 			rests: ({ id, why }) => tried.has(id) || (why !== "" && (rests.get(id)?.until ?? 0) > now),
 		});
 		if (item === undefined) return false;
+		if (item.thread === "" && explores(item.id) && item.id !== modelled) return item;
 		const plans = item.thread === "" && item.code;
 		if (plans && trouble === undefined) return "ask";
 		tried.add(item.id);
@@ -154,8 +163,27 @@ async function given(known: Omit<Acting, "caller">, rests: Rests, root: Root): P
 		if (next === false) break;
 		// Outside the turn: a machine that takes its time would hold up what the coordinator and people do meanwhile.
 		if (next === "ask") trouble = await troubleWith(known, root);
+		else if (next !== true && (await hasModel(known, root))) modelled = next.id;
+		else if (next !== true) {
+			tried.add(next.id);
+			if (next.why !== NO_MODEL) await known.queue.held({ id: next.id, why: NO_MODEL }, root);
+		}
 	}
 	if (untold.length > 0) await tellHeld(known, untold, root);
+}
+
+/**
+ * Whether there is a model for a look through a new project (`advice.ts`): it may be asked for with the workspace itself,
+ * before anyone chose one, and its run would end at once. People see why it waits; the coordinator has no model either.
+ */
+async function hasModel(known: Omit<Acting, "caller">, root: Root): Promise<boolean> {
+	try {
+		return (await modelFor(await ownOf(known, root), root)) !== null;
+	} catch {
+		root.abortSignal?.throwIfAborted();
+		// Which there are isn't known yet: then its start says so.
+		return true;
+	}
 }
 
 /** What keeps threads that change code from starting in a Coordinator's workspace now. */
@@ -185,10 +213,15 @@ async function giveOne(acting: Acting, own: Own, item: StoredQueued, root: Root)
 			? await make(
 					acting,
 					own,
-					{ ...item, readOnly: onlyReads(id) },
-					async (thread, folder, kept) =>
+					{ ...item, readOnly: onlyReads(id), needs: explores(id) },
+					async (thread, folder, kept) => {
+						const { coordinator } = acting;
+						// Before it is told anything: from then on it runs nothing.
+						if (explores(id))
+							await (await kept.get(AdviceStore, {})).explored({ coordinator, session: thread }, kept);
 						// Its own reference: the loop's ends with the plugin's version, and the thread is there.
-						(await kept.get(QueueStore, {})).made({ id, thread, folder }, kept),
+						await (await kept.get(QueueStore, {})).made({ id, thread, folder }, kept);
+					},
 					root,
 				)
 			: { thread, folder: item.folder };

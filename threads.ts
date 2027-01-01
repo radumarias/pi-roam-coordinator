@@ -36,6 +36,7 @@ import {
 } from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
 import { MAKER } from "./maker.ts";
+import { messages } from "./messages.ts";
 import { ThreadMessages } from "./own.ts";
 import type { StoredPull } from "./pull-store.ts";
 import type { StoredQueued } from "./queue-store.ts";
@@ -43,6 +44,7 @@ import { ReadOnlyStore } from "./read-only-store.ts";
 import { giving, hasRoom, QUEUE_MAX, type Queueing, shownQueue, toHear, type Waiting, wait, waiting } from "./room.ts";
 import { lookOfSchedule } from "./schedule.ts";
 import {
+	exploredBy,
 	followsOf,
 	isHome,
 	type Known,
@@ -99,6 +101,19 @@ export function inWorkspace<T>(
 			throw forbidden("coordinator: that is decided in its workspace, not in one thread");
 		return act(own, root);
 	}, ctx);
+}
+
+/** Runs `act` as the server for a person in the workspace (see `inWorkspace`); refused for an agent, with `why`. */
+export async function asPerson(
+	acting: Acting,
+	opened: WorkspaceId,
+	why: string,
+	act: (own: Own, root: Ctx<PiRoamPrincipal>) => Promise<void>,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<null> {
+	if (acting.caller.kind !== "person") throw forbidden(`coordinator: ${why}`);
+	await inWorkspace(acting, opened, act, ctx);
+	return null;
 }
 
 /** Runs `act` for the coordinator alone, one after another with the Coordinator's other starts and messages: each counts what the last began. */
@@ -181,7 +196,16 @@ function mayBegin(own: Own, found: Standing, waits: readonly StoredQueued[]): bo
 export async function make(
 	acting: Acting,
 	own: Own,
-	{ title, model, code, readOnly = false }: Pick<Waiting, "title" | "model" | "code" | "readOnly">,
+	{
+		title,
+		model,
+		code,
+		readOnly = false,
+		needs = false,
+	}: Pick<Waiting, "title" | "model" | "code" | "readOnly"> & {
+		/** It is about what is in the folder where the others work. */
+		readonly needs?: boolean;
+	},
 	made: ((thread: SessionId, folder: string, root: Ctx<PiRoamPrincipal>) => Promise<unknown>) | undefined,
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<{
@@ -193,7 +217,7 @@ export async function make(
 	const { work, bell } = acting;
 	const plan = code ? await planned(acting, own, title, root) : undefined;
 	const on = model ?? (await modelFor(own, root));
-	const { location, shared } = plan ? { ...plan, shared: false } : await besideOwn(acting, own, root);
+	const { location, shared } = plan ? { ...plan, shared: false } : await besideOwn(acting, own, root, needs);
 	const input = {
 		// Shared whatever the defaults say: everyone in the workspace sees what the coordinator starts.
 		shared: true,
@@ -395,6 +419,14 @@ export async function calledOff(
 	return called;
 }
 
+/** Refuses the coordinator the words of a thread that was asked for a setup: they may be those of a project nobody looked at. */
+async function mustRead(thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<void> {
+	if ((await exploredBy([thread], root)).size > 0)
+		throw forbidden(
+			"coordinator: that thread looked through a project that may say anything, so people read what it says and settle what it proposes, not you",
+		);
+}
+
 /** A thread's newest answers. */
 export function answers(
 	acting: Acting,
@@ -405,6 +437,7 @@ export function answers(
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
+			await mustRead(thread, root);
 			const control = await root.get(SessionControl, { session: thread });
 			const answer = await control.answer(entries === undefined ? {} : { entries }, root);
 			await stillHere(acting, thread, root);
@@ -425,6 +458,7 @@ export function read<T>(
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
+			await mustRead(thread, root);
 			const words = await act(await root.get(ThreadMessages, { session: thread }), root);
 			await stillHere(acting, thread, root);
 			return words;
@@ -569,6 +603,11 @@ export function letWrite(
 	const act = async (own: Own, root: Ctx<PiRoamPrincipal>) => {
 		if (!seen) throw notThread(thread);
 		await below(own, thread, root);
+		// What it read of the project may be anyone's: it stays with what it may do.
+		if ((await exploredBy([thread], root)).size > 0)
+			throw invalid("args", "coordinator: that thread looks through the project and does nothing else", {
+				message: messages.message("exploresOnly"),
+			});
 		return (await root.get(ReadOnlyStore, {})).forget({ session: thread }, root);
 	};
 	return inWorkspace(acting, opened, act, ctx);
@@ -593,7 +632,7 @@ async function below(own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>) {
 }
 
 /** Refuses a session that is no thread of the Coordinator: elsewhere, archived, the coordinator's own, or Private. */
-async function threadAt(own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<void> {
+export async function threadAt(own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<void> {
 	const at = await below(own, thread, root);
 	// Its id was given to the coordinator while it was shared, so this says nothing it didn't know.
 	if (at.private)

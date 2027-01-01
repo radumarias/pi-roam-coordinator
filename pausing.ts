@@ -49,7 +49,7 @@ const LOOKS_MS = 250;
 const STOP_MS = 60_000;
 
 /** The stores, held by `root`: a page's own end with it. */
-async function storesOf(root: Root) {
+export async function storesOf(root: Root) {
 	const store = await root.get(CoordinatorStore, {});
 	const queue = await root.get(QueueStore, {});
 	return { store, queue, work: await root.get(WorkStore, {}) };

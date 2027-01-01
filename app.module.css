@@ -560,8 +560,14 @@ a.goal:hover {
 	white-space: pre-wrap;
 }
 
-.noteActs {
+.acts {
 	display: flex;
 	justify-content: flex-end;
 	gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* Above the groups, with their edge. */
+.pause {
+	padding: var(--semantic-dimension-space-padding-small);
+	padding-block-end: 0;
 }

@@ -24,7 +24,7 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { formatThrownValue, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { giveModel, modelFor } from "./beginning.ts";
-import type { QueuedWork, Started, ThreadLook, Told } from "./contract.ts";
+import type { Started, ThreadLook, Threads, Told } from "./contract.ts";
 import { left, type StoredFollow, standsAt } from "./follow-store.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
@@ -229,7 +229,8 @@ export function tell(
 			const all = await waiting(acting, found, root);
 			const waits = all.some((item) => item.thread === thread);
 			// It hears what waits for it first, once it is done with what it does now; only what steers goes past that.
-			if (works ? waits && steer !== true : waits || !mayBegin(own, found, all))
+			// While all is paused, not even one at work, as a person writes there.
+			if (found.isPaused || (works ? waits && steer !== true : waits || !mayBegin(own, found, all)))
 				return wait(acting, thread, toHear(message), found, root);
 			await give(acting, own, thread, message, `coordinator:tell:${crypto.randomUUID()}`, steer === true, root);
 			return {};
@@ -322,21 +323,28 @@ export function stop(acting: Acting, thread: SessionId, ctx: Ctx<PiRoamPrincipal
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
-			const { work, coordinator } = acting;
-			// Not begun: what it was to hear waits until it is told more.
-			const callOff = async () => {
-				const folder = await folderOf(work, thread, root);
-				return folder !== undefined && (await work.callOff({ id: folder.id }, root));
-			};
 			const waited = await unqueue(acting, thread, true, root);
-			const called = (await callOff()) || waited;
-			if (called) await acting.store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
+			if (waited)
+				await acting.store.setThread({ coordinator: acting.coordinator, session: thread, givenAt: NO_TIME }, root);
+			const called = await calledOff(acting, thread, root);
 			const { stopped } = await (await root.get(SessionControl, { session: thread })).stop({}, root);
 			acting.next.ring();
-			return { stopped: stopped || called };
+			return { stopped: stopped || waited || called };
 		},
 		ctx,
 	);
+}
+
+/** Calls off what thread `thread` was about to begin once its folder is ready: that waits until it is told more. */
+export async function calledOff(
+	{ store, work, coordinator }: Pick<Acting, "store" | "work" | "coordinator">,
+	thread: SessionId,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<boolean> {
+	const folder = await folderOf(work, thread, root);
+	const called = folder !== undefined && (await work.callOff({ id: folder.id }, root));
+	if (called) await store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
+	return called;
 }
 
 /** A thread's newest answers. */
@@ -378,10 +386,7 @@ export function read<T>(
 }
 
 /** The threads as they stand, the last active first. */
-export function look(
-	acting: Acting,
-	ctx: Ctx<PiRoamPrincipal>,
-): Promise<{ limit: number; working: number; threads: ThreadLook[]; queue: QueuedWork[] }> {
+export function look(acting: Acting, ctx: Ctx<PiRoamPrincipal>): Promise<Static<typeof Threads>> {
 	return asCoordinator(
 		acting,
 		async (own, root) => {
@@ -412,7 +417,8 @@ export function look(
 				.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 			const names = new Map<string, string>(threads.map(({ session, name }) => [session, name]));
 			const queue = shownQueue(await waiting(acting, found, root), names);
-			return { limit: own.limit, working: working.size, threads: looks, queue };
+			const paused = found.isPaused ? { paused: true } : {};
+			return { limit: own.limit, working: working.size, ...paused, threads: looks, queue };
 		},
 		ctx,
 	);

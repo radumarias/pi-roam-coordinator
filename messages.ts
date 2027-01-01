@@ -150,6 +150,18 @@ export const messages = coordinatorPlugin.messages({
 			"What every session here is told, the coordinator's too, such as how you want code written and checked. Those of the places above count as well.",
 		instructionsNone: "Nothing written yet",
 		instructionsWrite: "Write instructions",
+		pause: "Pause all",
+		pauseTitle: "Pause all work?",
+		pauseText: "The threads at work are stopped, and nothing new begins. You can still write to the coordinator.",
+		pausedNow: "All work is paused. What was stopped goes on once you resume it.",
+		resume: "Resume",
+		pauseRest: "Stop what still works",
+		modelOwn: "The coordinator's model",
+		modelOwnUse:
+			"What it plans and answers with, from its next answer on. It is the one under the chat's message box.",
+		modelThreads: "New threads' model",
+		modelThreadsUse:
+			"What threads begin with, unless their task names another; a smaller one costs less. With no model they take the coordinator's.",
 		memory: "Notes",
 		memoryUse:
 			"What the coordinator and the threads remember for each other. Every session here gets the list and opens a note when it needs it.",
@@ -322,6 +334,18 @@ export const messages = coordinatorPlugin.messages({
 			"Was jeder Sitzung hier gesagt wird, auch der des Koordinators, etwa wie Code geschrieben und geprüft werden soll. Die der Orte darüber gelten ebenfalls.",
 		instructionsNone: "Noch nichts geschrieben",
 		instructionsWrite: "Anweisungen schreiben",
+		pause: "Alles anhalten",
+		pauseTitle: "Alle Arbeit anhalten?",
+		pauseText:
+			"Threads bei der Arbeit werden gestoppt, und nichts Neues beginnt. Dem Koordinator kannst du weiter schreiben.",
+		pausedNow: "Alle Arbeit ist angehalten. Was gestoppt wurde, geht beim Fortsetzen weiter.",
+		resume: "Fortsetzen",
+		pauseRest: "Stoppen, was noch arbeitet",
+		modelOwn: "Modell des Koordinators",
+		modelOwnUse: "Womit er plant und antwortet, ab der nächsten Antwort. Es ist das unter dem Eingabefeld des Chats.",
+		modelThreads: "Modell neuer Threads",
+		modelThreadsUse:
+			"Womit Threads beginnen, wenn ihre Aufgabe kein anderes nennt; ein kleineres kostet weniger. Ohne Modell nehmen sie das des Koordinators.",
 		memory: "Notizen",
 		memoryUse:
 			"Was sich der Koordinator und die Threads füreinander merken. Jede Sitzung hier bekommt die Liste und öffnet eine Notiz, wenn sie sie braucht.",

@@ -18,6 +18,8 @@
   reads it with what comes next instead of taking a turn for it alone.
 - **Notes** the coordinator and the threads keep for each other, in the Coordinator's settings: every thread gets their
   list and reads one when it needs it. The place's **Instructions** can be written there, too.
+- **Pause all** stops the threads at work and holds the queue until **Resume**, which has them go on.
+- **The coordinator's model** and **New threads' model** in the settings.
 
 ### Fixed
 

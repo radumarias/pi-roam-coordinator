@@ -20,6 +20,7 @@ import {
 import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { CoordinatorId } from "./contract.ts";
 import { FollowStore } from "./follow-store.ts";
+import { PauseStore } from "./pause-store.ts";
 import { PullStore } from "./pull-store.ts";
 import type { CoordinatorStore, NotedThread, StoredCoordinator } from "./store.ts";
 import type { Turns } from "./turns.ts";
@@ -130,6 +131,12 @@ export async function followsOf(sessions: readonly SessionId[], root: Ctx<PiRoam
 	return bySession(sessions, (some) => follows.ofSessions.page({ sessions: some }, ROWS, root));
 }
 
+/** Whether all work of `coordinator` is paused. */
+export async function isPaused(coordinator: CoordinatorId, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+	const { pauses } = await root.get(PauseStore, {});
+	return (await pauses.of.page({ coordinator }, 1, root)).items.length > 0;
+}
+
 /** How long a session is waited for that isn't shown idle yet: its run's end is known a moment before. */
 const SETTLE_MS = 5_000;
 
@@ -154,22 +161,28 @@ export type Standing = Awaited<ReturnType<typeof standing>>;
  * subagent's too, work just given, or work that waits for its folder. A Private session is no thread; one counts only if
  * the coordinator started it: it knows of that one, and
  * making threads Private mustn't lift the limit. Of any other it would only learn, by being refused, that it is there.
+ * And whether all work is paused.
  */
 export async function standing(known: Known, own: Own, root: Ctx<PiRoamPrincipal>) {
 	const live = await sessionsAt(own, root);
 	const sessions = live.map(({ session }) => session);
-	const [rows, folders] = await Promise.all([rowsOf(known, sessions, root), foldersOf(sessions, root)]);
+	const { coordinator } = known;
+	const [rows, folders, paused] = await Promise.all([
+		rowsOf(known, sessions, root),
+		foldersOf(sessions, root),
+		isPaused(coordinator, root),
+	]);
 	const since = epochNow() - GIVEN_MS;
 	const isResolved = ({ session }: Live) => rows.get(session)?.resolved === true;
 	const waits = (one: Live) => {
 		const folder = folders.get(one.session);
-		// Ready, it is told its work, unless someone made it Private or resolved it meanwhile.
-		const isTold = !one.private && !isResolved(one);
+		// Ready, it is told its work, unless someone made it Private, resolved it or paused all work meanwhile.
+		const isTold = !one.private && !isResolved(one) && !paused;
 		return folder?.due === true && (folder.state === "preparing" || (folder.state === "ready" && isTold));
 	};
 	const works = (one: Live) =>
 		isBusy(one) || (!isResolved(one) && (rows.get(one.session)?.givenAt ?? NO_TIME) > since) || waits(one);
 	const counts = (one: Live) => !one.private || rows.get(one.session)?.started === true;
 	const working = new Set(live.filter((one) => counts(one) && works(one)).map(({ session }) => session));
-	return { threads: live.filter((one) => !one.private), rows, folders, working };
+	return { threads: live.filter((one) => !one.private), rows, folders, working, isPaused: paused };
 }

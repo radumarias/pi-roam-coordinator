@@ -67,8 +67,8 @@ export function mainIn(self: Pick<Self<PiRoamPrincipal>, "registry">) {
 		const open = (await until(harness, (value) => value !== undefined, ctx))!;
 		const known = await until(settings, (value) => value !== undefined, ctx);
 		const main = known?.known ? await open.durable.conversation(conversationId(known.main), ctx) : undefined;
-		if (main === undefined) throw invalid("args", "coordinator: no main conversation here");
-		return { open, main };
+		if (!known?.known || main === undefined) throw invalid("args", "coordinator: no main conversation here");
+		return { open, main, known };
 	};
 }
 

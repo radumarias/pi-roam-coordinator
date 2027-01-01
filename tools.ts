@@ -105,7 +105,7 @@ function start(coordinator: CoordinatorId) {
 			"short name people recognize the work by; `brief` what to do, what it needs to know and what the result should " +
 			"be (it sees none of this conversation); `words` the person's own words, unchanged, only when all of what they wrote is this one thread's; leave it out when you split a message; `model` only " +
 			"when a person asked for one (ids from pi__providers__model_provider__models). Its report comes to you by " +
-			"itself when its run ends, or, when it says that it needs nothing of you, with whatever wakes you next: so say in `brief` when you go on with its result. While as many threads work as the workspace allows, it waits in the queue and starts by itself: then the answer is `{ queued: { id, before } }`, `before` how much goes first. Else `{ thread, branch, shared }`: `branch` its own where it gets one, `shared` where it works in one folder with others.",
+			"itself when its run ends, or, when it says that it needs nothing of you, with whatever wakes you next: so say in `brief` when you go on with its result. While as many threads work as the workspace allows, it waits in the queue and starts by itself: then the answer is `{ queued: { id, before } }`, `before` how much goes first, and `paused: true` in it when people paused all work. Else `{ thread, branch, shared }`: `branch` its own where it gets one, `shared` where it works in one folder with others.",
 		parameters: obj(Brief),
 		structuredOutputSchema: Started,
 		direct: true,
@@ -122,7 +122,7 @@ function tell(coordinator: CoordinatorId) {
 			`Gives a thread more to do or to know (${THREAD_FROM}), also an idle or resolved one, which goes on with what ` +
 			"it knows. While it works, the message waits for the run's end; `steer: true` puts it into the run under way. " +
 			"Waking an idle one while as many threads work as the workspace allows waits in the queue and goes by itself: " +
-			"then the answer is `{ queued: { id, before } }`, else `{}`.",
+			"then the answer is `{ queued: { id, before } }`, with `paused: true` in it when people paused all work, else `{}`.",
 		parameters: obj({ thread: SessionId, message: str({ min: 1, max: 100_000 }), steer: opt(bool()) }),
 		structuredOutputSchema: Told,
 		direct: true,

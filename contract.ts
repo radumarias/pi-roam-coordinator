@@ -226,8 +226,8 @@ export const Brief = {
 	code: opt(bool()),
 };
 
-/** Work that waits for room: its id in the queue, and how much is before it. */
-export const Waits = obj({ id: str(), before: int() });
+/** Work that waits for room: its id in the queue, how much is before it, and whether people paused all work. */
+export const Waits = obj({ id: str(), before: int(), paused: opt(bool()) });
 
 /**
  * What came of a start: the thread, and its own branch where it gets one, or `shared` where it works in one folder with
@@ -299,7 +299,13 @@ export const Arrange = { id: str(), to: oneOf("first", "out") };
  * The threads as the coordinator's agent looks at them: how many may work at once, how many do, each, and what waits
  * for room.
  */
-export const Threads = obj({ limit: int(), working: int(), threads: arr(ThreadLook), queue: arr(QueuedWork) });
+export const Threads = obj({
+	limit: int(),
+	working: int(),
+	paused: opt(bool()),
+	threads: arr(ThreadLook),
+	queue: arr(QueuedWork),
+});
 
 /** What a report is of: a run and how it ended, or (`missed`) something that happened unseen. */
 export const Outcome = union([RunOutcome, lit("missed")]);
@@ -327,6 +333,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		session: union([SessionId, nul()]),
 		limit: union([int({ min: 1, max: LIMIT_MAX }), nul()]),
 		threads: listOf(ThreadNote),
+		/** Whether all work is paused. */
+		paused: bool(),
 		/** What the workspace remembers, by name. */
 		memory: arr(MemoryHead),
 		/** How threads work on code. */
@@ -346,6 +354,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 	methods: {
 		setGoal: method(obj({ goal: Goal }), nul()),
 		setLimit: method(obj({ limit: int({ min: 1, max: LIMIT_MAX }) }), nul()),
+		/** Stops the threads at work and holds what is to begin, or has it all go on: a person's to do. */
+		setPaused: method(obj({ paused: bool() }), nul()),
 		/** Changes how threads work on code, a person's alone: the set-up command runs on the machine. */
 		setWork: method(
 			obj({
@@ -394,7 +404,20 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["goal", "session", "limit", "threads", "work", "gh", "folders", "pulls", "queue", "memory", "recall"],
+			gives: [
+				"goal",
+				"session",
+				"limit",
+				"threads",
+				"work",
+				"gh",
+				"folders",
+				"pulls",
+				"queue",
+				"paused",
+				"memory",
+				"recall",
+			],
 			atLeast: viewer,
 		},
 		mark: { label: messages.message("tickMark"), gives: ["read", "setResolved", "arrange"], atLeast: participant },
@@ -412,7 +435,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		},
 		configure: {
 			label: messages.message("tickConfigure"),
-			gives: ["mark", "setGoal", "setLimit", "setWork", "remember", "forget"],
+			gives: ["mark", "setGoal", "setLimit", "setPaused", "setWork", "remember", "forget"],
 			atLeast: { people: editor, agents: admin },
 		},
 	},

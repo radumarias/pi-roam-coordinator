@@ -35,6 +35,7 @@ import {
 	switchesTools,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+import { serveAtWork } from "./at-work.ts";
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
 import { serveOwnChat } from "./own-chat.ts";
@@ -67,6 +68,7 @@ export default defineFacet((host, self) => {
 	const questions = new Map<string, AskCall>();
 	serveThreadMessages(host, (call) => questions.get(call)?.args);
 	serveOwnChat(host);
+	serveAtWork(host);
 	const asked = hook(ToolTask, {
 		beforeTool: (call) => {
 			if (call.name !== ASK) return undefined;

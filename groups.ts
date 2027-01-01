@@ -85,6 +85,14 @@ export function groupThreads<R>(
 	return groups;
 }
 
+/** Whether a pause has something to stop: a run in any of `groups`, but a Private session's, which it leaves alone. */
+export function isAnyAtWork(groups: ReadonlyMap<Group, readonly ThreadRow[]>): boolean {
+	return [...groups.values()].flat().some(({ private: isPrivate, status: { summary } }) => {
+		const busy = summary?.busy;
+		return !isPrivate && (summary?.run === "busy" || (typeof busy === "number" && busy > 0));
+	});
+}
+
 const NONE: readonly never[] = [];
 
 /** Where a pull request puts a thread at rest; left out: where it would be without one. */

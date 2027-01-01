@@ -18,7 +18,9 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
+import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { ReadAt } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type Browser,
@@ -42,7 +44,9 @@ import { git, testRepo } from "./repo.ts";
 import {
 	as,
 	coordinating,
+	coordinatingAs,
 	coordinatorAnswering,
+	eventually,
 	folderIt,
 	limitTo,
 	modelAnswering,
@@ -56,6 +60,7 @@ import {
 	script,
 	sessionsIn,
 	startOn,
+	steering,
 	type Tea,
 	TOOLS,
 	teaAt,
@@ -345,6 +350,81 @@ describe("the app", () => {
 		await b.click("[data-coordinator-memory-forget]");
 		await b.click("[data-coordinator-memory-forgets] button:last-of-type");
 		await b.wait(`document.querySelector("[data-coordinator-memory-note]") === null`);
+	});
+
+	it("pauses all work and has it go on", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const model = await modelAnswering(world, [callAnswer("bash", { command: "sleep 120" }), "Went on."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const start = (title: string) =>
+			coordinatingAs(world, tea, (ref, ctx) => ref.start({ title, brief: "Write it", model }, ctx));
+		const { thread } = await start("Green tea");
+		await saidIn(world, thread!, (text) => text.includes("sleep 120"), "it at work");
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.click("[data-coordinator-pause]");
+		await b.click("[data-coordinator-pauses] button:last-of-type");
+		await b.wait(shown("[data-coordinator-paused]"));
+		await start("Black tea");
+		await b.wait(shown("[data-coordinator-queued]"));
+		await b.settled("[data-coordinator-overview]");
+		await shot(b, "64-paused");
+		// Once all is stopped.
+		await b.wait(shown('[data-coordinator-group="idle"]'));
+		await b.click("[data-coordinator-resume]");
+		await b.wait(shown("[data-coordinator-pause]"));
+		await saidIn(world, thread!, (text) => text.includes("Went on."), "it going on");
+	});
+
+	it("gives the coordinator one model and new threads another", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const start = `return await ${TOOLS}start({ title: 'Green tea', brief: 'Write it' });`;
+		const chief = await modelAnswering(world, [script(start), "Started.", "Heard."]);
+		const small = await modelAnswering(world, ["Written."]);
+		const tea = await coordinatorAnswering(world, ["Nobody asks me."]);
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		// What is under the models never moves while they load: a click meant for it would miss.
+		await b.evaluate(`(() => {
+			window.tops = new Set();
+			const look = () => {
+				const row = document.querySelector("[data-coordinator-drafts]");
+				if (row !== null) window.tops.add(Math.round(row.getBoundingClientRect().top));
+				requestAnimationFrame(look);
+			};
+			look();
+		})()`);
+		await b.click("[data-coordinator-goal-link]");
+		for (const part of ["own", "new"])
+			await b.wait(shown(`[data-coordinator-model="${part}"] [data-providers-model-trigger]:not([disabled])`));
+		await b.settled("[data-coordinator-settings-screen]");
+		assert.equal(await b.evaluate("window.tops.size"), 1);
+		const pick = async (part: string, { provider, model }: ModelChoice) => {
+			await b.click(`[data-coordinator-model="${part}"] [data-providers-model-trigger]`);
+			await b.click(`[data-providers-group="${provider}"] [data-providers-model="${model}"]`);
+		};
+		await pick("own", chief);
+		await pick("new", small);
+		const usedBy = (session: SessionId) =>
+			steering(world, world.owner, session, async ({ agent }, ctx) => {
+				const { rows } = await until(agent.settings, () => true, within("its choices", ctx));
+				const main = rows.find(({ conversation }) => conversation === agent.main.value);
+				return (main?.model ?? agent.model.value)?.provider;
+			});
+		await eventually(async () => (await usedBy(tea.session)) === chief.provider, "the coordinator's model");
+		await b.settled("[data-coordinator-settings-screen]");
+		await shot(b, "63-models");
+		await say(world, tea.session, "Write a note on green tea");
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
+		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "the thread");
+		assert.equal(await usedBy(names.get("Green tea")!), small.provider);
+		// With none of their own they take the coordinator's again.
+		await b.click(`[data-coordinator-model="new"] [data-providers-model-trigger]`);
+		await b.click("[data-providers-no-model]");
+		await eventually(
+			async () => (await world.t.host.root((ctx) => nearestDefaults(tea.place, ctx), context)).model === null,
+			"no model set",
+		);
 	});
 
 	it("sets how threads work on code, and shows one made ready, its branch and a folder kept", BROWSER, async () => {

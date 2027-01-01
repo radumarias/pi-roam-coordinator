@@ -26,16 +26,18 @@ import styles from "./app.module.css";
 import { ContextTab } from "./context.tsx";
 import type { CoordinatorKind } from "./contract.ts";
 import { Branch } from "./folders.tsx";
+import { isAnyAtWork } from "./groups.ts";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
 import { Overview } from "./overview.tsx";
+import { PauseBar } from "./pause-bar.tsx";
 import { type AppRoute, appRoute, CHAT, type Route, type Shown } from "./route.ts";
 import { ClosedThread } from "./slots.ts";
 import { type ThreadActs, ThreadHead } from "./thread-head.tsx";
 import type { ThreadsHeld } from "./threads-held.ts";
 
 /** What the app reads of the Coordinator. */
-export const COORDINATOR_READ = ["goal", "session", "threads", "folders", "pulls", "queue"] as const;
+export const COORDINATOR_READ = ["goal", "session", "threads", "folders", "pulls", "queue", "paused"] as const;
 
 /** The Coordinator as the app holds it. */
 export type CoordinatorHeld = Held<typeof CoordinatorKind.contract, typeof COORDINATOR_READ>;
@@ -94,16 +96,23 @@ const CONTEXT: AppRoute = { kind: "context" };
 function Lists({ workspace, held, threads, shown }: PanelProps) {
 	const narrow = useNarrowViewport();
 	const context = shown.kind === "context";
+	const { paused, queue } = held.data;
+	// Where nothing is at work there is nothing to pause.
+	const isIdle = threads.kind !== "ready" || (threads.count === 0 && queue.rows.length === 0);
+	const atWork = threads.kind === "ready" && isAnyAtWork(threads.groups);
 	const list = context ? (
 		<ContextTab workspace={workspace} />
 	) : (
-		<Overview
-			folders={held.data.folders.rows}
-			queue={held.data.queue.rows}
-			resolve={held.can.mark}
-			threads={threads}
-			workspace={workspace}
-		/>
+		<>
+			{isIdle && !paused ? null : <PauseBar atWork={atWork} configure={held.can.configure} paused={paused} />}
+			<Overview
+				folders={held.data.folders.rows}
+				queue={queue.rows}
+				resolve={held.can.mark}
+				threads={threads}
+				workspace={workspace}
+			/>
+		</>
 	);
 	if (narrow) return list;
 	const tab = context ? "context" : "threads";

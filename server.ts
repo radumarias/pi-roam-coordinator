@@ -43,6 +43,7 @@ import {
 } from "@earendil-works/pi-roam/v1/sessions";
 import { askToExplore, explore, propose, settle } from "./advice.ts";
 import { AdviceStore, serveAdviceStore } from "./advice-store.ts";
+import { checkOffered } from "./beginning.ts";
 import { Bell } from "./bell.ts";
 import { cloned, cloneTarget, serveCloner, thisMachine } from "./cloning.ts";
 import {
@@ -184,6 +185,14 @@ export default defineFacet((host, self) => {
 			const { clone } = input;
 			if (clone !== undefined && input.location !== undefined)
 				throw invalid("args", "coordinator: name a project to clone or a location, not both");
+			// None stays none: its coordinator's session takes the first one offered, and its threads that one's.
+			const model = input.model ?? above.model;
+			if (model !== null) {
+				// Before a project is cloned for nothing; one that was chosen also at the commit.
+				await checkOffered(parent, model, ctx, input.model !== undefined);
+				if (input.model !== undefined)
+					requires.push({ kind: "check", check: (ctx) => checkOffered(parent, model, ctx) });
+			}
 			const chosen = clone === undefined ? input.location : await cloneTarget(clone, ctx);
 			if (chosen !== undefined) {
 				const machine: MachineId = chosen.kind === "folder" ? chosen.location.machine : chosen.machine;
@@ -203,7 +212,7 @@ export default defineFacet((host, self) => {
 			if (location === null && (await thisMachine(ctx)) === undefined)
 				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });
 			// Shared: everyone in the workspace sees its sessions; one person's own can still be made Private.
-			const defaults: SessionDefaults = { model: above.model, location, shared: true, opensWith: above.opensWith };
+			const defaults: SessionDefaults = { model, location, shared: true, opensWith: above.opensWith };
 			return {
 				private: input.private ?? false,
 				opensWith: { kind: "app", app: CoordinatorApp },

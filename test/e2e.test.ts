@@ -27,9 +27,10 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
-import { callAnswer, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { callAnswer, ids, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { workPlace } from "../beginning.ts";
 import { CoordinatedWorkspace, type CoordinatorId, CoordinatorKind, CoordinatorToolsKind } from "../contract.ts";
+import { keepOwnSession } from "../own-session.ts";
 import { type Own, ownOf } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { toolName } from "../tool-names.ts";
@@ -44,6 +45,7 @@ import {
 	listedFor,
 	makePlace,
 	modelAnswering,
+	modelOf,
 	moving,
 	newSession,
 	notesOf,
@@ -170,7 +172,45 @@ describe("a coordinated workspace", () => {
 		const thread = (await sessionsIn(world, world.owner, place, (names) => names.length === 2, "it")).get(
 			"Green tea",
 		)!;
-		assert.deepEqual(await steering(world, world.owner, thread, async ({ agent }) => agent.model.value), model);
+		assert.deepEqual(await modelOf(world, thread), model);
+	});
+
+	it("begins with the model it is made with, and so do its threads, whatever is set above", async () => {
+		const start = script(`return await ${TOOLS}start({ title: "Green tea", brief: "Write the note." });`);
+		// Each conversation answers from the top: the thread has no such tool, and says "Started.", too.
+		const model = await modelAnswering(world, [start, "Started.", "Heard."]);
+		const tea = await coordinatorAnswering(world, ["Nobody asks me."], { model });
+		await say(world, tea.session, "Write a note on green tea");
+		await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
+		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
+		for (const session of [tea.session, names.get("Green tea")!])
+			assert.deepEqual(await modelOf(world, session), model);
+	});
+
+	it("gets a model at the next look where none was offered as it was made, and keeps the one it has", async () => {
+		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
+		const looked = () =>
+			world.t.host.root(
+				async (ctx) =>
+					keepOwnSession({ store: await ctx.get(CoordinatorStore, {}), ...tea, turns: new Turns() }, ctx),
+				context,
+			);
+		await looked();
+		assert.equal(await modelOf(world, tea.session), null);
+		const first = await modelAnswering(world, ["Hi."]);
+		await looked();
+		assert.deepEqual(await modelOf(world, tea.session), { ...first, thinking: "medium" });
+		await startOn(world, await modelAnswering(world, ["Hi."]));
+		await looked();
+		assert.equal((await modelOf(world, tea.session))?.provider, first.provider);
+	});
+
+	it("isn't made with a model that isn't offered there", async () => {
+		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
+		// Only the coordinator's own session of another place has it.
+		const model = await modelAnswering({ ...world, pi: tea.session }, ["Hi."]);
+		await assert.rejects(makePlace(world, world.pi, CoordinatedWorkspace.name, "Black", { model }), /not offered/);
+		assert.deepEqual(await listedFor(world, world.owner), ["Root/Tea"]);
 	});
 
 	it("has threads work in the coordinator's folder where the workspace has none set", async () => {
@@ -221,10 +261,7 @@ describe("a coordinated workspace", () => {
 		await say(world, tea.session, "Write a note on green tea");
 		// It is there, for a person to choose one.
 		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
-		assert.equal(
-			await steering(world, world.owner, names.get("Green tea")!, async ({ agent }) => agent.model.value),
-			null,
-		);
+		assert.equal(await modelOf(world, names.get("Green tea")!), null);
 	});
 
 	/** Asks as the server where threads of `tea` work. */
@@ -335,7 +372,7 @@ describe("a coordinated workspace", () => {
 		);
 		await say(world, tea.session, "Have it go on");
 		await saidIn(world, thread, (text) => text.includes("assistant: "), "its answer");
-		assert.deepEqual(await steering(world, world.owner, thread, async ({ agent }) => agent.model.value), model);
+		assert.deepEqual(await modelOf(world, thread), model);
 	});
 
 	it("keeps what people write in a thread there, and hears of a question answered", async () => {
@@ -588,17 +625,31 @@ describe("a coordinated workspace", () => {
 		});
 	});
 
-	it("is made by an agent asked to, where it may make places", async () => {
-		const make = `return await ${MAKE}({ workspace: ${JSON.stringify(world.pi)}, name: 'Tea', goal: 'Good tea' });`;
-		await startOn(world, await modelAnswering(world, [script(make), "Made."]));
-		const session = await newSession(world, world.pi, "Setup");
+	it("is made by an agent asked to, where it may make places, and has a model at once", async () => {
+		const asked = await modelAnswering(world, ["Hi."]);
+		const input = { workspace: world.pi, goal: "Good tea" };
+		const makes = [{ name: "Tea" }, { name: "Black", model: asked }].map(
+			(more) => `await ${MAKE}(${JSON.stringify({ ...input, ...more })})`,
+		);
+		const maker = await modelAnswering(world, [script(`return [${makes.join(", ")}];`), "Made."]);
+		const session = await newSession(world, world.pi, "Setup", { model: maker });
 		await as(world, world.owner, async (ctx) => {
 			const pi = withTicks(await ctx.get(Workspace, { workspace: world.pi }), "share")!;
 			await pi.setRole({ party: { kind: "agent", session }, role: "editor" }, ctx);
 		});
-		await say(world, session, "Set up a coordinator for tea");
-		await saidIn(world, session, (text) => text.includes("Made."), "the answer");
-		assert.deepEqual(await listedFor(world, world.owner), ["Root/Tea"]);
+		await say(world, session, "Set up a coordinator for tea, and on that model one for black tea");
+		const said = await saidIn(world, session, (text) => text.includes("Made."), "the answer");
+		assert.deepEqual([...(await listedFor(world, world.owner))].sort(), ["Root/Black", "Root/Tea"]);
+		const places = [...said.matchAll(/"workspace":\s*"([^"]+)"/g)].map(([, id]) => id!).slice(-2);
+		const [tea, black] = await Promise.all(
+			places.map(async (place) => {
+				const made = await teaAt(world, ids.workspace(place));
+				return modelOf(world, made.session);
+			}),
+		);
+		assert.deepEqual(black, asked);
+		// None is set for new sessions: the first one offered, as Roam begins with it.
+		assert.equal(tea?.thinking, "medium");
 	});
 
 	it("is not made by agents where the tool for it is switched off", async () => {

@@ -11,6 +11,7 @@ import {
 	str,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -31,13 +32,16 @@ export function makeTool(here: () => SessionObjects["here"] | undefined) {
 			`Makes a project coordinator right below a place (${WORKSPACE_FROM}): people write to it in one conversation and it ` +
 			"starts a thread for each piece of work. `goal` what the work is for, in the person's words; `location` where " +
 			'its sessions work: `{ kind: "folder", location: { machine, folder } }`, or `{ kind: "scratch", machine }`, a ' +
-			"new folder for each (the nearest session defaults' when left out); `private: true` hides it from people " +
+			"new folder for each (the nearest session defaults' when left out); `model` what it and its threads begin with, " +
+			"only when a person asked for one (ids from pi__providers__model_provider__models; when left out the nearest " +
+			"session defaults', else the first one offered); `private: true` hides it from people " +
 			`above. Answers \`{ workspace }\`. ${MAKER_NOTE}`,
 		parameters: obj({
 			workspace: WorkspaceId,
 			name: str({ min: 1, max: 200 }),
 			goal: opt(Goal),
 			location: opt(LocationChoiceInput),
+			model: opt(ModelChoice),
 			private: opt(bool()),
 		}),
 		structuredOutputSchema: obj({ workspace: WorkspaceId }),

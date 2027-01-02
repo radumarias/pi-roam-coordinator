@@ -4,7 +4,10 @@
 import {
 	type Ctx,
 	epochNow,
+	isChordError,
 	type PiRoamPrincipal,
+	reportError,
+	type SessionId,
 	sessionOf,
 	Workspace,
 	type WorkspaceId,
@@ -12,6 +15,7 @@ import {
 import { makeWorkspace, setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
 import type { SessionRemovedStep } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { giveOwnModel, ownModel } from "./beginning.ts";
 import { CoordinatedWorkspace } from "./contract.ts";
 import { MAKER } from "./maker.ts";
 import { type Known, type Own, ownOf, placed } from "./standing.ts";
@@ -23,14 +27,19 @@ const SESSION_NAME = "Coordinator";
 
 /**
  * Sees to it that a Coordinator has its session: makes it where there is none yet and where it was deleted for good, also
- * while the plugin was off. One that is archived or was moved elsewhere is only away: its reports wait for it.
+ * while the plugin was off. One without a model gets one. One that is archived or was moved elsewhere is only away: its
+ * reports wait for it.
  */
 export async function keepOwnSession(known: Known, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
 	const { store, coordinator, turns } = known;
 	await turns.in(`own:${coordinator}`, async () => {
 		const row = await ownOf(known, ctx);
 		if (row.session !== "") {
-			if ((await placed(row.session, ctx)) !== undefined) return;
+			const at = await placed(row.session, ctx);
+			if (at !== undefined) {
+				if (at.parent === row.place) await modelGiven(row, row.session, ctx);
+				return;
+			}
 			// Left out of the answer: removed for good.
 			if ((await (await ctx.get(Things, {})).archivedOf({ workspaces: [row.session] }, ctx)).length > 0) return;
 		}
@@ -42,6 +51,17 @@ export async function keepOwnSession(known: Known, ctx: Ctx<PiRoamPrincipal>): P
 		const facts = { row: row.place, touchedAt: epochNow(), summary: { session } };
 		await setRowFacts(await ctx.get(Things, {}), CoordinatedWorkspace, facts, ctx);
 	});
+}
+
+/** Gives the session of `own` a model where it has none; one that can't be given stops nothing else. */
+async function modelGiven({ place }: Own, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+	try {
+		await giveOwnModel(place, session, ctx);
+	} catch (error) {
+		if (ctx.abortSignal?.aborted === true) throw error;
+		// Not for this session: a person can choose one under its chat.
+		if (!isChordError(error, "forbidden")) reportError("coordinator: its model", error, ctx);
+	}
 }
 
 /** Says that something was said or done in the coordinated workspace `place`: lists show when. */
@@ -64,7 +84,9 @@ export function ownSessionRemoved(turns: Turns): SessionRemovedStep {
 /** A new session for the coordinator at `workspace`: shared, so everyone in the workspace talks to it, and nobody's own. */
 async function made(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
 	const things = await ctx.get(Things, {});
-	const args = { workspace, name: SESSION_NAME, input: { shared: true }, by: MAKER };
+	// Nobody chooses one as they make it: with none set, it couldn't answer.
+	const model = await ownModel(workspace, ctx);
+	const args = { workspace, name: SESSION_NAME, input: { shared: true, model }, by: MAKER };
 	return sessionOf((await makeWorkspace(things, SessionWorkspace, args, ctx)).workspace);
 }
 

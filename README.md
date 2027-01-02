@@ -100,6 +100,9 @@ threads.
   thread at work that it didn't read yet goes back to their composer, as with any Stop. A Private session is left alone.
 - **Two models:** the settings have the coordinator's model, the one under its chat, and the one new threads begin with.
   A strong one to plan and a smaller one for the work saves credit. A task may still name another when you ask for one.
+  Both begin with the **Model** chosen in the form that made the coordinator. Until you choose, it shows the one set for
+  new sessions in that place. Where none is set it shows the first one offered: the coordinator begins with that, and
+  threads use whichever the coordinator has.
 - **A branch and folder per thread:** where the place's folder is in a git repository, each thread the coordinator starts
   works on a branch of its own, in a folder of its own. See [Threads that change code](#threads-that-change-code).
 - **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own. With a plugin

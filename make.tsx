@@ -1,11 +1,12 @@
 // A new coordinated workspace's make form: what the work is for, the project from GitHub it is about, where its threads
-// work (the place's own default until picked; for such a project where it is cloned into) and Private. Its name is the
-// make step's own field, and the project's until someone writes one.
+// work (the place's own default until picked; for such a project where it is cloned into), the model it all begins with
+// and Private. Its name is the make step's own field, and the project's until someone writes one.
 
 import { Field, Input, TextArea } from "@earendil-works/elanor-react";
-import type { Location } from "@earendil-works/pi-roam/v1/harness";
+import type { Location, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { LocationChoice, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	ErrorLine,
 	type MakeProps,
 	PrivateChoice,
 	RowList,
@@ -14,12 +15,14 @@ import {
 	useMessages,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
+import { firstOffered, ModelPicker, useModelNotice, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { LocationPicker, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useState } from "react";
 import styles from "./app.module.css";
 import { PROJECTS, wantedIn } from "./clone.ts";
 import { CLONE_MAX, type CloneInput, GOAL_MAX } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { whyNone } from "./models.tsx";
 
 /** A new coordinated workspace's make input, as the form gives it. */
 export type CoordinatorInput = {
@@ -27,6 +30,7 @@ export type CoordinatorInput = {
 	location?: LocationChoiceInput;
 	clone?: CloneInput;
 	explore?: boolean;
+	model?: ModelChoice;
 	private?: boolean;
 };
 
@@ -34,18 +38,28 @@ export type CoordinatorInput = {
 export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<CoordinatorInput>) {
 	const { t } = useMessages(messages);
 	const nearest = useNearestDefaults(workspace);
+	const offered = useSessionModels(workspace, "new");
 	const [goal, setGoal] = useState("");
 	const [location, setLocation] = useState<LocationChoice>();
 	const [project, setProject] = useState("");
 	const [into, setInto] = useState<Location | null>(null);
 	const [hidden, setHidden] = useState(false);
 	const [asked, setAsked] = useState<boolean>();
+	const [picked, setPicked] = useState<ModelChoice>();
+	const models = offered.kind === "ready" ? offered.rows : undefined;
+	// Until one is picked, what the server takes by itself: none is shown where what is set can't be read.
+	const set = nearest.kind === "ready" ? nearest.defaults : undefined;
+	const model = picked ?? (set === undefined ? null : (set.model ?? firstOffered(models)));
+	const notice = useModelNotice(models, model);
+	// The server would refuse it.
+	const gone = model === null || notice === undefined ? undefined : model.model;
 	const clones = project.trim() !== "";
 	// A project from GitHub is new here; what a folder holds isn't known.
 	const explores = asked ?? clones;
 	const name = wantedIn(project)?.repository.name;
 	useMakeState(onState, () => {
 		if (clones && name === undefined) return { kind: "missing", line: t("cloneAddress") };
+		if (gone !== undefined) return { kind: "missing", line: t("modelGone", gone) };
 		const clone = { repository: project.trim(), ...(into === null ? {} : { into }) };
 		const where = clones ? { clone } : location === undefined ? {} : { location };
 		return {
@@ -55,11 +69,12 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 				...(goal.trim() === "" ? {} : { goal: goal.trim() }),
 				...where,
 				...(explores ? { explore: true } : {}),
+				...(picked === undefined ? {} : { model: picked }),
 				...(hidden ? { private: true } : {}),
 			},
 		};
-	}, [goal, project, clones, name, into, location, explores, hidden, t]);
-	const inherited = nearest.kind === "ready" ? (nearest.defaults?.location ?? null) : null;
+	}, [goal, project, clones, name, into, location, explores, picked, gone, hidden, t]);
+	const inherited = set?.location ?? null;
 	const nothingSet = nearest.kind === "ready" && location === undefined && inherited === null;
 	// While it is made, also while its project is cloned, nothing changes what was handed over.
 	return (
@@ -111,6 +126,7 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 						label={t("where")}
 					/>
 				)}
+				<ModelPicker models={models} onChange={setPicked} value={model} variant="rows" />
 				<SwitchRow
 					checked={explores}
 					data={{ "data-coordinator-explore": "" }}
@@ -120,6 +136,7 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 				/>
 				<PrivateChoice checked={hidden} onChange={setHidden} />
 			</RowList>
+			<ErrorLine text={whyNone(offered) ?? (gone === undefined ? notice : undefined)} />
 		</div>
 	);
 }

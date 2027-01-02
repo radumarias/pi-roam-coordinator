@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
-import { callAnswer, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { callAnswer, ids, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace } from "../contract.ts";
 import { ghAnswers, ghAsked } from "./gh.ts";
 import { commit, git, run, testRepo } from "./repo.ts";
@@ -124,6 +124,12 @@ describe("a coordinator made with a project from GitHub", () => {
 		});
 		assert.equal(await folderIt(world, tea.session), join(into, "tea"));
 		assert.equal(await git(join(into, "tea"), "branch", "--show-current"), "main");
+	});
+
+	it("isn't cloned for a coordinator with a model that isn't offered", async () => {
+		const model = { ...(await modelAnswering(world, ["Hi."])), model: ids.model("gone") };
+		await assert.rejects(make({ ...cloneOf("ann/tea"), model }), /not offered/);
+		await assert.rejects(readdir(dev), /ENOENT/);
 	});
 
 	it("goes on in the clone that is there, with what is in it", async () => {

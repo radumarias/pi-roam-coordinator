@@ -31,6 +31,7 @@ import {
 	type Browser,
 	callAnswer,
 	DESKTOP,
+	ids,
 	owner as machineOwner,
 	type OpenedPage,
 	openPage,
@@ -58,6 +59,7 @@ import {
 	limitTo,
 	makePlace,
 	modelAnswering,
+	modelOf,
 	moving,
 	newSession,
 	notesOf,
@@ -305,6 +307,45 @@ describe("the app", () => {
 		await b.wait(shown("[data-coordinator-request]"));
 		await b.settled("[data-coordinator-request]");
 		await shot(b, "25-desktop-dark");
+	});
+
+	it("makes a coordinator with the model its form shows, or another one picked there", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		// Offered, but none is set for new sessions: this is where a coordinator had none.
+		const first = await modelAnswering(world, ["Hi."]);
+		const b = page.browser;
+		const picker = "[data-coordinator-make] [data-providers-model-trigger]";
+		const makeOne = async (pick?: ModelChoice) => {
+			await page.open("/");
+			await b.click(TILE);
+			await b.click("[data-coordinator-make-new]");
+			await b.wait(shown(`${picker}:not([disabled])`));
+			if (pick !== undefined) {
+				await b.click(picker);
+				await b.click(`[data-providers-group="${pick.provider}"] [data-providers-model="${pick.model}"]`);
+			}
+			await b.settled("[data-coordinator-make]");
+			await shot(b, pick === undefined ? "80-make-model" : "81-make-model-picked");
+			await b.click("[data-things-make-go]");
+			await b.wait(shown("[data-coordinator-screen] [data-composer]"));
+			const place = (await b.evaluate<string>("location.pathname")).split("/").at(-1)!;
+			const tea = await teaAt(world, ids.workspace(place));
+			const { model } = await world.t.host.root((ctx) => nearestDefaults(tea.place, ctx), context);
+			return [(await modelOf(world, tea.session))?.provider, model?.provider];
+		};
+		// Nobody chose it: threads take the coordinator's, also once that is another.
+		assert.deepEqual(await makeOne(), [first.provider, undefined]);
+		// Set for new sessions: the form begins with it, and a pick goes before it.
+		const second = await modelAnswering(world, ["Hi."]);
+		await startOn(world, second);
+		assert.deepEqual(await makeOne(), [second.provider, second.provider]);
+		assert.deepEqual(await makeOne(first), [first.provider, first.provider]);
+		// What is set is gone: it is for the person to choose another.
+		await startOn(world, { ...second, model: ids.model("gone") });
+		await page.open(`/?app=${CoordinatorApp}`);
+		await b.click("[data-coordinator-make-new]");
+		await b.wait(`document.body.textContent.includes("gone isn't offered here any more. Choose another model.")`);
+		assert.equal(await b.evaluate(`document.querySelector("[data-things-make-go]").disabled`), true);
 	});
 
 	it("keeps instructions and notes in the settings", BROWSER, async () => {

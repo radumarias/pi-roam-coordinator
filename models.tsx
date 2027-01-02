@@ -14,13 +14,17 @@ import {
 	useThing,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
-import { ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
+import { ModelPicker, type SessionModelsHold, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { startTransition, useOptimistic } from "react";
 import { messages } from "./messages.ts";
 import { Part } from "./part.tsx";
 
 const DEFAULTS = { kind: SessionDefaultsKind, from: "here" } as const;
+
+/** Why `models` can't be shown, where they can't. */
+export const whyNone = (models: SessionModelsHold): string | undefined =>
+	models.kind === "failed" ? models.error : models.kind === "unavailable" ? models.why : undefined;
 
 /** The two models, each changed at the pick by who may. */
 export function ModelsPart({
@@ -109,7 +113,6 @@ function Picker({
 				show(model);
 				await action.overlap((ctx) => change(model, ctx));
 			}));
-	const missing = models.kind === "failed" ? models.error : models.kind === "unavailable" ? models.why : undefined;
 	return (
 		<div data-coordinator-model={agents}>
 			<RowList>
@@ -121,7 +124,7 @@ function Picker({
 					variant="rows"
 				/>
 			</RowList>
-			<ErrorLine text={missing ?? action.error} />
+			<ErrorLine text={whyNone(models) ?? action.error} />
 		</div>
 	);
 }

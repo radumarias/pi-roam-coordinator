@@ -1,9 +1,11 @@
-// What a thread begins with where its workspace has nothing set for new sessions: the coordinator's own. Without a model
-// Roam ends each run of it at once. Without a folder each session gets an empty one of its own, so what a thread made
-// was not where people, the coordinator or the next thread look for it.
+// What a coordinator begins with where no model is set for new sessions: the first one offered. And what a thread begins
+// with where its workspace has nothing set for them: the coordinator's own. Without a model Roam ends each run of it at
+// once. Without a folder each session gets an empty one of its own, so what a thread made was not where people, the
+// coordinator or the next thread look for it.
 
 import {
 	appendedPath,
+	type Context,
 	type Ctx,
 	epochNow,
 	idOf,
@@ -14,15 +16,17 @@ import {
 	sleep,
 	ThingsList,
 	until,
+	type WorkspaceId,
+	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import type { Location, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { Gives, NEW_AGENTS } from "@earendil-works/pi-roam/v1/server";
 import { machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { listOffers } from "@earendil-works/pi-roam/v1/server/providers";
-import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
+import { modelOfferedCheck, nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { type Own, placed } from "./standing.ts";
 import { WorkStore } from "./work-store.ts";
@@ -33,7 +37,57 @@ const KNOWN_MS = 2_000;
 /** How long the workspace's providers may take to say which models they have. */
 const OFFERED_MS = 10_000;
 
+/** How long they may take where nobody waits for the answer. */
+const BRIEF_MS = 1_000;
+
 type Root = Ctx<PiRoamPrincipal>;
+
+/** The first model the nearest provider with any offers (they come nearest last), as Roam's own forms begin with it. */
+export function firstOffered(rows: readonly ProviderRows[]): ModelChoice | null {
+	const row = rows.findLast(({ models }) => models.length > 0);
+	const first = row?.models[0];
+	return row === undefined || first === undefined
+		? null
+		: { provider: row.provider, model: first.model, thinking: "medium" };
+}
+
+/** What `asked` of the models answers, else `late`: that waits for every provider to say which it has. */
+export async function inTime<T>(asked: Promise<T>, root: Context, late: () => T, ms = OFFERED_MS): Promise<T> {
+	const over = new AbortController();
+	try {
+		return await Promise.race([asked, sleep(ms, withAbortSignal(over.signal, root)).then(late)]);
+	} finally {
+		over.abort();
+	}
+}
+
+/** Refuses what needs to know the models: no answer yet is neither a yes nor a no. */
+function notKnown(): never {
+	throw invalid("args", "coordinator: which models there are isn't known yet: try again in a minute");
+}
+
+/** The first model new sessions in `place` are offered; `null` with none, or while that isn't known after `ms`. */
+async function modelOffered(place: WorkspaceId, root: Root, ms: number): Promise<ModelChoice | null> {
+	const models = await root.get(SessionModels, { workspace: place, agents: "new" });
+	const listed = until(models.complete, (isComplete) => isComplete, root).then(() =>
+		withTicks(models, "worker")?.list({}, root),
+	);
+	return firstOffered((await inTime(listed, root, () => undefined, ms)) ?? []);
+}
+
+/** What the coordinator's own session in `place` begins with: what is set for new ones, else the first offered. */
+export const ownModel = async (place: WorkspaceId, root: Root, ms = OFFERED_MS): Promise<ModelChoice | null> =>
+	(await nearestDefaults(place, root)).model ?? (await modelOffered(place, root, ms));
+
+/**
+ * Refuses a `model` new sessions in `place` aren't offered, as Roam does. While that isn't known, one that `isAsked` for
+ * is refused, too; any other passes soon, since nobody asked for it to be waited for.
+ */
+export async function checkOffered(place: WorkspaceId, model: ModelChoice, root: Root, isAsked = false): Promise<void> {
+	const asked = modelOfferedCheck(place, model);
+	if (asked.kind !== "check") return;
+	await (isAsked ? inTime(asked.check(root), root, notKnown) : inTime(asked.check(root), root, () => {}, BRIEF_MS));
+}
 
 /** Session `session`'s agent, and the model and the place its main conversation works with, `null` for none. */
 async function agentOf(session: SessionId, root: Root) {
@@ -66,11 +120,8 @@ export async function modelFor(own: Own, root: Root): Promise<ModelChoice | null
 	if (set !== null || model === null) return model;
 	const offered = async () =>
 		listOffers(await root.get(SessionModels, { workspace: own.place, agents: "new" }), model, root);
-	// It waits for every provider's list, and whatever else is started or told for this.
-	const is = await Promise.race([offered(), sleep(OFFERED_MS, root)]);
-	if (typeof is !== "boolean")
-		throw invalid("args", "coordinator: which models threads may use isn't known yet: try again in a minute");
-	return is ? model : null;
+	// Whatever else is started or told waits for this.
+	return (await inTime(offered(), root, notKnown)) ? model : null;
 }
 
 /**
@@ -143,4 +194,18 @@ export async function giveModel(own: Own, thread: SessionId, root: Root): Promis
 		return rows.find(({ conversation }) => conversation === held.agent.main.value)?.model?.model === model.model;
 	};
 	for (const end = epochNow() + KNOWN_MS; !(await isKnown()) && epochNow() < end; ) await sleep(KNOWN_MS / 40, root);
+}
+
+/**
+ * Gives the coordinator's own `session` in `place` a model where it has none: none was offered, or known, as it was made.
+ * It is looked for again and again, so nothing here waits long.
+ */
+export async function giveOwnModel(place: WorkspaceId, session: SessionId, root: Root): Promise<void> {
+	if ((await agentOf(session, root))?.model !== null) return;
+	const model = await ownModel(place, root, BRIEF_MS);
+	const held = await agentOf(session, root);
+	// A person may have chosen one meanwhile: that stays.
+	if (model === null || held?.model !== null) return;
+	const set = async () => void (await withTicks(held.agent, "configure")?.setModel({ model }, root));
+	await inTime(set(), root, () => {}, BRIEF_MS);
 }

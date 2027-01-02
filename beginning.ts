@@ -37,6 +37,9 @@ const KNOWN_MS = 2_000;
 /** How long the workspace's providers may take to say which models they have. */
 const OFFERED_MS = 10_000;
 
+/** How long they may take where nobody waits for the answer. */
+const BRIEF_MS = 1_000;
+
 type Root = Ctx<PiRoamPrincipal>;
 
 /** The first model the nearest provider with any offers (they come nearest last), as Roam's own forms begin with it. */
@@ -59,35 +62,31 @@ export async function inTime<T>(asked: Promise<T>, root: Context, late: () => T,
 }
 
 /** Refuses what needs to know the models: no answer yet is neither a yes nor a no. */
-export function notKnown(): never {
+function notKnown(): never {
 	throw invalid("args", "coordinator: which models there are isn't known yet: try again in a minute");
 }
 
-/** The first model new sessions in `place` are offered; `null` with none, or while that isn't known. */
-async function modelOffered(place: WorkspaceId, root: Root): Promise<ModelChoice | null> {
+/** The first model new sessions in `place` are offered; `null` with none, or while that isn't known after `ms`. */
+async function modelOffered(place: WorkspaceId, root: Root, ms: number): Promise<ModelChoice | null> {
 	const models = await root.get(SessionModels, { workspace: place, agents: "new" });
 	const listed = until(models.complete, (isComplete) => isComplete, root).then(() =>
 		withTicks(models, "worker")?.list({}, root),
 	);
-	return firstOffered((await inTime(listed, root, () => undefined)) ?? []);
+	return firstOffered((await inTime(listed, root, () => undefined, ms)) ?? []);
 }
 
 /** What the coordinator's own session in `place` begins with: what is set for new ones, else the first offered. */
-export const ownModel = async (place: WorkspaceId, root: Root): Promise<ModelChoice | null> =>
-	(await nearestDefaults(place, root)).model ?? (await modelOffered(place, root));
+export const ownModel = async (place: WorkspaceId, root: Root, ms = OFFERED_MS): Promise<ModelChoice | null> =>
+	(await nearestDefaults(place, root)).model ?? (await modelOffered(place, root, ms));
 
 /**
- * Refuses a `model` new sessions in `place` aren't offered, as Roam does. While that isn't known: what `late` says,
- * nothing where it goes on all the same.
+ * Refuses a `model` new sessions in `place` aren't offered, as Roam does. While that isn't known, one that `isAsked` for
+ * is refused, too; any other passes soon, since nobody asked for it to be waited for.
  */
-export async function checkOffered(
-	place: WorkspaceId,
-	model: ModelChoice,
-	root: Root,
-	late: () => void = () => {},
-): Promise<void> {
+export async function checkOffered(place: WorkspaceId, model: ModelChoice, root: Root, isAsked = false): Promise<void> {
 	const asked = modelOfferedCheck(place, model);
-	if (asked.kind === "check") await inTime(asked.check(root), root, late);
+	if (asked.kind !== "check") return;
+	await (isAsked ? inTime(asked.check(root), root, notKnown) : inTime(asked.check(root), root, () => {}, BRIEF_MS));
 }
 
 /** Session `session`'s agent, and the model and the place its main conversation works with, `null` for none. */
@@ -176,26 +175,15 @@ export async function peoplesOwn(location: Location, root: Root): Promise<Locati
 }
 
 /** Gives a thread that began without a model the one a new thread would have by now. */
-export const giveModel = (own: Own, thread: SessionId, root: Root): Promise<void> =>
-	give(thread, () => modelFor(own, root), root);
-
-/** Gives the coordinator's own `session` in `place` one where it has none: none was offered, or known, as it was made. */
-export const giveOwnModel = (place: WorkspaceId, session: SessionId, root: Root): Promise<void> =>
-	give(session, () => ownModel(place, root), root);
-
-/** Gives `session` the model `find` finds where it has none. */
-async function give(session: SessionId, find: () => Promise<ModelChoice | null>, root: Root): Promise<void> {
-	const held = await agentOf(session, root);
+export async function giveModel(own: Own, thread: SessionId, root: Root): Promise<void> {
+	const held = await agentOf(thread, root);
 	if (held === undefined || held.model !== null) return;
-	const model = await find();
-	// A person may have chosen one meanwhile: that stays.
-	if (model === null || (await agentOf(session, root))?.model !== null) return;
+	const model = await modelFor(own, root);
+	if (model === null) return;
 	try {
-		// It waits for every provider, too, and whoever is here has more to see to.
-		const set = async () => void (await withTicks(held.agent, "configure")?.setModel({ model }, root));
-		await inTime(set(), root, () => {});
+		await withTicks(held.agent, "configure")?.setModel({ model }, root);
 	} catch (error) {
-		// Not for this session: a thread hears what it is told all the same, and a person can choose one there.
+		// Not for this thread: it hears what it is told all the same, and a person can choose one there.
 		if (isChordError(error, "forbidden")) return;
 		throw error;
 	}
@@ -206,4 +194,18 @@ async function give(session: SessionId, find: () => Promise<ModelChoice | null>,
 		return rows.find(({ conversation }) => conversation === held.agent.main.value)?.model?.model === model.model;
 	};
 	for (const end = epochNow() + KNOWN_MS; !(await isKnown()) && epochNow() < end; ) await sleep(KNOWN_MS / 40, root);
+}
+
+/**
+ * Gives the coordinator's own `session` in `place` a model where it has none: none was offered, or known, as it was made.
+ * It is looked for again and again, so nothing here waits long.
+ */
+export async function giveOwnModel(place: WorkspaceId, session: SessionId, root: Root): Promise<void> {
+	if ((await agentOf(session, root))?.model !== null) return;
+	const model = await ownModel(place, root, BRIEF_MS);
+	const held = await agentOf(session, root);
+	// A person may have chosen one meanwhile: that stays.
+	if (model === null || held?.model !== null) return;
+	const set = async () => void (await withTicks(held.agent, "configure")?.setModel({ model }, root));
+	await inTime(set(), root, () => {}, BRIEF_MS);
 }

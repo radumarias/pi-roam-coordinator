@@ -4,7 +4,10 @@
 import {
 	type Ctx,
 	epochNow,
+	isChordError,
 	type PiRoamPrincipal,
+	reportError,
+	type SessionId,
 	sessionOf,
 	Workspace,
 	type WorkspaceId,
@@ -32,7 +35,11 @@ export async function keepOwnSession(known: Known, ctx: Ctx<PiRoamPrincipal>): P
 	await turns.in(`own:${coordinator}`, async () => {
 		const row = await ownOf(known, ctx);
 		if (row.session !== "") {
-			if ((await placed(row.session, ctx)) !== undefined) return giveOwnModel(row.place, row.session, ctx);
+			const at = await placed(row.session, ctx);
+			if (at !== undefined) {
+				if (at.parent === row.place) await modelGiven(row, row.session, ctx);
+				return;
+			}
 			// Left out of the answer: removed for good.
 			if ((await (await ctx.get(Things, {})).archivedOf({ workspaces: [row.session] }, ctx)).length > 0) return;
 		}
@@ -44,6 +51,17 @@ export async function keepOwnSession(known: Known, ctx: Ctx<PiRoamPrincipal>): P
 		const facts = { row: row.place, touchedAt: epochNow(), summary: { session } };
 		await setRowFacts(await ctx.get(Things, {}), CoordinatedWorkspace, facts, ctx);
 	});
+}
+
+/** Gives the session of `own` a model where it has none; one that can't be given stops nothing else. */
+async function modelGiven({ place }: Own, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+	try {
+		await giveOwnModel(place, session, ctx);
+	} catch (error) {
+		if (ctx.abortSignal?.aborted === true) throw error;
+		// Not for this session: a person can choose one under its chat.
+		if (!isChordError(error, "forbidden")) reportError("coordinator: its model", error, ctx);
+	}
 }
 
 /** Says that something was said or done in the coordinated workspace `place`: lists show when. */

@@ -1003,7 +1003,7 @@ export const CoordinatedWorkspace = coordinatorPlugin.workspace("workspace", {
 		clone: opt(CloneInput),
 		/** Whether a thread looks through the project first and proposes a setup. */
 		explore: opt(bool()),
-		/** What its coordinator and its threads begin with; left out, the nearest defaults' (see `modelOffered` for none). */
+		/** What its coordinator and its threads begin with; left out, the nearest defaults' (see `ownModel` for none). */
 		model: opt(ModelChoice),
 		private: opt(bool()),
 	}),

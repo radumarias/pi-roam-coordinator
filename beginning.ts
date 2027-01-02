@@ -58,13 +58,13 @@ export async function inTime<T>(asked: Promise<T>, root: Context, late: () => T,
 	}
 }
 
-/** Refuses what needs to know the models: no answer yet isn't a no. */
-function notKnown(): never {
+/** Refuses what needs to know the models: no answer yet is neither a yes nor a no. */
+export function notKnown(): never {
 	throw invalid("args", "coordinator: which models there are isn't known yet: try again in a minute");
 }
 
 /** The first model new sessions in `place` are offered; `null` with none, or while that isn't known. */
-export async function modelOffered(place: WorkspaceId, root: Root): Promise<ModelChoice | null> {
+async function modelOffered(place: WorkspaceId, root: Root): Promise<ModelChoice | null> {
 	const models = await root.get(SessionModels, { workspace: place, agents: "new" });
 	const listed = until(models.complete, (isComplete) => isComplete, root).then(() =>
 		withTicks(models, "worker")?.list({}, root),
@@ -72,10 +72,22 @@ export async function modelOffered(place: WorkspaceId, root: Root): Promise<Mode
 	return firstOffered((await inTime(listed, root, () => undefined)) ?? []);
 }
 
-/** Refuses a `model` new sessions in `place` aren't offered, as Roam does, but in time. */
-export async function checkOffered(place: WorkspaceId, model: ModelChoice, root: Root): Promise<void> {
+/** What the coordinator's own session in `place` begins with: what is set for new ones, else the first offered. */
+export const ownModel = async (place: WorkspaceId, root: Root): Promise<ModelChoice | null> =>
+	(await nearestDefaults(place, root)).model ?? (await modelOffered(place, root));
+
+/**
+ * Refuses a `model` new sessions in `place` aren't offered, as Roam does. While that isn't known: what `late` says,
+ * nothing where it goes on all the same.
+ */
+export async function checkOffered(
+	place: WorkspaceId,
+	model: ModelChoice,
+	root: Root,
+	late: () => void = () => {},
+): Promise<void> {
 	const asked = modelOfferedCheck(place, model);
-	if (asked.kind === "check") await inTime(asked.check(root), root, notKnown);
+	if (asked.kind === "check") await inTime(asked.check(root), root, late);
 }
 
 /** Session `session`'s agent, and the model and the place its main conversation works with, `null` for none. */
@@ -164,15 +176,26 @@ export async function peoplesOwn(location: Location, root: Root): Promise<Locati
 }
 
 /** Gives a thread that began without a model the one a new thread would have by now. */
-export async function giveModel(own: Own, thread: SessionId, root: Root): Promise<void> {
-	const held = await agentOf(thread, root);
+export const giveModel = (own: Own, thread: SessionId, root: Root): Promise<void> =>
+	give(thread, () => modelFor(own, root), root);
+
+/** Gives the coordinator's own `session` in `place` one where it has none: none was offered, or known, as it was made. */
+export const giveOwnModel = (place: WorkspaceId, session: SessionId, root: Root): Promise<void> =>
+	give(session, () => ownModel(place, root), root);
+
+/** Gives `session` the model `find` finds where it has none. */
+async function give(session: SessionId, find: () => Promise<ModelChoice | null>, root: Root): Promise<void> {
+	const held = await agentOf(session, root);
 	if (held === undefined || held.model !== null) return;
-	const model = await modelFor(own, root);
-	if (model === null) return;
+	const model = await find();
+	// A person may have chosen one meanwhile: that stays.
+	if (model === null || (await agentOf(session, root))?.model !== null) return;
 	try {
-		await withTicks(held.agent, "configure")?.setModel({ model }, root);
+		// It waits for every provider, too, and whoever is here has more to see to.
+		const set = async () => void (await withTicks(held.agent, "configure")?.setModel({ model }, root));
+		await inTime(set(), root, () => {});
 	} catch (error) {
-		// Not for this thread: it hears what it is told all the same, and a person can choose one there.
+		// Not for this session: a thread hears what it is told all the same, and a person can choose one there.
 		if (isChordError(error, "forbidden")) return;
 		throw error;
 	}

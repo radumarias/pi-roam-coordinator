@@ -43,7 +43,7 @@ import {
 } from "@earendil-works/pi-roam/v1/sessions";
 import { askToExplore, explore, propose, settle } from "./advice.ts";
 import { AdviceStore, serveAdviceStore } from "./advice-store.ts";
-import { checkOffered } from "./beginning.ts";
+import { checkOffered, notKnown } from "./beginning.ts";
 import { Bell } from "./bell.ts";
 import { cloned, cloneTarget, serveCloner, thisMachine } from "./cloning.ts";
 import {
@@ -188,8 +188,8 @@ export default defineFacet((host, self) => {
 			// None stays none: its coordinator's session takes the first one offered, and its threads that one's.
 			const model = input.model ?? above.model;
 			if (model !== null) {
-				// Now, before a project is cloned for nothing, and at the commit.
-				await checkOffered(parent, model, ctx);
+				// Now, before a project is cloned for nothing, and at the commit. One nobody chose waits for no provider.
+				await checkOffered(parent, model, ctx, input.model && notKnown);
 				requires.push({ kind: "check", check: (ctx) => checkOffered(parent, model, ctx) });
 			}
 			const chosen = clone === undefined ? input.location : await cloneTarget(clone, ctx);

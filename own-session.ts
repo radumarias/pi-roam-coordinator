@@ -10,9 +10,9 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
-import { nearestDefaults, type SessionRemovedStep } from "@earendil-works/pi-roam/v1/server/sessions";
+import type { SessionRemovedStep } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { modelOffered } from "./beginning.ts";
+import { giveOwnModel, ownModel } from "./beginning.ts";
 import { CoordinatedWorkspace } from "./contract.ts";
 import { MAKER } from "./maker.ts";
 import { type Known, type Own, ownOf, placed } from "./standing.ts";
@@ -24,14 +24,15 @@ const SESSION_NAME = "Coordinator";
 
 /**
  * Sees to it that a Coordinator has its session: makes it where there is none yet and where it was deleted for good, also
- * while the plugin was off. One that is archived or was moved elsewhere is only away: its reports wait for it.
+ * while the plugin was off. One without a model gets one. One that is archived or was moved elsewhere is only away: its
+ * reports wait for it.
  */
 export async function keepOwnSession(known: Known, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
 	const { store, coordinator, turns } = known;
 	await turns.in(`own:${coordinator}`, async () => {
 		const row = await ownOf(known, ctx);
 		if (row.session !== "") {
-			if ((await placed(row.session, ctx)) !== undefined) return;
+			if ((await placed(row.session, ctx)) !== undefined) return giveOwnModel(row.place, row.session, ctx);
 			// Left out of the answer: removed for good.
 			if ((await (await ctx.get(Things, {})).archivedOf({ workspaces: [row.session] }, ctx)).length > 0) return;
 		}
@@ -66,7 +67,7 @@ export function ownSessionRemoved(turns: Turns): SessionRemovedStep {
 async function made(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
 	const things = await ctx.get(Things, {});
 	// Nobody chooses one as they make it: with none set, it couldn't answer.
-	const model = (await nearestDefaults(workspace, ctx)).model ?? (await modelOffered(workspace, ctx));
+	const model = await ownModel(workspace, ctx);
 	const args = { workspace, name: SESSION_NAME, input: { shared: true, model }, by: MAKER };
 	return sessionOf((await makeWorkspace(things, SessionWorkspace, args, ctx)).workspace);
 }

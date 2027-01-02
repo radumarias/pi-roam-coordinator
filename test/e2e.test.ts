@@ -30,6 +30,7 @@ import { ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, ids, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { workPlace } from "../beginning.ts";
 import { CoordinatedWorkspace, type CoordinatorId, CoordinatorKind, CoordinatorToolsKind } from "../contract.ts";
+import { keepOwnSession } from "../own-session.ts";
 import { type Own, ownOf } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { toolName } from "../tool-names.ts";
@@ -184,6 +185,24 @@ describe("a coordinated workspace", () => {
 		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
 		for (const session of [tea.session, names.get("Green tea")!])
 			assert.deepEqual(await modelOf(world, session), model);
+	});
+
+	it("gets a model at the next look where none was offered as it was made, and keeps the one it has", async () => {
+		const tea = await teaAt(world, await makePlace(world, world.pi, CoordinatedWorkspace.name, "Tea"));
+		const looked = () =>
+			world.t.host.root(
+				async (ctx) =>
+					keepOwnSession({ store: await ctx.get(CoordinatorStore, {}), ...tea, turns: new Turns() }, ctx),
+				context,
+			);
+		await looked();
+		assert.equal(await modelOf(world, tea.session), null);
+		const first = await modelAnswering(world, ["Hi."]);
+		await looked();
+		assert.deepEqual(await modelOf(world, tea.session), { ...first, thinking: "medium" });
+		await startOn(world, await modelAnswering(world, ["Hi."]));
+		await looked();
+		assert.equal((await modelOf(world, tea.session))?.provider, first.provider);
 	});
 
 	it("isn't made with a model that isn't offered there", async () => {

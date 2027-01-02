@@ -17,12 +17,13 @@ import {
 	ThingsList,
 	until,
 	type WorkspaceId,
+	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import type { Location, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import { Gives, NEW_AGENTS, type Requirement } from "@earendil-works/pi-roam/v1/server";
+import { Gives, NEW_AGENTS } from "@earendil-works/pi-roam/v1/server";
 import { machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { listOffers } from "@earendil-works/pi-roam/v1/server/providers";
 import { modelOfferedCheck, nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
@@ -49,10 +50,15 @@ export function firstOffered(rows: readonly ProviderRows[]): ModelChoice | null 
 
 /** What `asked` of the models says; refused where a provider hasn't said in time which it has, which is no answer yet. */
 export async function inTime<T>(asked: Promise<T>, root: Context, ms = OFFERED_MS): Promise<T> {
-	const late = sleep(ms, root).then((): never => {
+	const over = new AbortController();
+	const late = sleep(ms, withAbortSignal(over.signal, root)).then((): never => {
 		throw invalid("args", "coordinator: which models there are isn't known yet: try again in a minute");
 	});
-	return Promise.race([asked, late]);
+	try {
+		return await Promise.race([asked, late]);
+	} finally {
+		over.abort();
+	}
 }
 
 /** The first model new sessions in `place` are offered; `null` with none. */
@@ -64,10 +70,10 @@ export async function modelOffered(place: WorkspaceId, root: Root): Promise<Mode
 	return firstOffered((await inTime(listed, root)) ?? []);
 }
 
-/** That new sessions in `place` are offered `model`, as Roam checks it, but in time. */
-export function isOffered(place: WorkspaceId, model: ModelChoice): Requirement {
+/** Refuses a `model` new sessions in `place` aren't offered, as Roam does, but in time. */
+export async function checkOffered(place: WorkspaceId, model: ModelChoice, root: Root): Promise<void> {
 	const asked = modelOfferedCheck(place, model);
-	return asked.kind === "check" ? { ...asked, check: (ctx) => inTime(asked.check(ctx), ctx) } : asked;
+	if (asked.kind === "check") await inTime(asked.check(root), root);
 }
 
 /** Session `session`'s agent, and the model and the place its main conversation works with, `null` for none. */

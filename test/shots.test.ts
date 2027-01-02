@@ -59,6 +59,7 @@ import {
 	limitTo,
 	makePlace,
 	modelAnswering,
+	modelOf,
 	moving,
 	newSession,
 	notesOf,
@@ -315,7 +316,7 @@ describe("the app", () => {
 			const place = (await b.evaluate<string>("location.pathname")).split("/").at(-1)!;
 			const tea = await teaAt(world, ids.workspace(place));
 			const { model } = await world.t.host.root((ctx) => nearestDefaults(tea.place, ctx), context);
-			const own = await steering(world, world.owner, tea.session, async ({ agent }) => agent.model.value);
+			const own = await modelOf(world, tea.session);
 			assert.deepEqual(own, model);
 			return model?.provider;
 		};
@@ -325,6 +326,12 @@ describe("the app", () => {
 		await startOn(world, second);
 		assert.equal(await makeOne(), second.provider);
 		assert.equal(await makeOne(first), first.provider);
+		// What is set is gone: it is for the person to choose another.
+		await startOn(world, { ...second, model: ids.model("gone") });
+		await page.open(`/?app=${CoordinatorApp}`);
+		await b.click("[data-coordinator-make-new]");
+		await b.wait(`document.body.textContent.includes("gone isn't offered here any more. Choose another model.")`);
+		assert.equal(await b.evaluate(`document.querySelector("[data-things-make-go]").disabled`), true);
 	});
 
 	it("keeps instructions and notes in the settings", BROWSER, async () => {

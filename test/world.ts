@@ -359,6 +359,10 @@ export function steering<T>(
 	return as(world, who, async (ctx) => fn(await mainOf(session, ctx), ctx));
 }
 
+/** The model session `session` began with. */
+export const modelOf = (world: World, session: SessionId): Promise<ModelChoice | null> =>
+	steering(world, world.owner, session, async ({ agent }) => agent.model.value);
+
 /** Has session `session` work in `folder` on the server's own machine from now on, as its owner's doing. */
 export async function moveTo(world: World, session: SessionId, folder: string): Promise<void> {
 	const machine = await thisMachine(world);

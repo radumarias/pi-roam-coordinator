@@ -44,6 +44,7 @@ import {
 	listedFor,
 	makePlace,
 	modelAnswering,
+	modelOf,
 	moving,
 	newSession,
 	notesOf,
@@ -170,7 +171,7 @@ describe("a coordinated workspace", () => {
 		const thread = (await sessionsIn(world, world.owner, place, (names) => names.length === 2, "it")).get(
 			"Green tea",
 		)!;
-		assert.deepEqual(await steering(world, world.owner, thread, async ({ agent }) => agent.model.value), model);
+		assert.deepEqual(await modelOf(world, thread), model);
 	});
 
 	it("begins with the model it is made with, and so do its threads, whatever is set above", async () => {
@@ -182,7 +183,7 @@ describe("a coordinated workspace", () => {
 		await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
 		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
 		for (const session of [tea.session, names.get("Green tea")!])
-			assert.deepEqual(await steering(world, world.owner, session, async ({ agent }) => agent.model.value), model);
+			assert.deepEqual(await modelOf(world, session), model);
 	});
 
 	it("isn't made with a model that isn't offered there", async () => {
@@ -241,10 +242,7 @@ describe("a coordinated workspace", () => {
 		await say(world, tea.session, "Write a note on green tea");
 		// It is there, for a person to choose one.
 		const names = await sessionsIn(world, world.owner, tea.place, (all) => all.length === 2, "it");
-		assert.equal(
-			await steering(world, world.owner, names.get("Green tea")!, async ({ agent }) => agent.model.value),
-			null,
-		);
+		assert.equal(await modelOf(world, names.get("Green tea")!), null);
 	});
 
 	/** Asks as the server where threads of `tea` work. */
@@ -355,7 +353,7 @@ describe("a coordinated workspace", () => {
 		);
 		await say(world, tea.session, "Have it go on");
 		await saidIn(world, thread, (text) => text.includes("assistant: "), "its answer");
-		assert.deepEqual(await steering(world, world.owner, thread, async ({ agent }) => agent.model.value), model);
+		assert.deepEqual(await modelOf(world, thread), model);
 	});
 
 	it("keeps what people write in a thread there, and hears of a question answered", async () => {
@@ -627,7 +625,7 @@ describe("a coordinated workspace", () => {
 		const [tea, black] = await Promise.all(
 			places.map(async (place) => {
 				const made = await teaAt(world, ids.workspace(place));
-				return steering(world, world.owner, made.session, async ({ agent }) => agent.model.value);
+				return modelOf(world, made.session);
 			}),
 		);
 		assert.deepEqual(black, asked);

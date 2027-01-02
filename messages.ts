@@ -71,6 +71,7 @@ export const messages = coordinatorPlugin.messages({
 			`Make clones it, in a folder named ${name}. A large one takes minutes: leave this page open.`,
 		cloneInto: "Clone into",
 		cloneFolder: (folder: string) => folder,
+		modelGone: (model: string) => `${model} isn't offered here any more. Choose another model.`,
 		cloneAddress: "Write the GitHub project like owner/repository, or paste its address.",
 		cloneTaken: (folder: string) => `There is something else in ${folder}. Choose another folder to clone into.`,
 		cloneSignIn: (project: string) =>
@@ -438,6 +439,7 @@ export const messages = coordinatorPlugin.messages({
 			`Beim Anlegen wird es geklont, in einen Ordner namens ${name}. Ein großes dauert Minuten: Lass diese Seite offen.`,
 		cloneInto: "Klonen nach",
 		cloneFolder: (folder: string) => folder,
+		modelGone: (model: string) => `${model} wird hier nicht mehr angeboten. Wähl ein anderes Modell.`,
 		cloneAddress: "Schreib das GitHub-Projekt wie owner/repository oder füg seine Adresse ein.",
 		cloneTaken: (folder: string) => `In ${folder} ist schon etwas anderes. Wähl einen anderen Ordner.`,
 		cloneSignIn: (project: string) =>

@@ -43,7 +43,7 @@ import {
 } from "@earendil-works/pi-roam/v1/sessions";
 import { askToExplore, explore, propose, settle } from "./advice.ts";
 import { AdviceStore, serveAdviceStore } from "./advice-store.ts";
-import { isOffered, modelOffered } from "./beginning.ts";
+import { checkOffered, modelOffered } from "./beginning.ts";
 import { Bell } from "./bell.ts";
 import { cloned, cloneTarget, serveCloner, thisMachine } from "./cloning.ts";
 import {
@@ -185,6 +185,13 @@ export default defineFacet((host, self) => {
 			const { clone } = input;
 			if (clone !== undefined && input.location !== undefined)
 				throw invalid("args", "coordinator: name a project to clone or a location, not both");
+			// Never none where there is one: nobody chooses it for the coordinator's session, which is made by itself.
+			const model = input.model ?? above.model ?? (await modelOffered(parent, ctx));
+			if (model !== null) {
+				// Now, before a project is cloned for nothing, and at the commit.
+				await checkOffered(parent, model, ctx);
+				requires.push({ kind: "check", check: (ctx) => checkOffered(parent, model, ctx) });
+			}
 			const chosen = clone === undefined ? input.location : await cloneTarget(clone, ctx);
 			if (chosen !== undefined) {
 				const machine: MachineId = chosen.kind === "folder" ? chosen.location.machine : chosen.machine;
@@ -203,9 +210,6 @@ export default defineFacet((host, self) => {
 			}
 			if (location === null && (await thisMachine(ctx)) === undefined)
 				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });
-			// Never none where there is one: nobody chooses it for the coordinator's session, which is made by itself.
-			const model = input.model ?? above.model ?? (await modelOffered(parent, ctx));
-			if (model !== null) requires.push(isOffered(parent, model));
 			// Shared: everyone in the workspace sees its sessions; one person's own can still be made Private.
 			const defaults: SessionDefaults = { model, location, shared: true, opensWith: above.opensWith };
 			return {

@@ -51,12 +51,15 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 	const set = nearest.kind === "ready" ? nearest.defaults : undefined;
 	const model = picked ?? (set === undefined ? null : (set.model ?? firstOffered(models)));
 	const notice = useModelNotice(models, model);
+	// The server would refuse it.
+	const gone = model === null || notice === undefined ? undefined : model.model;
 	const clones = project.trim() !== "";
 	// A project from GitHub is new here; what a folder holds isn't known.
 	const explores = asked ?? clones;
 	const name = wantedIn(project)?.repository.name;
 	useMakeState(onState, () => {
 		if (clones && name === undefined) return { kind: "missing", line: t("cloneAddress") };
+		if (gone !== undefined) return { kind: "missing", line: t("modelGone", gone) };
 		const clone = { repository: project.trim(), ...(into === null ? {} : { into }) };
 		const where = clones ? { clone } : location === undefined ? {} : { location };
 		return {
@@ -70,8 +73,8 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 				...(hidden ? { private: true } : {}),
 			},
 		};
-	}, [goal, project, clones, name, into, location, explores, picked, hidden, t]);
-	const inherited = nearest.kind === "ready" ? (nearest.defaults?.location ?? null) : null;
+	}, [goal, project, clones, name, into, location, explores, picked, gone, hidden, t]);
+	const inherited = set?.location ?? null;
 	const nothingSet = nearest.kind === "ready" && location === undefined && inherited === null;
 	// While it is made, also while its project is cloned, nothing changes what was handed over.
 	return (
@@ -133,7 +136,7 @@ export function CoordinatorMake({ workspace, onState, blocked }: MakeProps<Coord
 				/>
 				<PrivateChoice checked={hidden} onChange={setHidden} />
 			</RowList>
-			<ErrorLine text={whyNone(offered) ?? notice} />
+			<ErrorLine text={whyNone(offered) ?? (gone === undefined ? notice : undefined)} />
 		</div>
 	);
 }

@@ -168,6 +168,18 @@ async function busy(world: World): Promise<Tea & { readonly black: SessionId; re
 	};
 }
 
+/** Goes back from the opened `thread` by the bar above it, named by the list, whose row has the focus then. */
+async function backToThreads(b: Browser, thread: SessionId): Promise<void> {
+	const back = `[data-coordinator-thread="${thread}"] [data-coordinator-back]`;
+	await b.wait(shown(back));
+	assert.equal(await b.text(back), "Threads");
+	await b.click(back);
+	await b.wait(shown("[data-coordinator-overview]"));
+	await b.wait(
+		`document.activeElement?.closest("[data-coordinator-thread-row]")?.dataset.coordinatorThreadRow === "${thread}"`,
+	);
+}
+
 describe("the app", () => {
 	it("answers a question in the overview, opens, steers and resolves a thread, and goes Back", BROWSER, async () => {
 		const world = await opened(DESKTOP);
@@ -249,6 +261,9 @@ describe("the app", () => {
 		await b.settled("[data-composer]");
 		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-title]") === null`), true);
 		await shot(b, "13-phone-thread");
+		await backToThreads(b, tea.green);
+		await b.click(`[data-coordinator-thread-row="${tea.green}"] a`);
+		await b.wait(shown(`[data-coordinator-thread="${tea.green}"] [data-composer]`));
 		await b.back();
 		await b.wait(shown("[data-coordinator-request]"));
 		await b.click(`[data-coordinator-tab="context"]`);
@@ -598,7 +613,7 @@ describe("the app", () => {
 		const thread = (await sessionsIn(world, world.owner, tea.place, (names) => names.length === 2, "it")).get(
 			"Green tea",
 		)!;
-		await b.click("[data-coordinator-close]");
+		await backToThreads(b, thread);
 		await moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: thread, archived: true }, ctx));
 		await b.wait(shown("[data-coordinator-kept]"));
 		assert.match(await b.text("[data-coordinator-kept]"), /Green tea[\s\S]*\.pi-coordinator/);

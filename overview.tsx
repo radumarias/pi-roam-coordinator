@@ -180,7 +180,7 @@ function Row({
 	const { t } = useMessages(messages);
 	const links = useLinks();
 	const link = useRef<HTMLAnchorElement>(null);
-	// Back from this thread by its Close: the focus returns to where it was opened.
+	// Back from this thread by its bar or its Close: the focus returns to where it was opened.
 	const [closed, setClosed] = usePageSlot(ClosedThread, workspace);
 	useEffect(() => {
 		if (closed !== thread.session) return;

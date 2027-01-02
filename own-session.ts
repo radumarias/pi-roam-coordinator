@@ -10,8 +10,9 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
-import type { SessionRemovedStep } from "@earendil-works/pi-roam/v1/server/sessions";
+import { nearestDefaults, type SessionRemovedStep } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { modelOffered } from "./beginning.ts";
 import { CoordinatedWorkspace } from "./contract.ts";
 import { MAKER } from "./maker.ts";
 import { type Known, type Own, ownOf, placed } from "./standing.ts";
@@ -64,7 +65,9 @@ export function ownSessionRemoved(turns: Turns): SessionRemovedStep {
 /** A new session for the coordinator at `workspace`: shared, so everyone in the workspace talks to it, and nobody's own. */
 async function made(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
 	const things = await ctx.get(Things, {});
-	const args = { workspace, name: SESSION_NAME, input: { shared: true }, by: MAKER };
+	// Nobody chooses one as they make it: with none set, it couldn't answer.
+	const model = (await nearestDefaults(workspace, ctx)).model ?? (await modelOffered(workspace, ctx));
+	const args = { workspace, name: SESSION_NAME, input: { shared: true, model }, by: MAKER };
 	return sessionOf((await makeWorkspace(things, SessionWorkspace, args, ctx)).workspace);
 }
 

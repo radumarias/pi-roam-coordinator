@@ -316,16 +316,15 @@ describe("the app", () => {
 			const place = (await b.evaluate<string>("location.pathname")).split("/").at(-1)!;
 			const tea = await teaAt(world, ids.workspace(place));
 			const { model } = await world.t.host.root((ctx) => nearestDefaults(tea.place, ctx), context);
-			const own = await modelOf(world, tea.session);
-			assert.deepEqual(own, model);
-			return model?.provider;
+			return [(await modelOf(world, tea.session))?.provider, model?.provider];
 		};
-		assert.equal(await makeOne(), first.provider);
+		// Nobody chose it: threads take the coordinator's, also once that is another.
+		assert.deepEqual(await makeOne(), [first.provider, undefined]);
 		// Set for new sessions: the form begins with it, and a pick goes before it.
 		const second = await modelAnswering(world, ["Hi."]);
 		await startOn(world, second);
-		assert.equal(await makeOne(), second.provider);
-		assert.equal(await makeOne(first), first.provider);
+		assert.deepEqual(await makeOne(), [second.provider, second.provider]);
+		assert.deepEqual(await makeOne(first), [first.provider, first.provider]);
 		// What is set is gone: it is for the person to choose another.
 		await startOn(world, { ...second, model: ids.model("gone") });
 		await page.open(`/?app=${CoordinatorApp}`);

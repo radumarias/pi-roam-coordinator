@@ -48,32 +48,34 @@ export function firstOffered(rows: readonly ProviderRows[]): ModelChoice | null 
 		: { provider: row.provider, model: first.model, thinking: "medium" };
 }
 
-/** What `asked` of the models says; refused where a provider hasn't said in time which it has, which is no answer yet. */
-export async function inTime<T>(asked: Promise<T>, root: Context, ms = OFFERED_MS): Promise<T> {
+/** What `asked` of the models answers, else `late`: that waits for every provider to say which it has. */
+export async function inTime<T>(asked: Promise<T>, root: Context, late: () => T, ms = OFFERED_MS): Promise<T> {
 	const over = new AbortController();
-	const late = sleep(ms, withAbortSignal(over.signal, root)).then((): never => {
-		throw invalid("args", "coordinator: which models there are isn't known yet: try again in a minute");
-	});
 	try {
-		return await Promise.race([asked, late]);
+		return await Promise.race([asked, sleep(ms, withAbortSignal(over.signal, root)).then(late)]);
 	} finally {
 		over.abort();
 	}
 }
 
-/** The first model new sessions in `place` are offered; `null` with none. */
+/** Refuses what needs to know the models: no answer yet isn't a no. */
+function notKnown(): never {
+	throw invalid("args", "coordinator: which models there are isn't known yet: try again in a minute");
+}
+
+/** The first model new sessions in `place` are offered; `null` with none, or while that isn't known. */
 export async function modelOffered(place: WorkspaceId, root: Root): Promise<ModelChoice | null> {
 	const models = await root.get(SessionModels, { workspace: place, agents: "new" });
 	const listed = until(models.complete, (isComplete) => isComplete, root).then(() =>
 		withTicks(models, "worker")?.list({}, root),
 	);
-	return firstOffered((await inTime(listed, root)) ?? []);
+	return firstOffered((await inTime(listed, root, () => undefined)) ?? []);
 }
 
 /** Refuses a `model` new sessions in `place` aren't offered, as Roam does, but in time. */
 export async function checkOffered(place: WorkspaceId, model: ModelChoice, root: Root): Promise<void> {
 	const asked = modelOfferedCheck(place, model);
-	if (asked.kind === "check") await inTime(asked.check(root), root);
+	if (asked.kind === "check") await inTime(asked.check(root), root, notKnown);
 }
 
 /** Session `session`'s agent, and the model and the place its main conversation works with, `null` for none. */
@@ -107,8 +109,8 @@ export async function modelFor(own: Own, root: Root): Promise<ModelChoice | null
 	if (set !== null || model === null) return model;
 	const offered = async () =>
 		listOffers(await root.get(SessionModels, { workspace: own.place, agents: "new" }), model, root);
-	// It waits for every provider's list, and whatever else is started or told for this.
-	return (await inTime(offered(), root)) ? model : null;
+	// Whatever else is started or told waits for this.
+	return (await inTime(offered(), root, notKnown)) ? model : null;
 }
 
 /**

@@ -27,7 +27,8 @@ it("is none where none is offered", () => {
 	for (const rows of [[], [offers("empty")]]) assert.equal(firstOffered(rows), null);
 });
 
-it("isn't taken for none while a provider doesn't say what it has", async () => {
-	await assert.rejects(inTime(new Promise(() => {}), context, 10), /isn't known yet: try again in a minute/);
-	assert.equal(await inTime(Promise.resolve(null), context, 10_000), null);
+it("isn't waited for beyond its time", async () => {
+	const late = () => "late";
+	assert.equal(await inTime(new Promise(() => {}), context, late, 10), "late");
+	assert.equal(await inTime(Promise.resolve("known"), context, late, 10_000), "known");
 });
